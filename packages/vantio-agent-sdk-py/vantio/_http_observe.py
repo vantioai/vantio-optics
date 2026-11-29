@@ -677,7 +677,9 @@ def _record(
         "ts": datetime.now(timezone.utc).isoformat(),
         **extra,
     }
-    optics = "SUCCESS"
+    # A call with no known host never gets the success word (VAN-394). It gets
+    # the token the run summary uses for a run with nothing counted.
+    optics = "SUCCESS" if hostname else "NOT_OBSERVED"
     application = _application_status(rec.get("status"))
     rec["opticsStatus"] = optics
     rec["applicationStatus"] = application
