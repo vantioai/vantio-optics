@@ -102,7 +102,7 @@ export function listRunLogs(dir = runsDir()) {
       const read = readRunLog(path);
       if (!read) continue;
       const { log } = read;
-      const calls = runCalls(log);
+      const calls = logCountedCalls(log);
       const summary = runSummary(log);
       entries.push({
         path,
@@ -132,6 +132,26 @@ function loaded(entry) {
   const read = readRunLog(entry.path);
   if (!read) return { error: "unreadable", message: `Run '${entry.trace_id}' could not be read. Use optics_list_runs.` };
   return { log: read.log, path: entry.path };
+}
+
+// Owner decision, option A (VAN-394): a call with no known host is listed,
+// but it is left out of the call count and the byte totals. This package
+// does not depend on @vantio/cli, so this is a copy of countedCalls in the
+// CLI's optics-cx.cjs. A test in the CLI keeps the two in step.
+export function countedCalls(calls) {
+  return calls.filter((c) => c && c.hostname);
+}
+
+// A log written before option A has no `calls_without_host` in its summary.
+// It is read as main read it: every call counts, and no no-host count or line
+// is shown. Copies of hasNoHostField and logCountedCalls in optics-cx.cjs.
+export function hasNoHostField(log) {
+  return typeof runSummary(log).calls_without_host === "number";
+}
+
+export function logCountedCalls(log) {
+  const calls = runCalls(log);
+  return hasNoHostField(log) ? countedCalls(calls) : calls;
 }
 
 export function loadRun(traceOrPrefix, dir = runsDir()) {
@@ -168,9 +188,12 @@ export function loadRun(traceOrPrefix, dir = runsDir()) {
 
 export function proveMarkdown(log) {
   const calls = runCalls(log);
+  const counted = logCountedCalls(log);
   const summary = runSummary(log);
-  const totalCalls = summary.total_calls ?? calls.length;
-  const totalBytes = summary.total_bytes ?? calls.reduce((a, c) => a + (c.bytes || 0), 0);
+  // For a log from before option A every call counts, so there is no note.
+  const noHost = calls.length - counted.length;
+  const totalCalls = summary.total_calls ?? counted.length;
+  const totalBytes = summary.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0);
   const hosts = Array.isArray(summary.hosts)
     ? summary.hosts
     : [...new Set(calls.map((c) => c.hostname).filter(Boolean))];
@@ -217,12 +240,13 @@ export function proveMarkdown(log) {
     `- Providers: ${providers.length ? providers.map(mdCode).join(", ") : "—"}`,
     `- Errors / non-OK: **${mdText(summary.errors ?? 0)}**`,
     "",
-    "## Calls",
+    `## Calls (${calls.length})`,
     "",
     "| # | Host | Provider | Method path | Status | Duration ms | Action | Bytes | Timestamp |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     rows || "| — | — | — | — | — | — | — | — | — |",
     "",
+    ...(noHost > 0 ? [`Calls with no known host: ${noHost} (listed above, not counted in the summary)`, ""] : []),
     "## Residual (honest)",
     "",
     "Optics fills your data log on the attach path. Ungoverned paths (curl, raw sockets, unwrapped processes) stay silent. Upgrade to **Vantio Phantom Engine** ($799/node/mo) for Observe, Enforce, and Control on enrolled Linux hosts. [Enterprise](https://vantio.ai/enterprise) adds governance for larger teams.",
@@ -235,12 +259,22 @@ export function proveMarkdown(log) {
 export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()) {
   const cutoff = Date.now() - sinceMs;
   const hostMap = new Map();
+  // A call with no known host gets no row. It is counted on its own, and the
+  // count is returned as `calls_without_host` on the list (VAN-394).
+  let noHostCalls = 0;
 
   for (const entry of listRunLogs(dir)) {
     if ((entry.mtime_ms || 0) < cutoff) continue;
     const read = readRunLog(entry.path);
     if (!read) continue;
-    for (const c of runCalls(read.log)) {
+    const calls = runCalls(read.log);
+    const optionA = hasNoHostField(read.log);
+    for (const c of calls) {
+      if (!c.hostname && optionA) {
+        noHostCalls += 1;
+        continue;
+      }
+      // A log from before option A: a call with no host is `unknown`, as before.
       const host = typeof c.hostname === "string" && c.hostname ? c.hostname : "unknown";
       const row = hostMap.get(host) || {
         hostname: host,
@@ -265,7 +299,9 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
     }
   }
 
-  return [...hostMap.values()].sort((a, b) => b.calls - a.calls);
+  const hosts = [...hostMap.values()].sort((a, b) => b.calls - a.calls);
+  hosts.calls_without_host = noHostCalls;
+  return hosts;
 }
 
 export const UPGRADE_PATH = {

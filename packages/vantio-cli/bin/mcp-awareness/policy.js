@@ -25,7 +25,7 @@ import {
   upsertPending,
 } from "./catalog.js";
 import { scanText } from "./injection.js";
-import { parseJson } from "./parse.js";
+import { foldKey, parseJson } from "./parse.js";
 
 const KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const OPS = new Set(["prefix", "suffix", "equals", "enum", "type", "exists", "absent", "len_lte", "len_gte"]);
@@ -166,6 +166,12 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   let next = session;
   const server = policy && policy.servers ? policy.servers[session.serverId] : undefined;
 
+  if (envelope && envelope.reason === "duplicate_key") {
+    // Two keys a reader may take either way (method and Method, or a key given
+    // twice). Refused in enforce whatever the policy says.
+    findings.push(finding("duplicate_key"));
+    return finish(mode, posture(mode, true, false), findings, next, envelope, hmacHex, { reason: "duplicate_key" });
+  }
   if (!envelope || envelope.batch || envelope.malformed) {
     findings.push(finding(envelope && envelope.batch ? "batch_rejected" : "malformed_json"));
     return finish(mode, "GAP", findings, next, envelope, hmacHex, null);
@@ -257,6 +263,18 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
     }
   }
 
+  // MCP: every method outside notifications/ is a request, and a request has
+  // a string or integer id. Without one the frame would pass as a notification
+  // while a server may still run it. A frame with a method and a result or an
+  // error is two messages in one. Both are refused in enforce.
+  const needsId = typeof envelope.method === "string" && !envelope.method.startsWith("notifications/");
+  const noId = needsId && envelope.idType !== "number" && envelope.idType !== "string";
+  if (envelope.mixed || noId) {
+    const reason = envelope.mixed ? "mixed_frame" : "missing_id";
+    findings.push(finding(reason));
+    return finish(mode, posture(mode, true, false), findings, next, envelope, hmacHex, { labeled, idHmac, nameInfo, toolHmac, reason });
+  }
+
   const security = securityDeny(findings, policy, mode, labeled.method, envelope.kind);
   if (security.blocked) {
     return finish(mode, posture(mode, true, false), findings, next, envelope, hmacHex, {
@@ -327,7 +345,11 @@ function decideCall(mode, policy, server, session, envelope, hmacHex, findings, 
 
   const allow = new Set(server.retain_keys);
   if (row && row.schemaPin === "match") for (const name of row.propertyNames) allow.add(name);
-  const retained = retainValues(call.args, [...allow]);
+  // Argument keys are matched as a reader that folds letter case matches
+  // them: `Path` is `path`. Two keys that fold to one name are ambiguous.
+  const folded = foldArguments(call.args);
+  if (folded.ambiguous) findings.push(finding("duplicate_key"));
+  const retained = retainValues(folded.args, [...allow].map(foldKey));
   if (retained.truncated) findings.push(finding("retain_truncated"));
   const shape = argumentShape(call.args || { t: "null" }, allow, hmacHex);
 
@@ -337,13 +359,13 @@ function decideCall(mode, policy, server, session, envelope, hmacHex, findings, 
   let effect = server.default;
   let reason = "default_effect";
   const staleOrUnknown = session.stale || findings.some((f) => f.kind === "catalog_unknown" || f.kind === "stale_catalog");
-  const rule = !spoof && !retained.truncated && toolName ? firstRule(server, toolName, call.args, retained.retained) : null;
+  const rule = !spoof && !retained.truncated && toolName ? firstRule(server, toolName, folded.args, retained.retained) : null;
   if (retained.truncated || findings.some((f) => f.kind === "truncated_shape" || f.kind === "hash_unbounded")) {
     effect = "deny";
     reason = retained.truncated ? "retain_truncated" : "truncated_shape";
   } else if (spoof || findings.some((f) => f.kind === "unadvertised_tool")) {
     effect = "deny";
-    reason = nameInfo && nameInfo.findings[0] ? nameInfo.findings[0] : "unadvertised_tool";
+    reason = folded.ambiguous ? "duplicate_key" : nameInfo && nameInfo.findings[0] ? nameInfo.findings[0] : "unadvertised_tool";
   } else if (staleOrUnknown && mode === "enforce") {
     effect = "deny";
     reason = session.stale ? "stale_catalog" : "catalog_unknown";
@@ -390,12 +412,27 @@ function firstRule(server, toolName, args, retained) {
   return null;
 }
 
+// The top-level keys of `arguments` under their folded names. Argument rules
+// read top-level keys only, so nested objects are not folded.
+function foldArguments(args) {
+  if (!args || args.t !== "object") return { args, ambiguous: false };
+  const map = Object.create(null);
+  let ambiguous = false;
+  for (const name of args.order) {
+    const key = foldKey(name);
+    if (Object.prototype.hasOwnProperty.call(map, key)) ambiguous = true;
+    else map[key] = args.map[name];
+  }
+  return { args: { ...args, map }, ambiguous };
+}
+
 function ruleMatches(rule, args, retained) {
-  const present = args && args.t === "object" && rule.key && Object.prototype.hasOwnProperty.call(args.map, rule.key);
+  const key = rule.key ? foldKey(rule.key) : rule.key;
+  const present = args && args.t === "object" && key && Object.prototype.hasOwnProperty.call(args.map, key);
   if (rule.op === "exists") return present === true;
   if (rule.op === "absent") return present !== true;
   if (!present) return false;
-  const node = args.map[rule.key];
+  const node = args.map[key];
   if (rule.op === "type") return nodeType(node) === rule.value;
   if (rule.op === "len_lte" || rule.op === "len_gte") {
     const n = node.t === "string" ? node.bytes : node.t === "array" ? node.total : node.t === "object" ? node.order.length : null;
@@ -403,7 +440,7 @@ function ruleMatches(rule, args, retained) {
     return rule.op === "len_lte" ? n <= rule.value : n >= rule.value;
   }
   if (node.t !== "string") return false;
-  const value = retained[rule.key];
+  const value = retained[key];
   if (typeof value !== "string") return false;
   if (rule.op === "prefix") {
     const matched = pathPrefixMatch(value, rule.value);
