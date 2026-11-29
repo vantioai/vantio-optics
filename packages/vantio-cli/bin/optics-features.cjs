@@ -1130,8 +1130,9 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     path: observation.path,
     bytes: observation.bytes,
     http_status: observation.http_status,
-    optics_status: "OBSERVED",
-    // VAN-394: set only on a call with no known host, as in coverage --json.
+    // VAN-394: a call with no known host is not given the observed word.
+    optics_status: observation.no_host ? "NOT_OBSERVED" : "OBSERVED",
+    // Set only on a call with no known host, as in coverage --json.
     no_host: observation.no_host ? true : undefined,
     authority,
     trace_id: observation.trace_id,
