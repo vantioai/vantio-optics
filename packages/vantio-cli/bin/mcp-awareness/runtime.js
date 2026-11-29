@@ -171,7 +171,12 @@ export function assemble(key) {
             { ...safe, policyObject, serverId: safe.serverId || "unspecified", direction: safe.direction || "server_to_client" },
             fr,
           );
-          if (safe.onRecord) safe.onRecord(out.record);
+          // A sink that throws loses that one record. Every frame is judged once.
+          try {
+            if (safe.onRecord) safe.onRecord(out.record);
+          } catch {
+            /* the log is not a dependency of the stream */
+          }
         }
       };
       const tap = tapReadable(
@@ -273,7 +278,7 @@ function shouldForward(mode, action) {
 }
 
 // One ISO string per millisecond. A CR-dense stream makes a record per line.
-let lastMs = 0;
+let lastMs = -1;
 let lastIso = "";
 function nowIso() {
   const now = Date.now();
