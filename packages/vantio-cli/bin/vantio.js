@@ -373,11 +373,17 @@ function runCommand(rest) {
     ? [extraPythonPath, process.env.PYTHONPATH].filter(Boolean).join(delim)
     : "";
 
-  // One stable trace id for this `vantio run`.
-  const runTraceId = process.env.VANTIO_TRACE_ID || `0x${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  // One stable trace id for this `vantio run`. A VANTIO_TRACE_ID set by the
+  // caller is used. An id that an outer `vantio run` handed out is not: that
+  // run marks it in VANTIO_RUN_ISSUED_TRACE_ID, and a nested run then takes
+  // its own id, so each run has its own record.
+  const inheritedTraceId = process.env.VANTIO_TRACE_ID;
+  const nestedRun = Boolean(inheritedTraceId) && process.env.VANTIO_RUN_ISSUED_TRACE_ID === inheritedTraceId;
+  const runTraceId = (!nestedRun && inheritedTraceId) || `0x${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 
   const childEnv = Object.assign(Object.create(null), process.env, {
     VANTIO_TRACE_ID: runTraceId,
+    VANTIO_RUN_ISSUED_TRACE_ID: runTraceId,
     ...(values.audit     ? { VANTIO_AUDIT_MODE: "1" } : {}),
     ...(values.summary   ? { VANTIO_SUMMARY:    "1" } : {}),
     ...(values.json      ? { VANTIO_JSON:       "1" } : {}),
@@ -391,7 +397,7 @@ function runCommand(rest) {
     ...(mergedPythonPath ? { PYTHONPATH: mergedPythonPath } : {}),
   });
 
-  // A nested run starts its own running record. Do not inherit the owner mark.
+  // This run starts its own record, nested or not. Do not inherit the owner mark.
   delete childEnv.VANTIO_RUN_RECORD_OWNER_PID;
 
   function writeRunJson(exitCode, signal) {
@@ -413,9 +419,12 @@ function runCommand(rest) {
   // the start must not find the default action (end this process at once).
   // Pass SIGTERM, SIGINT and SIGHUP to the child, then wait for it. This
   // process does not create a process group, so the signal goes to the child
-  // only. A second signal is passed on too and never ends this process before
-  // the child is gone. From a terminal, Ctrl+C also reaches the child directly,
-  // so the child can see that signal twice.
+  // only. A second signal is passed on too while the child is alive. Once the
+  // child is gone a signal is dropped here: it is not sent to a pid that may
+  // belong to another process by then, and the handlers stay installed until
+  // the final record is written, so it cannot end this process before that.
+  // From a terminal, Ctrl+C also reaches the child directly, so the child can
+  // see that signal twice.
   const forwardedSignals = ["SIGTERM", "SIGINT", "SIGHUP"];
   const forwarders = new Map();
   for (const name of forwardedSignals) {
@@ -546,6 +555,7 @@ function runCommand(rest) {
 
   child.on("error", (err) => {
     releaseSignals();
+    stopForwarding();
     process.stderr.write(`vantio: failed to start '${program}': ${err.message}\n`);
     saveWrappedRun(1, null);
     writeRunJson(1, null);
@@ -557,8 +567,9 @@ function runCommand(rest) {
     saveWrappedRun(signal === null ? (code ?? 1) : null, signal);
     if (signal !== null) {
       writeRunJson(null, signal);
-      // Default disposition is back, so this ends us with the same signal.
-      // The shell reports 128 plus the signal number.
+      // The record is written. With the default disposition back, this ends
+      // us with the same signal. The shell reports 128 plus the signal number.
+      stopForwarding();
       process.kill(process.pid, signal);
       return;
     }

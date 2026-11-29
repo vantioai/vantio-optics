@@ -113,19 +113,23 @@ Intercepted calls print to the terminal in real time.
 
 ### Signals
 
-`vantio run` passes SIGTERM, SIGINT and SIGHUP to the program it started. It then waits for that program to stop and writes the run record. A second signal is passed on too. It never ends `vantio run` while the program is still alive.
+`vantio run` passes SIGTERM, SIGINT and SIGHUP to the program it started. It then waits for that program to stop and writes the run record. A second signal is passed on too while the program is still running. A SIGTERM, SIGINT or SIGHUP that arrives after the program has stopped is not passed on, and the run record is still written.
 
 `vantio run` exits the way the program exited. If the program exits with a code, `vantio run` exits with that code. If a signal ended the program, `vantio run` ends itself with the same signal, so a shell reports 128 plus the signal number (SIGTERM gives 143). `vantio run` does not start a new process group or session. The signal goes to the program only, not to a group.
 
-From a terminal, Ctrl+C already reaches the program directly. The program can then see SIGINT twice: once from the terminal and once from `vantio run`.
+From a terminal, Ctrl+C already reaches the program directly. The program then sees SIGINT twice for one Ctrl+C: once from the terminal and once from `vantio run`. A program that starts a clean shutdown on the first SIGINT and stops at once on a second one is cut short. In a local test with a Node and a Python program of that kind, one Ctrl+C ended 19 of 20 runs on the forced path.
 
 ### Running record
 
 A program that does not exit, such as a service, keeps a run record in `~/.vantio/runs/` while it runs. The record is marked `"run_state": "running"` and carries `update_interval_ms`. It is rewritten with a temp file and a rename, so a reader never sees half a file. It holds the same metadata as the final record: no request bodies and no header values.
 
 - The record is rewritten every 5 seconds and when the program reaches a new destination (at most 4 times a second).
+- A Python program that has made no call has no running record.
+- Only the first process of a run writes the record. A child process that loads the same hook does not write it, and its calls are not in the record.
+- A `vantio run` started inside another `vantio run` gets its own trace id and its own record.
 - `VANTIO_RUN_RECORD_INTERVAL_MS` changes the interval. Values below 1000 are raised to 1000. `0` or `off` turns the running record off, and only the final record is written. This applies to Node, Python, and other programs started by `vantio run`.
 - When the program exits, the final record replaces it. The final record has no `run_state`.
+- When SIGTERM ends a Node or Python program that does not handle it, the calls made after the last update are not in the record. That is up to one interval, 5 seconds by default.
 - If `vantio run` itself is killed with SIGKILL, or the machine loses power, the last running record stays on disk. It is still marked `running`. A reader compares `generated_at` with `update_interval_ms`. After 3 intervals (at least 15 seconds) without an update, readers show the run as **unfinished**: the program may have crashed or been killed. The calls up to the last update are kept.
 - `vantio discover`, `vantio prove`, `vantio diff`, `vantio coverage` and the MCP run list show a running or unfinished run as such. They do not treat it as a finished run.
 
@@ -339,7 +343,7 @@ Python, Ruby, and other runtimes are spawned without this Node interceptor. For 
 
 - A program that is not Node or Python has no hook inside it. `vantio run` reads the local process list and the TCP socket table about every 20 ms. A Go binary, or `curl` run from a shell script, shows up in the process list. A short connection can open and close between two reads, and then no destination is recorded.
 - A Node program started by a Python or shell parent is not hooked. The hook is only loaded when `vantio run` starts Node itself. To hook it, pass `NODE_OPTIONS=--require <path to interceptor.cjs>` to that child by hand.
-- `vantio coverage` reads the local process table, the TCP socket tables and the run records. It does not capture traffic. A program that is not in those places is not listed.
+- `vantio coverage` reads the local process table, the TCP socket tables, the run records, `mcp-observations.jsonl` and the allowlist. It does not capture traffic. A program that is not in those places is not listed.
 
 ---
 

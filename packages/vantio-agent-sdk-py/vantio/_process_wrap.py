@@ -23,9 +23,13 @@ def install_process_wrap() -> None:
     tid = os.environ.get("VANTIO_TRACE_ID") or str(uuid.uuid4())
     os.environ.setdefault("VANTIO_TRACE_ID", tid)
     install(tid)
-    start_running_record()
+    # Registered first: nothing in the running-record setup may stop the final write.
     atexit.register(_shutdown)
     _installed = True
+    try:
+        start_running_record()
+    except Exception:
+        pass
 
 
 def _shutdown() -> None:

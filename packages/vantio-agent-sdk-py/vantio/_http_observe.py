@@ -2307,6 +2307,10 @@ _run_closed = True
 _run_interval_ms = 0
 _run_last_write = 0.0
 _run_hosts_seen: set[str] = set()
+_run_flush: Optional[threading.Timer] = None
+# The pid that may write this run's record. None: no limit (shield() blocks).
+# Set by start_running_record() for the process-wide wrap.
+_run_owner_pid: Optional[int] = None
 _run_stop: Optional[threading.Event] = None
 _run_thread: Optional[threading.Thread] = None
 _run_tmp_seq = 0
@@ -2326,9 +2330,13 @@ def _run_record_interval_ms(value: Optional[str] = None) -> int:
         return _RUN_INTERVAL_DEFAULT_MS
     if raw in ("0", "off"):
         return 0
-    if not raw.isdigit():
+    # ASCII digits only: str.isdigit() alone accepts characters int() rejects.
+    if not (raw.isascii() and raw.isdigit()):
         return _RUN_INTERVAL_DEFAULT_MS
-    return min(_RUN_INTERVAL_MAX_MS, max(_RUN_INTERVAL_MIN_MS, int(raw)))
+    try:
+        return min(_RUN_INTERVAL_MAX_MS, max(_RUN_INTERVAL_MIN_MS, int(raw)))
+    except ValueError:
+        return _RUN_INTERVAL_DEFAULT_MS
 
 
 def start_running_record() -> None:
@@ -2337,17 +2345,19 @@ def start_running_record() -> None:
     The record carries run_state "running". The final record written by
     uninstall() replaces it and has no run_state. Used by the process-wide
     wrap (`vantio run python ...`), not by short shield() blocks. Only the
-    first process of a run writes it: a child that inherits the same trace id
-    leaves the parent's record alone.
+    first process of a run writes its record, running or final: a child that
+    inherits the same trace id leaves the parent's record alone.
     """
-    global _run_closed, _run_interval_ms, _run_stop, _run_thread, _run_last_write
+    global _run_closed, _run_interval_ms, _run_stop, _run_thread, _run_last_write, _run_owner_pid
+    owner = os.environ.get("VANTIO_RUN_RECORD_OWNER_PID")
+    if owner and owner != str(os.getpid()):
+        _run_owner_pid = -1
+        return
+    os.environ["VANTIO_RUN_RECORD_OWNER_PID"] = str(os.getpid())
+    _run_owner_pid = os.getpid()
     interval = _run_record_interval_ms()
     if interval <= 0:
         return
-    owner = os.environ.get("VANTIO_RUN_RECORD_OWNER_PID")
-    if owner and owner != str(os.getpid()):
-        return
-    os.environ["VANTIO_RUN_RECORD_OWNER_PID"] = str(os.getpid())
     with _run_state_lock:
         if _run_thread is not None:
             return
@@ -2388,8 +2398,16 @@ def _write_running() -> None:
         _write_run_log(running=True)
 
 
+def _flush_running() -> None:
+    global _run_flush
+    with _run_state_lock:
+        _run_flush = None
+    _write_running()
+
+
 def _note_running(rec: dict[str, Any]) -> None:
     """Write the running record now when a destination is new (at most 4 a second)."""
+    global _run_flush, _run_last_write
     try:
         if _run_closed:
             return
@@ -2397,20 +2415,26 @@ def _note_running(rec: dict[str, Any]) -> None:
         if not host or host in _run_hosts_seen:
             return
         _run_hosts_seen.add(host)
-        wait = _RUN_MIN_GAP_S - (time.monotonic() - _run_last_write)
-        if wait <= 0:
-            _write_running()
-            return
-        # Written less than 250 ms ago: write once when 250 ms have passed.
-        timer = threading.Timer(wait, _write_running)
-        timer.daemon = True
-        timer.start()
+        with _run_state_lock:
+            wait = _RUN_MIN_GAP_S - (time.monotonic() - _run_last_write)
+            if wait > 0:
+                # Written less than 250 ms ago: one write is held back until
+                # 250 ms have passed. More new hosts in the gap share it.
+                if _run_flush is None:
+                    _run_flush = threading.Timer(wait, _flush_running)
+                    _run_flush.daemon = True
+                    _run_flush.start()
+                return
+            _run_last_write = time.monotonic()
+        _write_running()
     except Exception:
         return
 
 
 def _write_run_log(running: bool = False) -> None:
     global _run_tmp_seq
+    if _run_owner_pid is not None and _run_owner_pid != os.getpid():
+        return
     calls_now = list(_calls)
     if not calls_now or not _trace_id:
         return
@@ -2487,11 +2511,12 @@ def _write_run_log(running: bool = False) -> None:
 
 def _finish_run_log() -> None:
     """Stop the running record, then write the final record that replaces it."""
-    global _run_closed
+    global _run_closed, _run_owner_pid
     _stop_running_record()
     with _run_write_lock:
         _run_closed = True
         _write_run_log()
+        _run_owner_pid = None
 
 
 def install(trace_id: str) -> None:

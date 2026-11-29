@@ -13,9 +13,10 @@ export function runsDir(root = process.env.VANTIO_HOME || join(homedir(), ".vant
 // Same rule as the CLI (runStateOf in @vantio/cli). A record with run_state
 // "running" is a program that has not exited. If its last update is older than
 // 3 intervals (at least 15 s), it is "unfinished": the program may have crashed
-// or been killed, and the record is its last update.
+// or been killed, and the record is its last update. Any other run_state value
+// is read like "running": an unknown marker is never taken as finished.
 export function runStateOf(log, nowMs = Date.now()) {
-  if (!log || log.run_state !== "running") return "finished";
+  if (!log || log.run_state == null || log.run_state === "finished") return "finished";
   const interval = Number(log.update_interval_ms) > 0 ? Number(log.update_interval_ms) : 5000;
   const stamp = Date.parse(log.generated_at);
   if (Number.isNaN(stamp)) return "unfinished";

@@ -2172,6 +2172,8 @@ globalThis.fetch = function vantioFetch(input, init) {
 // optics-features.cjs). The write is a temp file plus rename, so a reader never
 // sees half a record. No request bodies or header values are stored.
 function writeRunLogFile(running) {
+  // Only the owner of the run writes its record, running or final.
+  if (!ownsRunRecord) return;
   // Owner decision, option A (VAN-394): a call with no known host stays in
   // `calls`, but it is left out of the call count and the byte totals. It is
   // shown as its own count instead.
@@ -2265,9 +2267,10 @@ function writeRunLogFile(running) {
   }
 }
 
-// Running record. One writer per run: the first process that loads this hook
-// owns it and marks the environment, so a child process that inherits the hook
-// does not overwrite the parent's record. Worker threads do not write it.
+// Run record. One writer per run: the first process that loads this hook owns
+// it and marks the environment, so a child process that inherits the hook does
+// not write over the parent's record, while the parent runs or at exit. Worker
+// threads do not write it.
 const RUN_INTERVAL_MS = runRecordIntervalMs();
 let lastRunWriteMs = 0;
 const ownsRunRecord = (() => {

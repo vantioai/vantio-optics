@@ -4,15 +4,53 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 import urllib.request
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from vantio import _http_observe as obs
+
+SDK_ROOT = str(Path(__file__).resolve().parent.parent)
+
+# What `vantio run python ...` loads into every Python process of a run.
+_WRAP = """
+import os, subprocess, sys, time, urllib.request
+try:
+    from vantio._process_wrap import install_process_wrap
+    install_process_wrap()
+except Exception:
+    pass
+def call(path):
+    try:
+        urllib.request.urlopen(urllib.request.Request(sys.argv[1] + path, data=b"{}"), timeout=3).read()
+    except Exception:
+        pass
+"""
+_ONE_CALL = _WRAP + """
+call("/v1/one")
+"""
+_PARENT = _WRAP + """
+marker, child = sys.argv[2], sys.argv[3]
+call("/parent-first")
+for _ in range(3):
+    subprocess.run([sys.executable, child, sys.argv[1]])
+    end = time.monotonic() + 0.6
+    while time.monotonic() < end:
+        call("/parent-more")
+        time.sleep(0.05)
+open(marker, "w").close()
+"""
+_CHILD = _WRAP + """
+call("/child")
+"""
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -54,6 +92,7 @@ class RunRecordTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
         self._saved = {k: os.environ.get(k) for k in self.KEYS}
         os.environ["VANTIO_HOME"] = self.home
         os.environ["VANTIO_EXTRA_LLM_HOSTS"] = "127.0.0.1"
@@ -141,7 +180,122 @@ class RunRecordTests(unittest.TestCase):
         self._post("/v1/a")
         self.assertIsNone(self._record("rr-4"))
         obs.uninstall()
-        self.assertIsNotNone(self._record("rr-4"), "the final record is still written")
+        self.assertIsNone(self._record("rr-4"), "the final record belongs to the owner too")
+        self.assertEqual(list(self.runs.glob("*")) if self.runs.exists() else [], [])
+
+    def test_negative_child_does_not_replace_the_owners_record_at_exit(self) -> None:
+        # The file a parent would have on disk while it runs.
+        self.runs.mkdir(parents=True)
+        parents = json.dumps({"vantio_run_log": "1", "run_state": "running", "pid": os.getpid() + 1, "calls": []})
+        (self.runs / "rr-4b.json").write_text(parents, encoding="utf-8")
+        for interval in ("1000", "off"):
+            with self.subTest(interval=interval):
+                os.environ["VANTIO_RUN_RECORD_INTERVAL_MS"] = interval
+                os.environ["VANTIO_RUN_RECORD_OWNER_PID"] = str(os.getpid() + 1)
+                obs.install("rr-4b")
+                obs.start_running_record()
+                self._post("/v1/a")
+                obs.uninstall()
+                self.assertEqual((self.runs / "rr-4b.json").read_text(encoding="utf-8"), parents)
+
+    def test_owner_with_the_running_record_off_still_writes_the_final_record(self) -> None:
+        os.environ["VANTIO_RUN_RECORD_INTERVAL_MS"] = "off"
+        obs.install("rr-4c")
+        obs.start_running_record()
+        self.assertEqual(os.environ["VANTIO_RUN_RECORD_OWNER_PID"], str(os.getpid()), "the owner mark is set")
+        self._post("/v1/a")
+        obs.uninstall()
+        self.assertEqual(len(self._record("rr-4c")["calls"]), 1)
+
+    def _script(self, name: str, body: str) -> str:
+        path = os.path.join(self.home, name)
+        Path(path).write_text(body, encoding="utf-8")
+        return path
+
+    def _wrap_env(self, trace: str, interval: str) -> dict:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("VANTIO_")}
+        env.update({
+            "PYTHONPATH": SDK_ROOT,
+            "NO_PROXY": "*",
+            "VANTIO_HOME": self.home,
+            "VANTIO_TRACE_ID": trace,
+            "VANTIO_EXTRA_LLM_HOSTS": "127.0.0.1",
+            "VANTIO_RUN_RECORD_INTERVAL_MS": interval,
+        })
+        return env
+
+    def test_hooked_child_never_replaces_the_running_parents_record(self) -> None:
+        marker = os.path.join(self.home, "parent-is-leaving")
+        child = self._script("child.py", _CHILD)
+        proc = subprocess.Popen(
+            [sys.executable, self._script("parent.py", _PARENT), self.base, marker, child],
+            env=self._wrap_env("rr-pc", "1000"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        reads = 0
+        bad = []
+        end = time.monotonic() + 30
+        while proc.poll() is None:
+            self.assertLess(time.monotonic(), end, "the parent did not exit in 30 s")
+            rec = self._record("rr-pc")
+            # The parent makes the marker file only when its work is over. A
+            # read made before that must be the parent's running record.
+            if rec is None or os.path.exists(marker):
+                continue
+            reads += 1
+            if rec.get("run_state") != "running" or any(c.get("path") == "/child" for c in rec["calls"]):
+                bad.append((rec.get("run_state"), sorted({c.get("path") for c in rec["calls"]})))
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(bad[:3], [], f"{len(bad)} of {reads} reads were not the parent's running record")
+        self.assertGreater(reads, 100)
+        final = self._record("rr-pc")
+        self.assertNotIn("run_state", final)
+        paths = [c.get("path") for c in final["calls"]]
+        self.assertEqual(sorted(set(paths)), ["/parent-first", "/parent-more"])
+        self.assertGreater(len(paths), 10, "the parent's calls are in the final record")
+
+    def test_odd_interval_values_never_lose_the_final_record(self) -> None:
+        script = self._script("one.py", _ONE_CALL)
+        for i, value in enumerate(["\u00b2", "", " 5000 ", "-1", "1e3", "0", "off", "9" * 5000]):
+            with self.subTest(value=value[:8]):
+                trace = f"rr-odd-{i}"
+                done = subprocess.run(
+                    [sys.executable, script, self.base], env=self._wrap_env(trace, value),
+                    capture_output=True, timeout=30,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr[-300:])
+                final = self._record(trace)
+                self.assertIsNotNone(final, "the final record is written")
+                self.assertNotIn("run_state", final)
+                self.assertEqual([c.get("path") for c in final["calls"]], ["/v1/one"])
+
+    def test_new_hosts_inside_the_gap_share_one_write(self) -> None:
+        os.environ["VANTIO_RUN_RECORD_INTERVAL_MS"] = "3600000"
+        obs.install("rr-7")
+        obs.start_running_record()
+        stamps = []
+        real = os.replace
+
+        def counted(src, dst, *args, **kwargs):
+            stamps.append(time.monotonic())
+            return real(src, dst, *args, **kwargs)
+
+        with mock.patch.object(obs.os, "replace", counted):
+            started = time.monotonic()
+            for i in range(40):
+                rec = {"hostname": f"host-{i}.invalid", "action": "OBSERVED", "mediation": "python_urllib"}
+                obs._calls.append(rec)
+                obs._note_running(rec)
+                time.sleep(0.025)
+            took = time.monotonic() - started
+            _wait(lambda: len((self._record("rr-7") or {}).get("calls", [])) == 40, "the held-back write")
+            time.sleep(0.3)  # a second held-back write would land in this time
+        self.assertLess(took, 1.5)
+        self.assertGreaterEqual(len(stamps), 3, "new hosts are still written while the program runs")
+        self.assertLessEqual(len(stamps), 4 * (int(took) + 1) + 1, f"{len(stamps)} writes in {took:.2f} s")
+        gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+        self.assertGreaterEqual(min(gaps), 0.2, f"two writes {min(gaps) * 1000:.0f} ms apart")
+        obs.uninstall()
 
     def test_shield_style_install_has_no_running_record(self) -> None:
         obs.install("rr-5")
@@ -161,6 +315,14 @@ class RunRecordTests(unittest.TestCase):
         self.assertEqual(f("fast"), 5000)
         self.assertEqual(f("-5"), 5000)
         self.assertEqual(f("99999999999"), 3600000)
+        # Only ASCII digits are a number here. int() must never raise.
+        self.assertEqual(f("\u00b2"), 5000)
+        self.assertEqual(f("\u0665000"), 5000)
+        self.assertEqual(f(" 5000 "), 5000)
+        self.assertEqual(f(" 2500 "), 2500)
+        self.assertEqual(f("-1"), 5000)
+        self.assertEqual(f("1e3"), 5000)
+        self.assertEqual(f("9" * 5000), 5000)
 
     def test_a_reader_never_sees_half_a_record(self) -> None:
         obs.install("rr-6")

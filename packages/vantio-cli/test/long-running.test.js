@@ -29,7 +29,7 @@ before(async () => {
   standIn = createServer((req, res) => { req.resume(); res.end("ok"); });
   await new Promise((resolve) => standIn.listen(0, "127.0.0.1", resolve));
   standInPort = standIn.address().port;
-  work = mkdtempSync(join(tmpdir(), "van458-"));
+  work = tempDir("van458-");
   // A Node program that calls the stand-in, then reacts to signals by mode.
   writeFileSync(join(work, "agent.mjs"), `
 import http from "node:http";
@@ -86,15 +86,42 @@ while True:
 `);
 });
 
-const started = { procs: new Set(), pids: new Set() };
+const started = { procs: new Set(), pids: new Set(), dirs: new Set() };
+
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  started.dirs.add(dir);
+  return dir;
+}
+
+// Leave nothing behind: no process and no temp directory. Runs after the
+// tests, and also when this file ends early (a failed test, a timeout that
+// ends the process, or a signal from the test runner).
+function descendants(pid) {
+  let kids = [];
+  try { kids = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").split(/\s+/).filter(Boolean).map(Number); } catch { /* gone, or not Linux */ }
+  return kids.flatMap((kid) => [kid, ...descendants(kid)]);
+}
+
+function cleanUp() {
+  for (const proc of started.procs) {
+    if (proc.exitCode !== null || proc.signalCode !== null) continue;
+    // SIGKILL is not passed on, so end the program under `vantio run` first.
+    for (const pid of descendants(proc.pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+    try { proc.kill("SIGKILL"); } catch { /* gone */ }
+  }
+  for (const pid of started.pids) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  for (const dir of started.dirs) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } }
+}
+process.on("exit", cleanUp);
+for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+  process.once(name, () => { cleanUp(); process.exit(1); });
+}
 
 after(async () => {
-  // Leave nothing behind, even when a test failed half way.
-  for (const proc of started.procs) { try { proc.kill("SIGKILL"); } catch { /* gone */ } }
-  for (const pid of started.pids) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  cleanUp();
   standIn.closeAllConnections();
   await new Promise((resolve) => standIn.close(resolve));
-  rmSync(work, { recursive: true, force: true });
 });
 
 async function until(fn, what, timeoutMs = 15000, stepMs = 25) {
@@ -112,7 +139,7 @@ function alive(pid) {
 }
 
 function newHome() {
-  const home = mkdtempSync(join(tmpdir(), "van458-home-"));
+  const home = tempDir("van458-home-");
   return { home, vantioHome: join(home, ".vantio"), runs: join(home, ".vantio", "runs") };
 }
 
@@ -127,9 +154,14 @@ function envFor(h, extra = {}) {
   };
 }
 
+// How long a test waits for `vantio run` to exit. A run that never exits (for
+// example because a signal was not passed on) fails that test with this
+// message. It does not hang the file.
+const EXIT_WAIT_MS = 30000;
+
 // Start `vantio run ...`. Child output is collected so a test can wait on it.
-function startRun(args, h, extra = {}) {
-  const proc = spawn(process.execPath, [CLI_PATH, "run", ...args], {
+function startRun(args, h, extra = {}, nodeArgs = []) {
+  const proc = spawn(process.execPath, [...nodeArgs, CLI_PATH, "run", ...args], {
     env: envFor(h, extra),
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -137,9 +169,19 @@ function startRun(args, h, extra = {}) {
   started.procs.add(proc);
   proc.stdout.on("data", (c) => { run.stdout += c; });
   proc.stderr.on("data", (c) => { run.stderr += c; });
-  run.exited = new Promise((resolve) => proc.on("exit", (code, signal) => resolve({ code, signal })));
+  const exit = new Promise((resolve) => proc.on("exit", (code, signal) => resolve({ code, signal })));
+  run.exitedWithin = (waitMs) => {
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new assert.AssertionError({
+        message: `vantio run ${args[0]} did not exit within ${waitMs} ms`,
+      })), waitMs);
+    });
+    return Promise.race([exit, late]).finally(() => clearTimeout(timer));
+  };
+  Object.defineProperty(run, "exited", { get: () => run.exitedWithin(EXIT_WAIT_MS) });
   run.childPid = async () => {
-    const m = await until(() => /ready (\d+)/.exec(run.stdout), "the program to be ready");
+    const m = await until(() => /ready (\d+)/.exec(run.stdout), "the program to be ready", 30000);
     started.pids.add(Number(m[1]));
     return Number(m[1]);
   };
@@ -553,8 +595,33 @@ describe("run record helpers", () => {
     assert.equal(features.runStateOf({ run_state: "running", generated_at: "not a date" }, now).state, "unfinished");
   });
 
+  test("negative: a run_state this reader does not know is never read as finished", () => {
+    const now = Date.parse("2026-11-25T12:00:00Z");
+    const at = (ms) => new Date(now - ms).toISOString();
+    for (const marker of ["RUNNING", "Running", "paused", "", 1, true, {}]) {
+      const fresh = { run_state: marker, update_interval_ms: 5000, generated_at: at(1000) };
+      const stale = { run_state: marker, update_interval_ms: 5000, generated_at: at(16000) };
+      assert.equal(features.runStateOf(fresh, now).state, "running", `fresh ${JSON.stringify(marker)}`);
+      assert.equal(features.runStateOf(stale, now).state, "unfinished", `stale ${JSON.stringify(marker)}`);
+    }
+    // Finished: no marker, a null marker, or the word the readers print.
+    assert.equal(features.runStateOf({ run_state: null, generated_at: at(1000) }, now).state, "finished");
+    assert.equal(features.runStateOf({ run_state: "finished", generated_at: at(1000) }, now).state, "finished");
+    // The CLI readers use the same rule.
+    const h = newHome();
+    mkdirSync(h.runs, { recursive: true });
+    writeFileSync(join(h.runs, "odd.json"), JSON.stringify({
+      vantio_run_log: "1", trace_id: "odd", run_state: "RUNNING", update_interval_ms: 5000,
+      started_at: new Date(Date.now() - 60000).toISOString(), generated_at: new Date().toISOString(),
+      calls: [{ hostname: "api.openai.com", action: "OBSERVED", bytes: 1 }],
+      summary: { total_calls: 1, total_bytes: 1, hosts: ["api.openai.com"] },
+    }));
+    assert.equal(JSON.parse(runCli(["discover", "--json"], h).stdout).running_runs, 1);
+    assert.equal(JSON.parse(runCli(["prove", "--run", "odd", "--json"], h).stdout).run_state, "running");
+  });
+
   test("writeRunFileAtomic: a reader in another process never sees half a file", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "van458-atomic-"));
+    const dir = tempDir("van458-atomic-");
     const file = join(dir, "run.json");
     writeFileSync(file, JSON.stringify({ n: -1 }));
     const writer = spawn(process.execPath, ["-e", `
@@ -577,5 +644,263 @@ describe("run record helpers", () => {
     assert.deepEqual(readdirSync(dir).filter((n) => n !== ".tmp"), ["run.json"], "no temp file is left behind");
     assert.deepEqual(readdirSync(join(dir, ".tmp")), [], "no temp file is left in .tmp");
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("a signal after the program is gone does not stop the final record", () => {
+  // The second signal lands while `vantio run` handles the program's exit.
+  // Each case is run several times at once: the window is a few milliseconds.
+  const ROUNDS = 3;
+  const patterns = [
+    ["SIGTERM", "SIGTERM", 1],
+    ["SIGTERM", "SIGTERM", 3],
+    ["SIGTERM", "SIGTERM", 10],
+    ["SIGINT", "SIGTERM", 1],
+  ];
+
+  async function doubleSignal(args, extra, first, second, gapMs) {
+    const h = newHome();
+    const run = startRun(args, h, extra);
+    const pid = await run.childPid();
+    run.proc.kill(first);
+    await new Promise((resolve) => setTimeout(resolve, gapMs));
+    run.proc.kill(second);
+    const { code, signal } = await run.exited;
+    await until(() => !alive(pid), "the program to be gone", 5000);
+    const files = runFiles(h);
+    let log = null;
+    try { log = JSON.parse(readFileSync(join(h.runs, files[0]), "utf8")); } catch { /* reported below */ }
+    rmSync(h.home, { recursive: true, force: true });
+    if (files.length !== 1 || !log) return `no run file (exit code=${code} signal=${signal})`;
+    if ("run_state" in log) return `the record is still marked ${log.run_state}`;
+    if (![first, second].includes(log.exit_signal)) return `exit_signal is ${log.exit_signal}`;
+    if (![first, second].includes(signal)) return `vantio run ended with code=${code} signal=${signal}`;
+    return "";
+  }
+
+  test("a signal that lands during the final write does not stop it", async () => {
+    // Loaded into `vantio run` only. It sends SIGTERM to `vantio run` from
+    // inside the write of the run record, after the program has exited.
+    const hook = join(work, "signal-during-write.cjs");
+    writeFileSync(hook, `
+const fs = require("node:fs");
+const realWrite = fs.writeFileSync;
+fs.writeFileSync = function signalThenWrite(path, ...rest) {
+  if (String(path).includes("/runs/")) process.kill(process.pid, "SIGTERM");
+  return realWrite.call(this, path, ...rest);
+};
+`);
+    const h = newHome();
+    const run = startRun(["sh", "-c", "exit 6"], h, { VANTIO_RUN_RECORD_INTERVAL_MS: "off" }, ["--require", hook]);
+    const { code, signal } = await run.exited;
+    assert.equal(code, 6, `exit was code=${code} signal=${signal}: the reported exit is the program's`);
+    const log = readOnlyRun(h);
+    assert.equal(log.run_state, undefined);
+    assert.equal(log.exit_code, 6);
+    rmSync(h.home, { recursive: true, force: true });
+  });
+
+  const programs = [
+    ["sleep", () => ["sh", "-c", "echo ready $$; exec sleep 60"], {}, false],
+    ["a Node program", () => ["node", join(work, "agent.mjs"), String(standInPort), "plain"], {}, false],
+    ["a Python program", () => ["python3", join(work, "agent.py"), String(standInPort), "plain"], { PYTHONPATH: SDK_PY }, !hasPython],
+  ];
+  for (const [label, args, extra, skip] of programs) {
+    test(`${label}: two signals 1, 3 and 10 ms apart always leave a final record`, { skip }, async () => {
+      const bad = [];
+      for (const [first, second, gapMs] of patterns) {
+        const results = await Promise.all(
+          Array.from({ length: ROUNDS }, () => doubleSignal(args(), extra, first, second, gapMs)),
+        );
+        results.forEach((r) => { if (r) bad.push(`${first} then ${second} after ${gapMs} ms: ${r}`); });
+      }
+      assert.deepEqual(bad, [], `${bad.length} of ${patterns.length * ROUNDS} runs`);
+    });
+  }
+});
+
+describe("a signal that arrives while the program is being started is not lost", () => {
+  test("SIGTERM during the spawn call reaches the program and the record is written", async () => {
+    // Loaded into `vantio run` only. It sends SIGTERM to `vantio run` from
+    // inside the call that starts the program, before that call returns.
+    const hook = join(work, "signal-during-spawn.cjs");
+    writeFileSync(hook, `
+const cp = require("node:child_process");
+const { syncBuiltinESMExports } = require("node:module");
+const realSpawn = cp.spawn;
+let fired = false;
+cp.spawn = function spawnThenSignal(...args) {
+  const child = realSpawn.apply(this, args);
+  if (!fired) {
+    fired = true;
+    process.stderr.write("spawned " + child.pid + "\\n");
+    process.kill(process.pid, "SIGTERM");
+  }
+  return child;
+};
+syncBuiltinESMExports();
+`);
+    const h = newHome();
+    const run = startRun(["sleep", "60"], h, {}, ["--require", hook]);
+    const m = await until(() => /spawned (\d+)/.exec(run.stderr), "the program to be started");
+    const pid = Number(m[1]);
+    started.pids.add(pid);
+    const { code, signal } = await run.exited;
+    assert.equal(signal, "SIGTERM", `exit was code=${code} signal=${signal}`);
+    await until(() => !alive(pid), "the program to be gone: the early signal was not passed on", 5000);
+    const log = readOnlyRun(h);
+    assert.equal(log.run_state, undefined);
+    assert.equal(log.exit_signal, "SIGTERM", "vantio run waited for the program and recorded how it ended");
+    rmSync(h.home, { recursive: true, force: true });
+  });
+});
+
+describe("one run, one record owner", () => {
+  test("node: a hooked child process never replaces the running parent's record", async () => {
+    const h = newHome();
+    const marker = join(h.home, "parent-is-leaving");
+    writeFileSync(join(work, "child.cjs"), `
+require("node:http").request({ host: "127.0.0.1", port: process.argv[2], path: "/child", method: "POST" }, (res) => res.resume()).end("{}");
+`);
+    writeFileSync(join(work, "parent.mjs"), `
+import http from "node:http";
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const [port, marker, child] = process.argv.slice(2);
+function call(path) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: "127.0.0.1", port, path, method: "POST" }, (res) => { res.resume(); res.on("end", resolve); });
+    req.on("error", resolve);
+    req.end("{}");
+  });
+}
+await call("/parent-first");
+console.log("ready " + process.pid);
+const calls = setInterval(() => call("/parent-more"), 50);
+for (let i = 0; i < 3; i += 1) {
+  // The child inherits NODE_OPTIONS, so the hook is loaded in it too.
+  await new Promise((resolve) => spawn(process.execPath, [child, port], { stdio: "ignore" }).on("exit", resolve));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+}
+clearInterval(calls);
+writeFileSync(marker, "");
+`);
+    const run = startRun(["node", join(work, "parent.mjs"), String(standInPort), marker, join(work, "child.cjs")], h);
+    const pid = await run.childPid();
+    let over = false;
+    const exited = run.exitedWithin(90000).finally(() => { over = true; });
+    exited.catch(() => { /* reported by the await below */ });
+    let reads = 0;
+    const bad = [];
+    while (!over) {
+      let log = null;
+      try { log = JSON.parse(readFileSync(join(h.runs, runFiles(h)[0]), "utf8")); } catch { /* no file yet */ }
+      // The parent makes the marker file only when its work is over. A read
+      // made before that must be the parent's running record.
+      if (log && !existsSync(marker)) {
+        reads += 1;
+        const paths = [...new Set(log.calls.map((c) => c.path))].sort();
+        if (log.run_state !== "running" || log.pid !== pid || paths.includes("/child")) {
+          bad.push(`run_state=${log.run_state} pid=${log.pid} paths=${paths.join(",")}`);
+        }
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal((await exited).code, 0);
+    assert.deepEqual(bad.slice(0, 3), [], `${bad.length} of ${reads} reads were not the parent's running record`);
+    assert.ok(reads > 100, `${reads} reads`);
+    const log = readOnlyRun(h);
+    assert.equal(log.run_state, undefined);
+    assert.equal(log.pid, pid);
+    const paths = log.calls.map((c) => c.path).filter(Boolean);
+    assert.deepEqual([...new Set(paths)].sort(), ["/parent-first", "/parent-more"]);
+    assert.ok(paths.length > 20, "the parent's calls are in the final record");
+    rmSync(h.home, { recursive: true, force: true });
+  });
+
+  test("a nested vantio run has its own trace id and its own record", async () => {
+    const h = newHome();
+    writeFileSync(join(work, "outer.mjs"), `
+import http from "node:http";
+import { spawn } from "node:child_process";
+const [port, cli, inner] = process.argv.slice(2);
+function call(path) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: "127.0.0.1", port, path, method: "POST" }, (res) => { res.resume(); res.on("end", resolve); });
+    req.on("error", resolve);
+    req.end("{}");
+  });
+}
+await call("/outer-first");
+console.log("ready " + process.pid);
+const calls = setInterval(() => call("/outer-more"), 50);
+const code = await new Promise((resolve) => {
+  spawn(process.execPath, [cli, "run", "node", inner, port], { stdio: ["ignore", "ignore", "inherit"] }).on("exit", resolve);
+});
+await new Promise((resolve) => setTimeout(resolve, 300));
+clearInterval(calls);
+process.exit(code === 4 ? 0 : 9);
+`);
+    writeFileSync(join(work, "inner.mjs"), `
+import http from "node:http";
+const port = process.argv[2];
+function call(path) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: "127.0.0.1", port, path, method: "POST" }, (res) => { res.resume(); res.on("end", resolve); });
+    req.on("error", resolve);
+    req.end("{}");
+  });
+}
+for (let i = 0; i < 12; i += 1) { await call("/inner"); await new Promise((resolve) => setTimeout(resolve, 100)); }
+process.exit(4);
+`);
+    const run = startRun(["node", join(work, "outer.mjs"), String(standInPort), CLI_PATH, join(work, "inner.mjs")], h);
+    const outerPid = await run.childPid();
+    let over = false;
+    const exited = run.exitedWithin(90000).finally(() => { over = true; });
+    exited.catch(() => { /* reported by the await below */ });
+    // Which program pids and which calls each file ever held.
+    const seen = new Map();
+    while (!over) {
+      for (const file of runFiles(h)) {
+        try {
+          const log = JSON.parse(readFileSync(join(h.runs, file), "utf8"));
+          const entry = seen.get(file) || { pids: new Set(), kinds: new Set() };
+          entry.pids.add(log.pid);
+          for (const c of log.calls) if (c.path) entry.kinds.add(c.path.split("-")[0]);
+          seen.set(file, entry);
+        } catch { /* a file can go away between the list and the read */ }
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal((await exited).code, 0, "the inner run ended with the inner program's exit code 4");
+    const traces = [...run.stderr.matchAll(/run trace_id=(\S+)/g)].map((m) => m[1]);
+    assert.equal(traces.length, 2, run.stderr);
+    assert.notEqual(traces[0], traces[1], "the nested run did not reuse the outer trace id");
+    assert.deepEqual(runFiles(h).sort(), traces.map((t) => `${t}.json`).sort());
+    for (const [file, entry] of seen) {
+      assert.equal(entry.pids.size, 1, `${file} held records of ${entry.pids.size} programs`);
+      assert.equal(entry.kinds.size, 1, `${file} held calls of both runs: ${[...entry.kinds].join(",")}`);
+    }
+    const outer = JSON.parse(readFileSync(join(h.runs, `${traces[0]}.json`), "utf8"));
+    const inner = JSON.parse(readFileSync(join(h.runs, `${traces[1]}.json`), "utf8"));
+    assert.equal(outer.run_state, undefined);
+    assert.equal(inner.run_state, undefined);
+    assert.equal(outer.pid, outerPid);
+    assert.notEqual(inner.pid, outerPid);
+    assert.equal(outer.exit_code, 0);
+    assert.equal(inner.exit_code, 4);
+    assert.deepEqual([...new Set(outer.calls.map((c) => c.path).filter(Boolean))].sort(), ["/outer-first", "/outer-more"]);
+    assert.deepEqual([...new Set(inner.calls.map((c) => c.path).filter(Boolean))], ["/inner"]);
+    assert.equal(inner.calls.filter((c) => c.path === "/inner").length, 12);
+    rmSync(h.home, { recursive: true, force: true });
+  });
+
+  test("negative: a VANTIO_TRACE_ID set by the caller is still used", async () => {
+    const h = newHome();
+    const run = startRun(["sh", "-c", "exit 0"], h, { VANTIO_TRACE_ID: "caller-chosen-id" });
+    assert.equal((await run.exited).code, 0);
+    assert.deepEqual(runFiles(h), ["caller-chosen-id.json"]);
+    rmSync(h.home, { recursive: true, force: true });
   });
 });

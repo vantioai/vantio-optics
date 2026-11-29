@@ -144,3 +144,30 @@ test("run list marks running and unfinished runs; finished runs are unmarked", (
   assert.match(proveMarkdown(loadRun("stale", dir).log), /Run state \| unfinished/);
   rmSync(root, { recursive: true, force: true });
 });
+
+test("negative: a run_state the reader does not know is never listed as finished", () => {
+  const root = mkdtempSync(join(tmpdir(), "vantio-optics-mcp-"));
+  const dir = join(root, "runs");
+  mkdirSync(dir, { recursive: true });
+  const record = (trace, extra) => ({
+    vantio_run_log: "1",
+    trace_id: trace,
+    generated_at: new Date().toISOString(),
+    update_interval_ms: 5000,
+    calls: [],
+    ...extra,
+  });
+  const old = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  try {
+    writeFileSync(join(dir, "upper.json"), JSON.stringify(record("upper", { run_state: "RUNNING" })));
+    writeFileSync(join(dir, "other.json"), JSON.stringify(record("other", { run_state: "paused", generated_at: old })));
+    writeFileSync(join(dir, "empty.json"), JSON.stringify(record("empty", { run_state: "" })));
+    writeFileSync(join(dir, "word.json"), JSON.stringify(record("word", { run_state: "finished" })));
+    writeFileSync(join(dir, "none.json"), JSON.stringify(record("none", { run_state: null })));
+    const states = Object.fromEntries(listRunLogs(dir).map((e) => [e.trace_id, e.run_state]));
+    assert.deepEqual(states, { upper: "running", other: "unfinished", empty: "running", word: "finished", none: "finished" });
+    assert.match(proveMarkdown(loadRun("upper", dir).log), /Run state \| running/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

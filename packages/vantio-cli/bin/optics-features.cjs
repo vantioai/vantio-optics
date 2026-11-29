@@ -1123,11 +1123,13 @@ function runRecordIntervalMs(rawValue) {
   return Math.min(RUN_RECORD_INTERVAL_MAX_MS, Math.max(RUN_RECORD_INTERVAL_MIN_MS, value));
 }
 
-// "finished": no run_state marker. "running": marked and updated recently.
-// "unfinished": marked, but no update for 3 intervals (at least 15 seconds).
-// The program may have crashed or been killed. The last update is kept.
+// "finished": no run_state marker (or the word "finished"). "running": marked
+// and updated recently. "unfinished": marked, but no update for 3 intervals (at
+// least 15 seconds). The program may have crashed or been killed. The last
+// update is kept. Any other run_state value is read like "running": a marker
+// this reader does not know is never taken as finished.
 function runStateOf(log, nowMs) {
-  if (!log || typeof log !== "object" || log.run_state !== "running") {
+  if (!log || typeof log !== "object" || log.run_state == null || log.run_state === "finished") {
     return { state: "finished", age_ms: null };
   }
   const interval = Number(log.update_interval_ms) > 0 ? Number(log.update_interval_ms) : RUN_RECORD_INTERVAL_DEFAULT_MS;
