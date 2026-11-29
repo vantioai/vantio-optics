@@ -358,10 +358,15 @@ export function createFramer(transport) {
 
   // Frames come one at a time, so a caller judges and forwards each before the
   // next is built. Memory stays at one piece of at most MAX_FRAME bytes.
+  // Input waits in `pending` and is taken from the front. A call made from
+  // inside a caller's frame handler first takes what the outer call had left,
+  // then its own bytes, so the byte order holds and nothing is read twice.
+  const pending = [];
+  let pendingOff = 0;
   function* iterate(chunk) {
     const next = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    let offset = 0;
-    while (offset < next.length) {
+    if (next.length) pending.push(next);
+    while (pending.length) {
       const room = MAX_FRAME - buf.length;
       if (room <= 0) {
         buf = Buffer.alloc(0);
@@ -369,10 +374,15 @@ export function createFramer(transport) {
         yield frame("oversize", Buffer.alloc(0));
         continue;
       }
-      const take = Math.min(room, next.length - offset);
-      const piece = next.subarray(offset, offset + take);
+      const head = pending[0];
+      const take = Math.min(room, head.length - pendingOff);
+      const piece = head.subarray(pendingOff, pendingOff + take);
+      pendingOff += take;
+      if (pendingOff >= head.length) {
+        pending.shift();
+        pendingOff = 0;
+      }
       buf = buf.length === 0 ? Buffer.from(piece) : Buffer.concat([buf, piece]);
-      offset += take;
       yield* pull(false);
       if (buf.length >= MAX_FRAME) {
         buf = Buffer.alloc(0);
@@ -390,6 +400,8 @@ export function createFramer(transport) {
 
   function finish() {
     const out = [];
+    // Input a stopped caller left behind is framed first.
+    for (const fr of iterate(Buffer.alloc(0))) out.push(fr);
     for (const fr of pull(true)) out.push(fr);
     if (buf.length > MAX_FRAME) {
       buf = Buffer.alloc(0);
@@ -399,35 +411,32 @@ export function createFramer(transport) {
     return out;
   }
 
+  // buf and scanned are brought up to date before a frame goes out, so a
+  // caller that stops early, throws, or pushes more input from inside its own
+  // handler can neither re-read nor skip a byte.
   function* pullStdio(end) {
-    // `pos` walks forward through buf. buf is cut once, when the loop ends,
-    // so a long run of short lines costs one pass, not one copy per line.
-    let pos = 0;
-    let nextScanned = 0;
-    while (pos < buf.length) {
-      const rest = pos === 0 ? buf : buf.subarray(pos);
-      if (startsWithContentLength(rest)) {
-        buf = rest;
-        pos = 0;
+    while (buf.length) {
+      if (startsWithContentLength(buf)) {
         scanned = 0;
         const taken = takeContentLength();
-        if (taken === "need") break;
+        if (taken === "need") return;
         if (taken) yield taken;
         continue;
       }
       // A line ends at LF, at CRLF, or at a lone CR. A reader that splits on
       // CR sees a frame after a CR as a line of its own. The raw bytes of each
       // line keep their CR and LF as they came.
-      const eol = findLineEnd(buf, pos + (pos === 0 ? scanned : 0));
+      const eol = findLineEnd(buf, scanned);
       if (eol < 0) {
         if (end) {
-          if (rest.length) yield lineFrame(rest);
+          const rest = buf;
           buf = Buffer.alloc(0);
           scanned = 0;
+          yield lineFrame(rest);
           return;
         }
-        nextScanned = buf.length - pos;
-        break;
+        scanned = buf.length;
+        return;
       }
       let cut = eol + 1;
       if (buf[eol] === 0x0d) {
@@ -437,19 +446,17 @@ export function createFramer(transport) {
           // A CR is the last byte. A LF may follow in the next chunk, and a
           // CRLF line must be judged whole. Hold a line that is checked; a
           // line that is ignored anyway goes on at once.
-          const lone = lineFrame(buf.subarray(pos, cut));
-          if (lone.kind !== "ignore") {
-            nextScanned = eol - pos;
-            break;
+          if (lineFrame(buf.subarray(0, cut)).kind !== "ignore") {
+            scanned = eol;
+            return;
           }
         }
       }
-      const line = lineFrame(buf.subarray(pos, cut));
-      pos = cut;
+      const line = lineFrame(buf.subarray(0, cut));
+      buf = buf.subarray(cut);
+      scanned = 0;
       yield line;
     }
-    if (pos > 0) buf = pos >= buf.length ? Buffer.alloc(0) : buf.subarray(pos);
-    scanned = nextScanned;
   }
 
   function lineFrame(raw) {

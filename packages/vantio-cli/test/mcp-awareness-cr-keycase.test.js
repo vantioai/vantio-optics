@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
-import { PassThrough, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -830,7 +830,7 @@ test("observe: a throwing listener never makes a byte arrive twice and delivery 
 
 const MEM_CHILD = String.raw`
 import { createHash } from "node:crypto";
-import { PassThrough, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 const { createRuntime } = await import(process.env.LIB);
 const [kind, mode] = process.argv.slice(2);
 const PING = '{"jsonrpc":"2.0","id":2,"method":"ping"}';
@@ -927,6 +927,7 @@ test("enforce: an exception while a write is judged withholds the write, records
   } finally {
     Buffer.concat = realConcat;
   }
+  gate.stdin.on("error", () => {});
   gate.stdin.write(`${CALL}\n`);
   gate.stdin.write(`${PING}\n`);
   await later(50);
@@ -952,4 +953,477 @@ test("observe: an exception while a write is judged still passes the bytes, once
   gate.stdin.write(`${PING}\n`);
   await later(30);
   assert.equal(seen.join(""), `x\r${CALL}\n${PING}\n`);
+});
+
+// ---- review round 3 ----
+
+const NOTE = (i) => `{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"line ${String(i).padStart(6, "0")}"}}\n`;
+
+// A child that answers a ping at once, inside the write call. The listener on
+// the gated stdout writes a ping on its first chunk, so a write arrives while
+// the gate is still handing out the chunk it is on.
+async function reenter(mode, lines) {
+  const runtime = createRuntime();
+  const fromChild = new Readable({ read() {} });
+  const toChild = new Writable({
+    write(c, _e, cb) {
+      for (const l of c.toString().split("\n")) {
+        if (!l) continue;
+        const m = JSON.parse(l);
+        fromChild.push(`{"jsonrpc":"2.0","id":${m.id},"result":{"answer":${m.id}}}\n`);
+      }
+      cb();
+    },
+  });
+  const gate = runtime.createStdioPairGate({ fromChild, toChild, serverId: "child", policy: policy(mode, "allow"), onRecord: () => {} });
+  const got = [];
+  let asked = false;
+  gate.stdout.on("data", (c) => {
+    got.push(Buffer.from(c).toString());
+    if (!asked) {
+      asked = true;
+      gate.stdin.write('{"jsonrpc":"2.0","id":900001,"method":"ping"}\n');
+    }
+  });
+  await later(5);
+  const sent = Array.from({ length: lines }, (_, i) => NOTE(i));
+  fromChild.push(Buffer.from(sent.join("")));
+  await later(60);
+  return { text: got.join(""), sent };
+}
+
+test("a write from inside a listener, while a chunk is being judged: each server line arrives once, in order", async () => {
+  for (const mode of ["enforce", "observe"]) {
+    for (const lines of [1500, 3000]) {
+      const { text, sent } = await reenter(mode, lines);
+      const notes = text.split("\n").filter((l) => l.includes("notifications/message"));
+      assert.deepEqual(notes, sent.map((l) => l.trim()), `${mode} ${lines}`);
+      assert.equal(text.includes('"answer":900001'), true);
+      assert.equal(text.replace(/\{"jsonrpc":"2\.0","id":900001,"result":\{"answer":900001\}\}\n/, ""), sent.join(""), `${mode} ${lines}`);
+    }
+  }
+});
+
+test("enforce: child output caused by a write from inside a record callback waits for the chunk in hand", async () => {
+  const runtime = createRuntime();
+  const fromChild = new Readable({ read() {} });
+  const answer = '{"jsonrpc":"2.0","id":900001,"result":{"answer":900001}}\n';
+  const toChild = new Writable({
+    write(_c, _e, cb) {
+      fromChild.push(answer);
+      cb();
+    },
+  });
+  let gate;
+  let asked = false;
+  gate = runtime.createStdioPairGate({
+    fromChild,
+    toChild,
+    serverId: "child",
+    policy: ENF_ALLOW,
+    onRecord: (r) => {
+      if (!asked && r.direction === "server_to_client") {
+        asked = true;
+        gate.stdin.write('{"jsonrpc":"2.0","id":900001,"method":"ping"}\n');
+      }
+    },
+  });
+  const got = [];
+  gate.stdout.on("data", (c) => got.push(Buffer.from(c).toString()));
+  await later(5);
+  const sent = Array.from({ length: 1500 }, (_, i) => NOTE(i));
+  fromChild.push(Buffer.from(sent.join("")));
+  fromChild.push(null);
+  await once(gate.stdout, "end");
+  assert.equal(asked, true);
+  assert.equal(got.join(""), sent.join("") + answer);
+});
+
+test("client side: a write made while a client chunk is being forwarded arrives once, in order", async () => {
+  for (const mode of ["enforce", "observe"]) {
+    for (const count of [1500, 3000]) {
+      const runtime = createRuntime();
+      const seen = [];
+      const extra = '{"jsonrpc":"2.0","method":"notifications/initialized","params":{"n":"extra"}}\n';
+      let gate;
+      let wrote = false;
+      const toChild = new Writable({
+        write(c, _e, cb) {
+          seen.push(c.toString());
+          if (!wrote) {
+            wrote = true;
+            gate.stdin.write(extra);
+          }
+          cb();
+        },
+      });
+      gate = runtime.createStdioPairGate({ fromChild: new PassThrough(), toChild, serverId: "child", policy: policy(mode, "allow"), onRecord: () => {} });
+      const lines = Array.from({ length: count }, (_, i) => NOTE(i));
+      gate.stdin.write(lines.join(""));
+      await later(60);
+      assert.equal(wrote, true);
+      assert.equal(seen.join(""), lines.join("") + extra, `${mode} ${count}`);
+    }
+  }
+});
+
+test("a write from inside the callback that carries a refusal is handled once, in order (enforce)", async () => {
+  const runtime = createRuntime();
+  const seen = [];
+  const gate = runtime.createStdioPairGate({
+    fromChild: new PassThrough(),
+    toChild: new Writable({ write: (c, _e, cb) => (seen.push(c.toString()), cb()) }),
+    serverId: "child",
+    policy: ENF_ALLOW,
+    onRecord: () => {},
+  });
+  const back = [];
+  let again = false;
+  gate.stdout.on("data", (c) => {
+    back.push(Buffer.from(c).toString());
+    if (!again) {
+      again = true;
+      gate.stdin.write(`${PING}\n`);
+    }
+  });
+  await later(5);
+  gate.stdin.write(`${CALL}\n${PING}\n`);
+  await later(40);
+  assert.equal(back.join("").match(/vantio_mcp_policy_block/g).length, 1);
+  assert.equal(seen.join(""), `${PING}\n${PING}\n`);
+});
+
+test("tap: a record sink that throws loses that record and nothing is judged twice", async () => {
+  const runtime = createRuntime();
+  const rs = new PassThrough();
+  rs.on("data", () => {});
+  const ids = [];
+  let n = 0;
+  const R = (id) => `{"jsonrpc":"2.0","id":${id},"result":{}}\n`;
+  runtime.tapReadable(rs, {
+    transport: "stdio",
+    direction: "server_to_client",
+    serverId: "child",
+    policy: policy("observe", "allow"),
+    onRecord: (r) => {
+      n += 1;
+      if (n === 2) throw new Error("sink failed");
+      ids.push(r.id_number);
+    },
+  });
+  rs.write(R(1) + R(2) + R(3));
+  await later(10);
+  // The rest of the chunk is judged at once, not held for the next chunk.
+  assert.deepEqual(ids, [1, 3]);
+  rs.write(R(4));
+  await later(10);
+  assert.deepEqual(ids, [1, 3, 4]);
+});
+
+test("tap: lines that are not JSON are not logged", async () => {
+  const runtime = createRuntime();
+  const rs = new PassThrough();
+  rs.on("data", () => {});
+  const records = [];
+  runtime.tapReadable(rs, { transport: "stdio", direction: "server_to_client", serverId: "child", policy: policy("observe", "allow"), onRecord: (r) => records.push(r) });
+  rs.write("hello\n\r\r\nworld\n");
+  await later(10);
+  assert.equal(records.length, 0);
+});
+
+test("the record time is correct at clock time 0 and moves on", async () => {
+  const script = `
+import { mock } from "node:test";
+mock.timers.enable({ apis: ["Date"], now: 0 });
+const { createRuntime } = await import(process.env.LIB);
+const rt = createRuntime();
+const at = () => rt.observeBuffer(Buffer.from('{"jsonrpc":"2.0","id":1,"method":"ping"}\\n'), { transport: "stdio", direction: "client_to_server", serverId: "child", policy: { mode: "observe", servers: {} } }).records[0].at;
+const first = at();
+mock.timers.tick(5000);
+console.log(JSON.stringify([first, at()]));
+`;
+  const dir = mkdtempSync(join(tmpdir(), "vantio-van455-time-"));
+  try {
+    const file = join(dir, "t.mjs");
+    writeFileSync(file, script);
+    const out = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [file], { env: { PATH: process.env.PATH, LIB }, stdio: ["ignore", "pipe", "ignore"] });
+      let text = "";
+      child.stdout.on("data", (c) => (text += c));
+      child.on("close", () => resolve(text));
+    });
+    assert.deepEqual(JSON.parse(out), ["1970-01-01T00:00:00.000Z", "1970-01-01T00:00:05.000Z"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("enforce: after a listener throws, the error frame goes out once, stdout ends, child stdin ends, later writes fail", async () => {
+  const runtime = createRuntime();
+  const records = [];
+  let childEnded = false;
+  const toChild = new Writable({ write: (_c, _e, cb) => cb() });
+  toChild.on("finish", () => {
+    childEnded = true;
+  });
+  const fromChild = new PassThrough();
+  const gate = runtime.createStdioPairGate({ fromChild, toChild, serverId: "child", policy: ENF_ALLOW, onRecord: (r) => records.push(r) });
+  const got = [];
+  let throws = 1;
+  gate.stdout.on("data", (c) => {
+    got.push(Buffer.from(c).toString());
+    if (throws-- > 0) throw new Error("listener bug");
+  });
+  const ended = once(gate.stdout, "end");
+  await later(10);
+  fromChild.write("first\n");
+  await ended;
+  assert.equal(got.length, 2);
+  assert.match(got[1], /gate_error/);
+  assert.equal(records.filter((r) => r.decision && r.decision.reason === "gate_error").length, 1);
+  assert.equal(childEnded, true);
+  await later(10);
+  assert.equal(gate.stdin.writableEnded, true);
+  const failure = await new Promise((resolve) => gate.stdin.write(`${PING}\n`, resolve));
+  assert.match(failure.code, /ERR_STREAM_(WRITE_AFTER_END|DESTROYED)/);
+});
+
+test("enforce: a listener that throws on every chunk does not loop", async () => {
+  const runtime = createRuntime();
+  const fromChild = new PassThrough();
+  const gate = runtime.createStdioPairGate({ fromChild, toChild: new Writable({ write: (_c, _e, cb) => cb() }), serverId: "child", policy: ENF_ALLOW, onRecord: () => {} });
+  let calls = 0;
+  gate.stdout.on("data", () => {
+    calls += 1;
+    throw new Error("always");
+  });
+  await later(10);
+  fromChild.write("first\n");
+  await later(30);
+  assert.equal(calls <= 2, true);
+  assert.equal(gate.stdout.readableEnded || gate.stdout.destroyed || calls > 0, true);
+});
+
+test("observe: gate_error is recorded once however often the listener throws", async () => {
+  const runtime = createRuntime();
+  const fromChild = new PassThrough();
+  const records = [];
+  const gate = runtime.createStdioPairGate({ fromChild, toChild: new Writable({ write: (_c, _e, cb) => cb() }), serverId: "child", policy: policy("observe", "allow"), onRecord: (r) => records.push(r) });
+  gate.stdout.on("data", () => {
+    throw new Error("always");
+  });
+  await later(10);
+  for (const part of ["a\n", "b\n", "c\n"]) {
+    fromChild.write(part);
+    await later(10);
+  }
+  assert.equal(records.filter((r) => r.decision && r.decision.reason === "gate_error").length, 1);
+});
+
+test("enforce: lines after the one that made the listener throw are not judged or recorded", async () => {
+  const runtime = createRuntime();
+  const fromChild = new PassThrough();
+  const records = [];
+  const gate = runtime.createStdioPairGate({ fromChild, toChild: new Writable({ write: (_c, _e, cb) => cb() }), serverId: "child", policy: ENF_ALLOW, onRecord: (r) => records.push(r) });
+  gate.stdout.on("data", () => {
+    throw new Error("first data");
+  });
+  await later(10);
+  const unmatched = '{"jsonrpc":"2.0","id":5,"result":{}}\n';
+  fromChild.write(NOTE(1) + unmatched + NOTE(2) + NOTE(3));
+  await later(40);
+  const server = records.filter((r) => r.direction === "server_to_client");
+  assert.equal(server.length, 2);
+  assert.equal(records.filter((r) => r.decision && r.decision.reason === "gate_error").length, 1);
+});
+
+test("result and error keys in another case are read like the exact case", () => {
+  const frames = [
+    { jsonrpc: "2.0", id: 1, result: {} },
+    { jsonrpc: "2.0", id: 1, error: { code: -1, message: "x" } },
+  ];
+  const upper = [
+    { JSONRPC: "2.0", ID: 1, RESULT: {} },
+    { JSONRPC: "2.0", ID: 1, ERROR: { code: -1, message: "x" } },
+  ];
+  for (let i = 0; i < frames.length; i += 1) {
+    const want = sweepRecords(`${JSON.stringify(frames[i])}\n`, "server_to_client").map((r) => `${r.decision.action}/${r.decision.reason}`);
+    const got = sweepRecords(`${JSON.stringify(upper[i])}\n`, "server_to_client").map((r) => `${r.decision.action}/${r.decision.reason}`);
+    assert.deepEqual(got, want);
+    assert.match(want[0], /unmatched_result/);
+  }
+});
+
+test("a child stream error reaches the gated stdout", async () => {
+  const runtime = createRuntime();
+  const fromChild = new PassThrough();
+  const gate = runtime.createStdioPairGate({ fromChild, toChild: new Writable({ write: (_c, _e, cb) => cb() }), serverId: "child", policy: ENF_ALLOW, onRecord: () => {} });
+  const failed = new Promise((resolve) => gate.stdout.once("error", resolve));
+  fromChild.destroy(new Error("child pipe broke"));
+  assert.equal((await failed).message, "child pipe broke");
+});
+
+test("enforce: an error frame is held back while a server line is half written", async () => {
+  const runtime = createRuntime();
+  const fromChild = new PassThrough();
+  const gate = runtime.createStdioPairGate({ fromChild, toChild: new Writable({ write: (_c, _e, cb) => cb() }), serverId: "child", policy: ENF_ALLOW, onRecord: () => {} });
+  const back = [];
+  gate.stdout.on("data", (c) => back.push(Buffer.from(c).toString()));
+  await later(10);
+  fromChild.write("hel");
+  await later(10);
+  gate.stdin.write(`${CALL}\n`);
+  await later(10);
+  assert.equal(back.join(""), "");
+  fromChild.write("lo\n");
+  await later(10);
+  assert.match(back.join(""), /^hello\n\{"jsonrpc":"2\.0","id":7,"error"/);
+});
+
+test("the oversize cut is at MAX_FRAME bytes without a line end, not before and not after", () => {
+  const max = 256 * 1024;
+  const kinds = (buf) => {
+    const f = createFramer("stdio");
+    const out = f.push(buf).map((x) => x.kind);
+    return out.concat(f.finish().map((x) => x.kind));
+  };
+  assert.deepEqual(kinds(Buffer.alloc(max, 0x78)), ["oversize"]);
+  assert.deepEqual(kinds(Buffer.alloc(max - 1, 0x78)), ["ignore"]);
+  const exact = Buffer.alloc(max, 0x78);
+  exact[max - 1] = 0x0a;
+  assert.deepEqual(kinds(exact), ["ignore"]);
+});
+
+test("a plain-text line that ends in a last-byte CR is forwarded at once; a JSON line waits", async () => {
+  const runtime = createRuntime();
+  const seen = [];
+  const gate = runtime.createStdioPairGate({
+    fromChild: new PassThrough(),
+    toChild: new Writable({ write: (c, _e, cb) => (seen.push(c.toString()), cb()) }),
+    serverId: "child",
+    policy: ENF_ALLOW,
+    onRecord: () => {},
+  });
+  gate.stdin.write("plain text\r");
+  await later(10);
+  assert.equal(seen.join(""), "plain text\r");
+  gate.stdin.write(`${PING}\r`);
+  await later(10);
+  assert.equal(seen.join(""), "plain text\r");
+  gate.stdin.write("\n");
+  await later(10);
+  assert.equal(seen.join(""), `plain text\r${PING}\r\n`);
+});
+
+test("a listener added after the gate was made gets the first chunk in the same call", async () => {
+  const runtime = createRuntime();
+  const fromChild = new PassThrough();
+  const gate = runtime.createStdioPairGate({ fromChild, toChild: new Writable({ write: (_c, _e, cb) => cb() }), serverId: "child", policy: ENF_ALLOW, onRecord: () => {} });
+  const got = [];
+  gate.stdout.on("data", (c) => got.push(Buffer.from(c).toString()));
+  await later(10);
+  fromChild.write("now\n");
+  assert.deepEqual(got, ["now\n"]);
+});
+
+test("framer: input pushed from inside the frame loop is read once, in byte order", () => {
+  const framer = createFramer("stdio");
+  const seen = [];
+  let inner = false;
+  for (const fr of framer.iterate(Buffer.from("aaa\nbbb\n"))) {
+    seen.push(fr.raw.toString());
+    if (!inner) {
+      inner = true;
+      for (const f2 of framer.iterate(Buffer.from("ccc\n"))) seen.push(f2.raw.toString());
+    }
+  }
+  assert.deepEqual(seen, ["aaa\n", "bbb\n", "ccc\n"]);
+});
+
+test("framer: a push from inside the loop of a chunk larger than MAX_FRAME keeps the byte order", () => {
+  const framer = createFramer("stdio");
+  const lines = Array.from({ length: 6000 }, (_, i) => NOTE(i));
+  const big = Buffer.from(lines.join(""));
+  assert.equal(big.length > 2 * 256 * 1024, true);
+  const tail = Buffer.from(NOTE(999999));
+  const parts = [];
+  let inner = false;
+  for (const fr of framer.iterate(big)) {
+    parts.push(fr.raw);
+    if (!inner) {
+      inner = true;
+      for (const f2 of framer.push(tail)) parts.push(f2.raw);
+    }
+  }
+  for (const fr of framer.finish()) parts.push(fr.raw);
+  assert.equal(parts.length, 6001);
+  assert.equal(Buffer.concat(parts).equals(Buffer.concat([big, tail])), true);
+});
+
+test("framer: input left by a caller that stopped early is framed by the next call, once", () => {
+  const framer = createFramer("stdio");
+  const lines = Array.from({ length: 6000 }, (_, i) => NOTE(i));
+  const big = Buffer.from(lines.join(""));
+  const parts = [];
+  for (const fr of framer.iterate(big)) {
+    parts.push(fr.raw);
+    break;
+  }
+  for (const fr of framer.push(Buffer.from(NOTE(999999)))) parts.push(fr.raw);
+  assert.equal(Buffer.concat(parts).equals(Buffer.concat([big, Buffer.from(NOTE(999999))])), true);
+});
+
+test("enforce: a write made from inside the gate_error record callback is not forwarded and does not loop", async () => {
+  const runtime = createRuntime();
+  const seen = [];
+  const records = [];
+  let gate;
+  const fromChild = new PassThrough();
+  gate = runtime.createStdioPairGate({
+    fromChild,
+    toChild: new Writable({ write: (c, _e, cb) => (seen.push(c.toString()), cb()) }),
+    serverId: "child",
+    policy: ENF_ALLOW,
+    onRecord: (r) => {
+      records.push(r);
+      if (r.decision && r.decision.reason === "gate_error") gate.stdin.write(`${PING}\n`);
+    },
+  });
+  gate.stdin.on("error", () => {});
+  const got = [];
+  let first = true;
+  gate.stdout.on("data", (c) => {
+    got.push(Buffer.from(c).toString());
+    if (first) {
+      first = false;
+      throw new Error("listener bug");
+    }
+  });
+  const ended = once(gate.stdout, "end");
+  await later(10);
+  fromChild.write(NOTE(1) + NOTE(2));
+  await ended;
+  await later(20);
+  assert.equal(records.filter((r) => r.decision && r.decision.reason === "gate_error").length, 1);
+  assert.equal(seen.join(""), "");
+  assert.equal(got.join(""), `${NOTE(1)}${NOTE(2)}{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"vantio_mcp_policy_block","data":{"finding":"gate_error"}}}\n`);
+  assert.equal(gate.stdin.writableEnded, true);
+});
+
+test("stdout: the first chunk reaches an attached data listener in the same call that pushed it", async () => {
+  for (const mode of ["enforce", "observe"]) {
+    const runtime = createRuntime();
+    const fromChild = new Readable({ read() {} });
+    const gate = runtime.createStdioPairGate({ fromChild, toChild: new PassThrough(), serverId: "child", policy: policy(mode, "allow"), onRecord: () => {} });
+    const got = [];
+    gate.stdout.on("data", (c) => got.push(Buffer.from(c).toString()));
+    let seenByNext = -1;
+    fromChild.on("data", () => {
+      seenByNext = got.length;
+    });
+    fromChild.push('{"jsonrpc":"2.0","id":1,"result":{}}\n');
+    await later(20);
+    assert.equal(seenByNext, 1, mode);
+    assert.equal(got.length, 1, mode);
+  }
 });

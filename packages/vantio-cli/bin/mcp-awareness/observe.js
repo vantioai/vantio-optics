@@ -102,11 +102,34 @@ export function createStdioPairGate({ fromChild, toChild, onClientFrame, onServe
     } catch {
       if (enforce) {
         if (!broken) fault();
-        endOut();
+        closeAll();
       } else {
         recordFault();
       }
     }
+  }
+
+  // After a fault in enforce: the policy error goes out once if the listener
+  // lets it (one try, no loop), stdout ends, the child's stdin ends, and later
+  // writes to gate.stdin fail as writes after end.
+  let closed = false;
+  function closeAll() {
+    if (closed) return;
+    closed = true;
+    while (queued.length && outOpen()) {
+      try {
+        stdout.push(queued.shift());
+      } catch {
+        /* the listener threw again */
+      }
+    }
+    endOut();
+    try {
+      toChild.end();
+    } catch {
+      /* already closed */
+    }
+    if (!stdin.writableEnded) stdin.end();
   }
 
   function endOut() {
@@ -130,9 +153,10 @@ export function createStdioPairGate({ fromChild, toChild, onClientFrame, onServe
     }
   }
 
+  // The error frame is queued before the record callback runs, so a write made
+  // from inside that callback cannot close the streams without it.
   function fault() {
     broken = true;
-    recordFault();
     if (enforce) {
       queued.push(
         Buffer.from(
@@ -140,6 +164,7 @@ export function createStdioPairGate({ fromChild, toChild, onClientFrame, onServe
         ),
       );
     }
+    recordFault();
   }
 
   // Enforce: frames that are forwarded are written in runs, in order. Frames
@@ -212,7 +237,7 @@ export function createStdioPairGate({ fromChild, toChild, onClientFrame, onServe
         }
       }
       flushErrors();
-      if (broken) endOut();
+      if (broken) closeAll();
       cb();
     },
     final(cb) {
@@ -233,12 +258,32 @@ export function createStdioPairGate({ fromChild, toChild, onClientFrame, onServe
         }
       }
       flushErrors();
-      if (broken) endOut();
+      if (broken) closeAll();
       cb();
     },
   });
 
+  // A write from inside a listener can make the child answer at once, which
+  // calls onChild again while a chunk is still being judged. That input waits
+  // and is handled in order when the current chunk is done.
+  const inbox = [];
+  let draining = false;
   function onChild(chunk) {
+    inbox.push(chunk);
+    if (draining) return;
+    draining = true;
+    try {
+      while (inbox.length) {
+        const next = inbox.shift();
+        if (next === null) finishChild();
+        else handleChunk(next);
+      }
+    } finally {
+      draining = false;
+    }
+  }
+
+  function handleChunk(chunk) {
     if (!enforce) {
       emitOut(chunk);
       try {
@@ -256,13 +301,18 @@ export function createStdioPairGate({ fromChild, toChild, onClientFrame, onServe
     }
     inboundPartial = serverFramer.buffered() > 0;
     flushErrors();
-    if (broken) endOut();
+    if (broken) closeAll();
   }
 
   let childDone = false;
   // The child's last line may have no line end. Judge it like any other, then
   // end stdout so a reader waiting for `end` is released.
   function onChildEnd() {
+    if (draining) inbox.push(null);
+    else finishChild();
+  }
+
+  function finishChild() {
     if (childDone) return;
     childDone = true;
     try {
