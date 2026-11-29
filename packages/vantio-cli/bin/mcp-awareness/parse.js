@@ -29,6 +29,27 @@ function fail() {
   return null;
 }
 
+// A lenient JSON reader (Go's encoding/json, for one) matches a field name in
+// any letter case. The long s (U+017F) is the one non-ASCII letter that folds
+// into a letter of these names. Keys are fold-checked here, stored or not, so
+// the key cap (a memory bound) cannot hide one.
+const FOLD_NAMES = new Set(["jsonrpc", "method", "id", "params", "result", "error", "name", "arguments"]);
+
+export function foldKey(key) {
+  return key.toLowerCase().replace(/\u017f/g, "s");
+}
+
+function noteFold(folds, key, value) {
+  if (key.length > 9) return folds;
+  const name = foldKey(key);
+  if (!FOLD_NAMES.has(name)) return folds;
+  const map = folds || new Map();
+  const hit = map.get(name);
+  if (hit) hit.count += 1;
+  else map.set(name, { count: 1, value });
+  return map;
+}
+
 function parseValue(ctx) {
   if (ctx.depth > MAX_DEPTH) {
     ctx.truncated = true;
@@ -159,6 +180,7 @@ function parseObject(ctx) {
     return { t: "object", map, order, dup };
   }
   let stored = 0;
+  let folds = null;
   while (ctx.i < ctx.n) {
     if (s[ctx.i] !== '"') {
       ctx.depth -= 1;
@@ -181,6 +203,7 @@ function parseObject(ctx) {
       ctx.depth -= 1;
       return fail();
     }
+    folds = noteFold(folds, keyNode.v, value);
     if (Object.prototype.hasOwnProperty.call(map, keyNode.v)) {
       dup = true;
       ctx.dups = true;
@@ -200,7 +223,7 @@ function parseObject(ctx) {
     if (s[ctx.i] === "}") {
       ctx.i += 1;
       ctx.depth -= 1;
-      return { t: "object", map, order, dup };
+      return { t: "object", map, order, dup, folds };
     }
     ctx.depth -= 1;
     return fail();
@@ -322,6 +345,8 @@ function frame(kind, raw, extra) {
 
 export function createFramer(transport) {
   let buf = Buffer.alloc(0);
+  // The first `scanned` bytes of `buf` are known to hold no line end (stdio).
+  let scanned = 0;
   const kind = transport || "stdio";
 
   function pull(end) {
@@ -331,104 +356,192 @@ export function createFramer(transport) {
     return pullStdio(end);
   }
 
-  function push(chunk) {
+  // Frames come one at a time, so a caller judges and forwards each before the
+  // next is built. Memory stays at one piece of at most MAX_FRAME bytes.
+  // Input waits in `pending` and is taken from the front. A call made from
+  // inside a caller's frame handler first takes what the outer call had left,
+  // then its own bytes, so the byte order holds and nothing is read twice.
+  const pending = [];
+  let pendingOff = 0;
+  function* iterate(chunk) {
     const next = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    const out = [];
-    let offset = 0;
-    while (offset < next.length) {
+    if (next.length) pending.push(next);
+    while (pending.length) {
       const room = MAX_FRAME - buf.length;
       if (room <= 0) {
         buf = Buffer.alloc(0);
-        out.push(frame("oversize", Buffer.alloc(0)));
+        scanned = 0;
+        yield frame("oversize", Buffer.alloc(0));
         continue;
       }
-      const take = Math.min(room, next.length - offset);
-      const piece = next.subarray(offset, offset + take);
+      const head = pending[0];
+      const take = Math.min(room, head.length - pendingOff);
+      const piece = head.subarray(pendingOff, pendingOff + take);
+      pendingOff += take;
+      if (pendingOff >= head.length) {
+        pending.shift();
+        pendingOff = 0;
+      }
       buf = buf.length === 0 ? Buffer.from(piece) : Buffer.concat([buf, piece]);
-      offset += take;
-      out.push(...pull(false));
+      yield* pull(false);
       if (buf.length >= MAX_FRAME) {
         buf = Buffer.alloc(0);
-        out.push(frame("oversize", Buffer.alloc(0)));
+        scanned = 0;
+        yield frame("oversize", Buffer.alloc(0));
       }
     }
+  }
+
+  function push(chunk) {
+    const out = [];
+    for (const fr of iterate(chunk)) out.push(fr);
     return out;
   }
 
   function finish() {
-    const out = pull(true);
+    const out = [];
+    // Input a stopped caller left behind is framed first.
+    for (const fr of iterate(Buffer.alloc(0))) out.push(fr);
+    for (const fr of pull(true)) out.push(fr);
     if (buf.length > MAX_FRAME) {
       buf = Buffer.alloc(0);
+      scanned = 0;
       out.push(frame("oversize", Buffer.alloc(0)));
     }
     return out;
   }
 
-  function pullStdio(end) {
-    const out = [];
+  // buf and scanned are brought up to date before a frame goes out, so a
+  // caller that stops early, throws, or pushes more input from inside its own
+  // handler can neither re-read nor skip a byte.
+  function* pullStdio(end) {
     while (buf.length) {
       if (startsWithContentLength(buf)) {
-        const taken = takeContentLength();
-        if (taken === "need") break;
-        if (taken) out.push(taken);
+        scanned = 0;
+        const taken = takeContentLength(end);
+        if (taken === "need") return;
+        if (taken) yield taken;
         continue;
       }
-      const nl = buf.indexOf(0x0a);
-      if (nl < 0) {
+      // A line ends at LF, at CRLF, or at a lone CR. A reader that splits on
+      // CR sees a frame after a CR as a line of its own. The raw bytes of each
+      // line keep their CR and LF as they came.
+      const eol = findLineEnd(buf, scanned);
+      if (eol < 0) {
         if (end) {
-          if (buf.length) out.push(lineFrame(buf));
+          const rest = buf;
           buf = Buffer.alloc(0);
+          scanned = 0;
+          yield lineFrame(rest);
+          return;
         }
-        break;
+        scanned = buf.length;
+        return;
       }
-      const raw = buf.subarray(0, nl + 1);
-      buf = buf.subarray(nl + 1);
-      out.push(lineFrame(raw));
+      let cut = eol + 1;
+      if (buf[eol] === 0x0d) {
+        if (cut < buf.length) {
+          if (buf[cut] === 0x0a) cut += 1;
+        } else if (!end) {
+          // A CR is the last byte. A LF may follow in the next chunk, and a
+          // CRLF line must be judged whole. Hold a line that is checked; a
+          // line that is ignored anyway goes on at once.
+          if (lineFrame(buf.subarray(0, cut)).kind !== "ignore") {
+            scanned = eol;
+            return;
+          }
+        }
+      }
+      const line = lineFrame(buf.subarray(0, cut));
+      buf = buf.subarray(cut);
+      scanned = 0;
+      yield line;
     }
-    return out;
   }
 
   function lineFrame(raw) {
+    // A bare line end is an empty line. Most of a CR-dense stream is this.
+    if (raw.length <= 2 && (raw[0] === 0x0d || raw[0] === 0x0a) && (raw.length === 1 || raw[1] === 0x0a)) {
+      return frame("ignore", raw, { reason: "empty" });
+    }
     let text;
     const decoded = decodeUtf8(raw);
     if (!decoded.ok) return frame("invalid_utf8", raw);
-    text = decoded.text.replace(/\r?\n$/, "");
+    text = decoded.text.replace(/\r?\n$|\r$/, "");
     if (text.length === 0) return frame("ignore", raw, { reason: "empty" });
-    const trimmed = text.trimStart();
+    const trimmed = text.replace(LEADING_STRIP, "");
     if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
       return frame("ignore", raw, { reason: "ignored_non_json" });
     }
     return frame("json", raw, { text: trimmed });
   }
 
-  function takeContentLength() {
-    const sep = findHeaderEnd(buf);
-    if (sep < 0) {
-      if (buf.length > MAX_FRAME) {
-        buf = Buffer.alloc(0);
-        return frame("oversize", Buffer.alloc(0));
+  // A Content-Length block is one frame only when a reader of either framing
+  // sees the same thing in it. The header block: `Name: value` lines that each
+  // end in CRLF, then an empty CRLF line; the names are Content-Length (once,
+  // digits only) and Content-Type. The body: exactly the declared bytes, with
+  // no CR or LF in them, so a reader that splits lines finds no line of its
+  // own inside. Anything else is a malformed frame, which enforce withholds:
+  // the header lines read so far, or the first line when that one is at fault,
+  // or the header and body when the body is at fault. What follows is framed
+  // again from the next byte, so no byte passes without being part of a frame.
+  function takeContentLength(end) {
+    let pos = 0;
+    let count = 0;
+    let len = 0;
+    let sep = -1;
+    let lines = 0;
+    while (sep < 0) {
+      let eol = pos;
+      while (eol < buf.length && eol - pos <= MAX_HEADER_LINE && buf[eol] !== 0x0d && buf[eol] !== 0x0a) eol += 1;
+      // A line end may still come, unless the line is already too long. At
+      // the end of input it never will.
+      const open = eol >= buf.length || (buf[eol] === 0x0d && eol + 1 >= buf.length);
+      if (open && !end) return "need";
+      const crlf = !open && buf[eol] === 0x0d && buf[eol + 1] === 0x0a;
+      const line = buf.subarray(pos, eol).toString("latin1");
+      if (crlf && line.length === 0) {
+        sep = eol + 2;
+        break;
       }
-      return "need";
+      lines += 1;
+      const header = crlf && lines <= MAX_HEADER_LINES ? HEADER_LINE.exec(line) : null;
+      const isLength = header != null && header[1].toLowerCase() === "content-length";
+      if (!header || (isLength && !/^[0-9]+$/.test(header[2]))) {
+        let cut = pos;
+        if (pos === 0) cut = open ? eol : crlf ? eol + 2 : eol + 1;
+        return malformedHead(cut);
+      }
+      if (isLength) {
+        count += 1;
+        len = Number(header[2]);
+      }
+      pos = eol + 2;
     }
-    const head = buf.subarray(0, sep).toString("latin1");
-    const lens = [...head.matchAll(/content-length\s*:\s*([0-9]+)/gi)];
-    if (lens.length !== 1) {
-      const raw = buf.subarray(0, sep);
-      buf = buf.subarray(sep);
-      return frame("malformed_frame", raw, { reason: "content_length_rejected" });
-    }
-    const len = Number(lens[0][1]);
-    if (!Number.isSafeInteger(len) || len < 0 || len > MAX_FRAME) {
+    if (count !== 1) return malformedHead(sep);
+    if (!Number.isSafeInteger(len) || len > MAX_FRAME) {
       buf = Buffer.alloc(0);
       return frame("oversize", Buffer.alloc(0));
     }
-    if (buf.length < sep + len) return "need";
+    if (buf.length < sep + len) {
+      if (!end) return "need";
+      return malformedHead(buf.length);
+    }
     const raw = buf.subarray(0, sep + len);
     const body = buf.subarray(sep, sep + len);
     buf = buf.subarray(sep + len);
+    if (body.includes(0x0a) || body.includes(0x0d)) {
+      return frame("malformed_frame", raw, { reason: "content_length_rejected" });
+    }
     const decoded = decodeUtf8(body);
     if (!decoded.ok) return frame("invalid_utf8", raw);
     return frame("json", raw, { text: decoded.text });
+  }
+
+  function malformedHead(cut) {
+    const raw = buf.subarray(0, cut);
+    buf = buf.subarray(cut);
+    return frame("malformed_frame", raw, { reason: "content_length_rejected" });
   }
 
   function pullSse(end) {
@@ -495,7 +608,8 @@ export function createFramer(transport) {
     const type = headerValue(head, "content-type");
     if (type.includes("text/event-stream")) {
       const sse = createFramer("sse");
-      out.push(...sse.push(body), ...sse.finish());
+      for (const fr of sse.push(body)) out.push(fr);
+      for (const fr of sse.finish()) out.push(fr);
       return out;
     }
     const decoded = decodeUtf8(body);
@@ -520,11 +634,43 @@ export function createFramer(transport) {
   return {
     push,
     finish,
+    iterate,
     buffered() {
       return buf.length;
     },
   };
 }
+
+// Bytes looked at by findLineEnd. Tests read it to check that scanning is
+// linear in the input; nothing else does.
+export const scanStats = { bytes: 0 };
+
+// One forward scan from `from`. Returns the index of the first LF or CR, or -1.
+function findLineEnd(buffer, from) {
+  for (let i = from; i < buffer.length; i += 1) {
+    const b = buffer[i];
+    if (b === 0x0a || b === 0x0d) {
+      scanStats.bytes += i - from + 1;
+      return i;
+    }
+  }
+  scanStats.bytes += buffer.length - from;
+  return -1;
+}
+
+// What a reader may strip from the start of a line before it parses it:
+// JavaScript trim() (the White_Space code points, the line terminators and
+// U+FEFF, all in \s) and Python str.strip(), which also takes U+001C to
+// U+001F and U+0085.
+const LEADING_STRIP = /^[\s\u001c-\u001f\u0085]+/;
+
+// A header block is short. These caps bound what is read again when a block
+// arrives in pieces.
+const MAX_HEADER_LINE = 256;
+const MAX_HEADER_LINES = 4;
+
+// One header line of a Content-Length block, without its CRLF.
+const HEADER_LINE = /^(content-length|content-type):[ \t]*([A-Za-z0-9 \t;=\/+.\-"_]*)$/i;
 
 function startsWithContentLength(buffer) {
   const n = Math.min(buffer.length, 20);
