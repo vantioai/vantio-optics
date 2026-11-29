@@ -418,7 +418,7 @@ export function createFramer(transport) {
     while (buf.length) {
       if (startsWithContentLength(buf)) {
         scanned = 0;
-        const taken = takeContentLength();
+        const taken = takeContentLength(end);
         if (taken === "need") return;
         if (taken) yield taken;
         continue;
@@ -469,41 +469,79 @@ export function createFramer(transport) {
     if (!decoded.ok) return frame("invalid_utf8", raw);
     text = decoded.text.replace(/\r?\n$|\r$/, "");
     if (text.length === 0) return frame("ignore", raw, { reason: "empty" });
-    const trimmed = text.trimStart();
+    const trimmed = text.replace(LEADING_STRIP, "");
     if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
       return frame("ignore", raw, { reason: "ignored_non_json" });
     }
     return frame("json", raw, { text: trimmed });
   }
 
-  function takeContentLength() {
-    const sep = findHeaderEnd(buf);
-    if (sep < 0) {
-      if (buf.length > MAX_FRAME) {
-        buf = Buffer.alloc(0);
-        return frame("oversize", Buffer.alloc(0));
+  // A Content-Length block is one frame only when a reader of either framing
+  // sees the same thing in it. The header block: `Name: value` lines that each
+  // end in CRLF, then an empty CRLF line; the names are Content-Length (once,
+  // digits only) and Content-Type. The body: exactly the declared bytes, with
+  // no CR or LF in them, so a reader that splits lines finds no line of its
+  // own inside. Anything else is a malformed frame, which enforce withholds:
+  // the header lines read so far, or the first line when that one is at fault,
+  // or the header and body when the body is at fault. What follows is framed
+  // again from the next byte, so no byte passes without being part of a frame.
+  function takeContentLength(end) {
+    let pos = 0;
+    let count = 0;
+    let len = 0;
+    let sep = -1;
+    let lines = 0;
+    while (sep < 0) {
+      let eol = pos;
+      while (eol < buf.length && eol - pos <= MAX_HEADER_LINE && buf[eol] !== 0x0d && buf[eol] !== 0x0a) eol += 1;
+      // A line end may still come, unless the line is already too long. At
+      // the end of input it never will.
+      const open = eol >= buf.length || (buf[eol] === 0x0d && eol + 1 >= buf.length);
+      if (open && !end) return "need";
+      const crlf = !open && buf[eol] === 0x0d && buf[eol + 1] === 0x0a;
+      const line = buf.subarray(pos, eol).toString("latin1");
+      if (crlf && line.length === 0) {
+        sep = eol + 2;
+        break;
       }
-      return "need";
+      lines += 1;
+      const header = crlf && lines <= MAX_HEADER_LINES ? HEADER_LINE.exec(line) : null;
+      const isLength = header != null && header[1].toLowerCase() === "content-length";
+      if (!header || (isLength && !/^[0-9]+$/.test(header[2]))) {
+        let cut = pos;
+        if (pos === 0) cut = open ? eol : crlf ? eol + 2 : eol + 1;
+        return malformedHead(cut);
+      }
+      if (isLength) {
+        count += 1;
+        len = Number(header[2]);
+      }
+      pos = eol + 2;
     }
-    const head = buf.subarray(0, sep).toString("latin1");
-    const lens = [...head.matchAll(/content-length\s*:\s*([0-9]+)/gi)];
-    if (lens.length !== 1) {
-      const raw = buf.subarray(0, sep);
-      buf = buf.subarray(sep);
-      return frame("malformed_frame", raw, { reason: "content_length_rejected" });
-    }
-    const len = Number(lens[0][1]);
-    if (!Number.isSafeInteger(len) || len < 0 || len > MAX_FRAME) {
+    if (count !== 1) return malformedHead(sep);
+    if (!Number.isSafeInteger(len) || len > MAX_FRAME) {
       buf = Buffer.alloc(0);
       return frame("oversize", Buffer.alloc(0));
     }
-    if (buf.length < sep + len) return "need";
+    if (buf.length < sep + len) {
+      if (!end) return "need";
+      return malformedHead(buf.length);
+    }
     const raw = buf.subarray(0, sep + len);
     const body = buf.subarray(sep, sep + len);
     buf = buf.subarray(sep + len);
+    if (body.includes(0x0a) || body.includes(0x0d)) {
+      return frame("malformed_frame", raw, { reason: "content_length_rejected" });
+    }
     const decoded = decodeUtf8(body);
     if (!decoded.ok) return frame("invalid_utf8", raw);
     return frame("json", raw, { text: decoded.text });
+  }
+
+  function malformedHead(cut) {
+    const raw = buf.subarray(0, cut);
+    buf = buf.subarray(cut);
+    return frame("malformed_frame", raw, { reason: "content_length_rejected" });
   }
 
   function pullSse(end) {
@@ -619,6 +657,20 @@ function findLineEnd(buffer, from) {
   scanStats.bytes += buffer.length - from;
   return -1;
 }
+
+// What a reader may strip from the start of a line before it parses it:
+// JavaScript trim() (the White_Space code points, the line terminators and
+// U+FEFF, all in \s) and Python str.strip(), which also takes U+001C to
+// U+001F and U+0085.
+const LEADING_STRIP = /^[\s\u001c-\u001f\u0085]+/;
+
+// A header block is short. These caps bound what is read again when a block
+// arrives in pieces.
+const MAX_HEADER_LINE = 256;
+const MAX_HEADER_LINES = 4;
+
+// One header line of a Content-Length block, without its CRLF.
+const HEADER_LINE = /^(content-length|content-type):[ \t]*([A-Za-z0-9 \t;=\/+.\-"_]*)$/i;
 
 function startsWithContentLength(buffer) {
   const n = Math.min(buffer.length, 20);

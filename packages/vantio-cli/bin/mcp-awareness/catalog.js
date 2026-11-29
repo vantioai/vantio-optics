@@ -353,15 +353,18 @@ export function readEnvelope(value, flags) {
       idString = idNode.v;
     } else idType = "bad";
   }
+  // A frame that carries a method is a request (or a notification) whatever
+  // else it carries: some readers run it even when `result` or `error` is
+  // there too. `mixed` marks that frame; the policy refuses it in enforce.
+  const answer = Object.prototype.hasOwnProperty.call(map, "error") ? "error" : Object.prototype.hasOwnProperty.call(map, "result") ? "result" : null;
   let kind = "malformed";
-  if (Object.prototype.hasOwnProperty.call(map, "error")) kind = "error";
-  else if (Object.prototype.hasOwnProperty.call(map, "result")) kind = "result";
-  else if (typeof method === "string" && !hasId) kind = "notification";
-  else if (typeof method === "string") kind = "request";
+  if (typeof method === "string") kind = hasId ? "request" : "notification";
+  else if (answer) kind = answer;
   return {
     batch: false,
     malformed: false,
     kind,
+    mixed: typeof method === "string" && answer != null,
     method: typeof method === "string" ? method : undefined,
     idType,
     idNumber,
