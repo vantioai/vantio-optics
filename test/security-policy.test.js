@@ -93,7 +93,7 @@ test("the old Optics wording, which sent Phantom Engine reports nowhere, fails",
 
 // The pin only holds if CI runs it. ci.yml runs the root tests in the JS job (VAN-169).
 const ciPath = path.join(repoRoot, ".github", "workflows", "ci.yml");
-const ROOT_TESTS_STEP = "      - name: Test repository checks\n        run: node --test test/*.test.js\n";
+const ROOT_TESTS_STEP = "      - name: Repository tests\n        run: node --test test/*.test.js\n";
 
 export function ciProblems(text) {
   const start = text.indexOf("  lint-and-test-js:");
