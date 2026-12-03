@@ -2316,6 +2316,31 @@ _run_thread: Optional[threading.Thread] = None
 _run_tmp_seq = 0
 
 
+def _run_after_fork_in_child() -> None:
+    """A forked child starts with new locks (VAN-492).
+
+    A lock another thread held at fork() would stay locked in the child for
+    ever: that thread does not exist there. A `with` block the forking thread
+    was inside still releases the old lock object, so replacing them is safe.
+    """
+    global _lock, _run_write_lock, _run_state_lock, _run_flush, _run_stop, _run_thread, _run_closed
+    _lock = threading.Lock()
+    _run_write_lock = threading.Lock()
+    _run_state_lock = threading.Lock()
+    # The parent's timer and update thread do not exist in the child.
+    _run_flush = None
+    _run_stop = None
+    _run_thread = None
+    if _run_owner_pid is not None:
+        # Under the process-wide wrap the parent owns the run's record
+        # (VAN-458). The child never writes it, so it keeps no running record.
+        _run_closed = True
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_run_after_fork_in_child)
+
+
 def _run_record_interval_ms(value: Optional[str] = None) -> int:
     """Milliseconds between running-record updates, from VANTIO_RUN_RECORD_INTERVAL_MS.
 
