@@ -11,7 +11,8 @@ Fire-and-forget on a short-timeout daemon thread so it can never block, slow,
 or crash the agent. Standard library only — no third-party dependencies.
 
 Telemetry is disabled by default. Set VANTIO_TELEMETRY=1 to opt in.
-VANTIO_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1 override.
+VANTIO_TELEMETRY_DISABLED or DO_NOT_TRACK set to any value other than empty,
+"0" or "false" (trimmed, case-insensitive) override.
 """
 from __future__ import annotations
 
@@ -31,16 +32,29 @@ _sent_once = False
 _once_lock = threading.Lock()
 
 
+def _opt_out_set(value: Optional[str]) -> bool:
+    """True when an opt-out variable is set to anything but empty, 0 or false.
+
+    Matches optOutSet in the CLI's telemetry.cjs. Trimmed and case-insensitive.
+    Values we do not recognize ("true", "yes", "on", ...) opt out: fail safe.
+    """
+    if value is None:
+        return False
+    v = value.strip().lower()
+    return v not in ("", "0", "false")
+
+
 def is_telemetry_disabled() -> bool:
     """True unless the caller opted in, or an override forces telemetry off.
 
-    Precedence matches the CLI: VANTIO_TELEMETRY_DISABLED=1 and DO_NOT_TRACK=1
-    force-disable even when VANTIO_TELEMETRY=1. Otherwise telemetry sends only
-    when VANTIO_TELEMETRY == "1".
+    Precedence matches the CLI: VANTIO_TELEMETRY_DISABLED and DO_NOT_TRACK
+    (see _opt_out_set) force-disable even when VANTIO_TELEMETRY=1. Otherwise
+    telemetry sends only when VANTIO_TELEMETRY == "1" exactly, so a value we do
+    not recognize never starts collection.
     """
-    if os.environ.get("VANTIO_TELEMETRY_DISABLED") == "1":
+    if _opt_out_set(os.environ.get("VANTIO_TELEMETRY_DISABLED")):
         return True
-    if os.environ.get("DO_NOT_TRACK") == "1":
+    if _opt_out_set(os.environ.get("DO_NOT_TRACK")):
         return True
     if os.environ.get("VANTIO_TELEMETRY") != "1":
         return True

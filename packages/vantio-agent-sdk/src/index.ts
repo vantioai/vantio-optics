@@ -81,6 +81,8 @@ export interface VantioPolicy {
  */
 export const DEFAULT_POLICY: VantioPolicy = {
   enforce: false,
+  // Accepted for compatibility only. Optics never acts on redact_pii: it stores
+  // no prompts or completions and does not redact request text.
   redact_pii: false,
   pii_types: ["ssn", "email", "credit_card", "phone"],
   allowed_hosts: [],
@@ -293,6 +295,9 @@ export function redactPII(
   text: string,
   piiTypes: string[] = ["ssn", "email", "credit_card", "phone"],
 ): RedactionResult {
+  // Intentionally a no-op. Optics stores no prompts or completions, so there
+  // is nothing for it to scrub. The function and its piiTypes argument stay so
+  // existing callers keep working. It does not remove PII from text.
   void piiTypes;
   console.warn(
     "[vantio] redactPII does not rewrite request text. Enforcement is provided by Phantom Engine.",
