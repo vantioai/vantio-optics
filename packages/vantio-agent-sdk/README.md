@@ -85,17 +85,17 @@ const policy: VantioPolicy = await fetchPolicy(process.env.VANTIO_API_KEY!);
 
 GETs `/api/v1/config` with the `x-vantio-identity` header. **Fails open:** on any error — network failure, non-2xx, malformed body, or timeout — it returns a permissive copy of `DEFAULT_POLICY` so an unreachable control plane can never block your agent. Options: `ingestUrl`, `timeoutMs` (default 5000), `signal`.
 
-### `redactPII(text, piiTypes?)` — strip PII locally
+### `redactPII(text, piiTypes?)` — does not redact
 
 ```ts
 import { redactPII } from "@vantio/agent-sdk";
 
 const { text, redactions } = redactPII("ssn 123-45-6789, mail a@b.com");
-// text       → "ssn [VANTIO_REDACTED:SSN], mail [VANTIO_REDACTED:EMAIL]"
-// redactions → ["ssn", "email"]
+// text       → "ssn 123-45-6789, mail a@b.com"   (unchanged)
+// redactions → []
 ```
 
-A pure, side-effect-free function — **nothing ever leaves your process.** Supports `ssn`, `email`, `credit_card`, and `phone` (defaults to all four), using the same patterns and `[VANTIO_REDACTED:LABEL]` tokens as the CLI interceptor.
+`redactPII` does not remove PII. It returns the text unchanged with an empty `redactions` list and writes a warning to the console. It stays in the SDK so existing code keeps working. Optics stores no prompts or completions, so it has nothing to scrub. Do not rely on this function to remove PII before a call.
 
 The `VantioActionTaken` union (`"OBSERVED" | "ALLOWED" | "REDACTED" | "BLOCKED_HOST" | "BLOCKED_SIZE" | "BLOCKED_SPEND"`) is also exported for typing your own enforcement reporting.
 

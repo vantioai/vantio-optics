@@ -125,10 +125,7 @@ if policy.enforce:
     if "api.openai.com" in policy.blocked_hosts:
         raise RuntimeError("OpenAI is blocked by policy")
 
-# Use with redact_pii for SDK-side PII scrubbing
-if policy.pii_redact:
-    result = redact_pii(user_input, policy.pii_types)
-    prompt = result.text   # PII scrubbed before the LLM call
+# redact_pii does not scrub PII. It returns the text unchanged.
 ```
 
 `VantioPolicy` fields:
@@ -136,8 +133,8 @@ if policy.pii_redact:
 | Field | Type | Description |
 |-------|------|-------------|
 | `enforce` | `bool` | Master switch — when `False`, calls are observed but never blocked/redacted |
-| `pii_redact` | `bool` | Whether to redact PII from requests |
-| `pii_types` | `list[str]` | PII categories to redact (`"ssn"`, `"email"`, `"credit_card"`, `"phone"`) |
+| `pii_redact` | `bool` | Accepted for compatibility. Optics does not act on it. |
+| `pii_types` | `list[str]` | Accepted for compatibility. Optics does not act on it. |
 | `allowed_hosts` | `list[str]` | Allow-list of LLM hosts; empty = all known hosts allowed |
 | `blocked_hosts` | `list[str]` | Deny-list of LLM hosts |
 | `max_request_bytes` | `int` | Hard cap on outbound request size; `0` = no limit |
@@ -145,34 +142,29 @@ if policy.pii_redact:
 
 ---
 
-## redact_pii() — local PII scrubbing
+## redact_pii() — does not redact
 
-Pure, side-effect-free local PII redaction using the same patterns as the CLI interceptor
-and `@vantio/agent-sdk`. No content leaves the process.
+`redact_pii` does not remove PII. It returns the text unchanged with an empty
+`redactions` list and writes a warning to stderr. It stays in the SDK so existing
+code keeps working. Optics stores no prompts or completions, so it has nothing to
+scrub. Do not rely on this function to remove PII before a call.
 
 ```python
 from vantio import redact_pii
 
 result = redact_pii("Contact bob@example.com or call 555-123-4567")
-# result.text       → "Contact [VANTIO_REDACTED:EMAIL] or call [VANTIO_REDACTED:PHONE]"
-# result.redactions → ["email", "phone"]
+# result.text       → "Contact bob@example.com or call 555-123-4567"   (unchanged)
+# result.redactions → []
 ```
 
-Pass a custom `pii_types` list to control which categories are scanned (values are
-case-insensitive):
-
-```python
-result = redact_pii(text, pii_types=["email", "ssn"])
-```
-
-Built-in categories: `ssn`, `email`, `credit_card`, `phone`.
+The `pii_types` argument is accepted and ignored.
 
 `RedactionResult` fields:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `text` | `str` | Input string with PII replaced by `[VANTIO_REDACTED:LABEL]` tokens |
-| `redactions` | `list[str]` | Category name per matched span (one entry per replacement) |
+| `text` | `str` | The input string, unchanged |
+| `redactions` | `list[str]` | Always empty |
 
 ---
 
@@ -205,6 +197,8 @@ Free Optics runs on this machine with no account and no API key. These three var
 | `VANTIO_TELEMETRY` | Set to `1` to send one anonymous usage ping per process. The ping stays off unless this is set. |
 | `VANTIO_TELEMETRY_DISABLED` | Set to `1` to keep the ping off even when `VANTIO_TELEMETRY=1`. |
 | `DO_NOT_TRACK` | Set to `1` to keep the ping off even when `VANTIO_TELEMETRY=1`. |
+
+Released versions accept only `1`. Source after CLI 0.3.27 and Python SDK 3.1.2 also accepts any value other than empty, `0` or `false` (trimmed, any case), so `DO_NOT_TRACK=true` works there. `VANTIO_TELEMETRY` still opts in only with `1`.
 
 The variables below are for a separately provisioned Phantom Engine or Enterprise control plane. They are not required for free Optics.
 
