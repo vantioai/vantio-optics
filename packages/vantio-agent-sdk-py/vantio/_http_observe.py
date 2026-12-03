@@ -1565,13 +1565,13 @@ def _canonical_cli_tool(base: str) -> Optional[str]:
     return None
 
 
-def _cli_from_tokens(tokens: list[str]) -> Optional[tuple[str, list[str]]]:
+def _cli_from_tokens(tokens: list[str]) -> Optional[tuple[str, list[str], str]]:
     stripped = _strip_spawn_prefixes([str(t) for t in tokens])
     if not stripped:
         return None
     direct = _canonical_cli_tool(_cmd_base(stripped[0]))
     if direct:
-        return direct, stripped[1:]
+        return direct, stripped[1:], _cmd_base(stripped[0])
     if _cmd_base(stripped[0]) not in ("sh", "bash", "dash", "zsh"):
         return None
     args = stripped[1:]
@@ -1587,22 +1587,22 @@ def _cli_from_tokens(tokens: list[str]) -> Optional[tuple[str, list[str]]]:
     tool = _canonical_cli_tool(_cmd_base(inner[0]))
     if not tool:
         return None
-    return tool, inner[1:]
+    return tool, inner[1:], _cmd_base(inner[0])
 
 
-def _http_cli_from_spawn(command: Any, argv: Any) -> Optional[tuple[str, list[str]]]:
+def _http_cli_from_spawn(command: Any, argv: Any) -> Optional[tuple[str, list[str], str]]:
     args = [str(a) for a in list(argv or [])]
     return _cli_from_tokens([str(command)] + args)
 
 
-def _http_cli_from_exec(command: Any) -> Optional[tuple[str, list[str]]]:
+def _http_cli_from_exec(command: Any) -> Optional[tuple[str, list[str], str]]:
     tokens = _tokenize_shell(str(command or ""))
     if not tokens:
         return None
     return _cli_from_tokens(tokens)
 
 
-def _http_cli_from_popen(args: Any, kwargs: dict[str, Any]) -> Optional[tuple[str, list[str]]]:
+def _http_cli_from_popen(args: Any, kwargs: dict[str, Any]) -> Optional[tuple[str, list[str], str]]:
     shell = bool(kwargs.get("shell"))
     if isinstance(args, bytes):
         args = args.decode("utf-8", "replace")
@@ -1700,8 +1700,46 @@ _CLI_CONFIG_CAP = 1024 * 1024
 _CLI_LIST_CAP = 64 * 1024
 
 _PER_PROCESS_PATH = re.compile(
-    r"^/dev/(?:stdin|stdout|stderr|fd/\d+)$|^/proc/(?:self|thread-self)/fd/\d+$"
+    r"^/dev/(?:stdin|stdout|stderr|fd(?:/.*)?)$|^/proc/(?:self|thread-self|\d+)(?:/task/\d+)?/fd(?:/.*)?$"
 )
+
+
+def _is_per_process_path(path: str) -> bool:
+    """True when the path reaches /dev/stdin, /dev/fd/N or /proc/<pid>/fd/N.
+
+    VAN-459: other spellings reach the same descriptors: //dev/stdin,
+    /dev/./stdin, /dev/../dev/stdin, a relative path, a link to /dev/stdin, or
+    a path through a link to /dev or /dev/fd. The directory part is resolved
+    with realpath and each link in the last part is followed by hand (up to
+    40), checking every step. No file is opened here.
+    """
+
+    def plain(p: str) -> str:
+        p = os.path.normpath(p)
+        return "/" + p.lstrip("/") if p.startswith("/") else p
+
+    cur = str(path or "")
+    for _ in range(40):
+        if _PER_PROCESS_PATH.match(cur) or _PER_PROCESS_PATH.match(plain(cur)):
+            return True
+        last = os.path.basename(cur)
+        try:
+            if last in ("", ".", ".."):
+                full = plain(os.path.realpath(cur))
+            else:
+                full = os.path.join(plain(os.path.realpath(os.path.dirname(cur) or ".")), last)
+        except Exception:
+            return False
+        if _PER_PROCESS_PATH.match(full):
+            return True
+        try:
+            if not stat.S_ISLNK(os.lstat(full).st_mode):
+                return False
+            target = os.readlink(full)
+        except OSError:
+            return False
+        cur = plain(os.path.join(os.path.dirname(full), target))
+    return True
 
 
 def _is_special_file(mode: int) -> bool:
@@ -1729,7 +1767,7 @@ def _read_regular_file(path: str, cap: int, skipped: Optional[list[str]] = None)
             skipped.append(path)
         return None
 
-    if _PER_PROCESS_PATH.match(path):
+    if _is_per_process_path(path):
         return skip()
     before = os.stat(path).st_mode
     if not stat.S_ISREG(before):
@@ -1751,19 +1789,78 @@ def _read_regular_file(path: str, cap: int, skipped: Optional[list[str]] = None)
                 break
             chunks.append(chunk)
             left -= len(chunk)
-        data = b"".join(chunks)
-        if len(data) <= cap:
-            return data
-        # Over the cap: the last line that the cap cut is dropped, so no
-        # partial URL is parsed.
-        if skipped is not None:
-            skipped.append(path)
-        if data[cap : cap + 1] == b"\n":
-            return data[:cap]
-        nl = data.rfind(b"\n", 0, cap)
-        return b"" if nl < 0 else data[: nl + 1]
+        return _cap_bytes(b"".join(chunks), cap, skipped, path)
     finally:
         os.close(fd)
+
+
+def _cap_bytes(data: bytes, cap: int, skipped: Optional[list[str]], path: str) -> bytes:
+    """Bytes past the cap are not parsed, and neither is the last line that the
+    cap cut; the source is added to ``skipped``, since the rest could hold a URL."""
+    if len(data) <= cap:
+        return data
+    if skipped is not None:
+        skipped.append(path)
+    if data[cap : cap + 1] == b"\n":
+        return data[:cap]
+    nl = data.rfind(b"\n", 0, cap)
+    return b"" if nl < 0 else data[: nl + 1]
+
+
+def _read_child_stdin(
+    kwargs: Optional[dict[str, Any]], cap: int, skipped: Optional[list[str]] = None
+) -> Optional[bytes]:
+    """The child's stdin for curl -K - and wget -i -, up to the cap, or None.
+
+    VAN-459: bytes given in ``input`` are used, and a regular file is read with
+    os.pread, so no offset moves. DEVNULL gives no bytes. A pipe (PIPE, or a
+    pipe, terminal or socket that the child inherits) is only the child's to
+    read: reading it would take the child's bytes or wait. It is added to
+    ``skipped`` as "-", so the call is recorded with no host.
+    """
+    kwargs = kwargs or {}
+    data = kwargs.get("input")
+    if data is not None:
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            raw = bytes(data[: cap + 1])
+        else:
+            enc = str(kwargs.get("encoding") or "utf-8")
+            raw = str(data).encode(enc, "replace")[: cap + 1]
+        return _cap_bytes(raw, cap, skipped, "-")
+    stdin = kwargs.get("stdin", None)
+    if stdin == subprocess.DEVNULL:
+        return None
+    fd: Optional[int] = None
+    if stdin is None:
+        fd = 0
+    elif stdin == subprocess.PIPE:
+        fd = None
+    elif isinstance(stdin, int):
+        fd = stdin
+    else:
+        try:
+            fd = stdin.fileno()
+        except Exception:
+            fd = None
+    regular = False
+    if fd is not None:
+        try:
+            regular = stat.S_ISREG(os.fstat(fd).st_mode)
+        except OSError:
+            regular = False
+    if fd is None or not regular:
+        if skipped is not None:
+            skipped.append("-")
+        return None
+    chunks: list[bytes] = []
+    got = 0
+    while got <= cap:
+        chunk = os.pread(fd, min(65536, cap + 1 - got), got)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        got += len(chunk)
+    return _cap_bytes(b"".join(chunks), cap, skipped, "-")
 
 
 def _urls_from_list_file(
@@ -1778,30 +1875,12 @@ def _urls_from_list_file(
     kwargs = kwargs or {}
     try:
         if str(path or "") == "-":
-            data = kwargs.get("input")
-            if data is not None:
-                if isinstance(data, bytes):
-                    text = data[:cap].decode("utf-8", "replace")
-                else:
-                    text = str(data)[:cap]
-            else:
-                if not stdin_size:
-                    return []
-                stdin = kwargs.get("stdin", None)
-                fd = 0
-                if isinstance(stdin, int):
-                    fd = stdin
-                elif stdin is not None and stdin not in (subprocess.PIPE, subprocess.DEVNULL):
-                    fd = stdin.fileno()
-                elif stdin is None:
-                    fd = sys.stdin.fileno()
-                raw = os.pread(fd, min(int(stdin_size) or 0, cap), 0)
-                text = raw.decode("utf-8", "replace")
+            raw = _read_child_stdin(kwargs, cap, skipped)
         else:
             raw = _read_regular_file(str(path), cap, skipped)
-            if raw is None:
-                return []
-            text = raw.decode("utf-8", "replace")
+        if raw is None:
+            return []
+        text = raw.decode("utf-8", "replace")
     except Exception:
         return []
     urls: list[str] = []
@@ -1828,9 +1907,15 @@ _CURL_DATA_AT_FILE = {
 }
 
 
-def _url_from_curl_config(path: str, skipped: Optional[list[str]] = None) -> Optional[str]:
+def _url_from_curl_config(
+    path: str, skipped: Optional[list[str]] = None, kwargs: Optional[dict[str, Any]] = None
+) -> Optional[str]:
     try:
-        raw = _read_regular_file(str(path), _CLI_CONFIG_CAP, skipped)
+        # VAN-459: "-" is the child's stdin, never a file named "-".
+        if str(path or "") == "-":
+            raw = _read_child_stdin(kwargs, _CLI_CONFIG_CAP, skipped)
+        else:
+            raw = _read_regular_file(str(path), _CLI_CONFIG_CAP, skipped)
         if raw is None:
             return None
         # Same line splitting as open(path, encoding="utf-8", errors="replace").
@@ -1854,7 +1939,10 @@ def _url_from_curl_config(path: str, skipped: Optional[list[str]] = None) -> Opt
 
 
 def _parse_curl_argv(
-    argv: list[str], stdin_size: int = 0, skipped: Optional[list[str]] = None
+    argv: list[str],
+    stdin_size: int = 0,
+    skipped: Optional[list[str]] = None,
+    kwargs: Optional[dict[str, Any]] = None,
 ) -> tuple[list[str], int]:
     url: Optional[str] = None
     data_bytes = 0
@@ -1935,7 +2023,7 @@ def _parse_curl_argv(
         i += 1
     if url is None:
         for path in config_paths:
-            found = _url_from_curl_config(path, skipped)
+            found = _url_from_curl_config(path, skipped, kwargs)
             if found:
                 url = found
                 break
@@ -1948,6 +2036,103 @@ def _take_input_file_arg(args: list[str], i: int, a: str) -> Optional[tuple[str,
     if a.startswith("--input-file="):
         return a[len("--input-file="):], i + 1
     return None
+
+
+# VAN-459: URLs in the URL places of a wget or httpie command line, with or
+# without a scheme. wget fetches every one, and adds http:// to one with no
+# scheme. httpie takes [METHOD] URL and adds http:// (https:// when run as
+# `https`, or the --default-scheme value); ":port/path" is localhost. The value
+# of an option that takes one is skipped, so `-O host` is not read as a URL.
+# With no scheme, only a plain host[:port][/path] is read: no user:pw@, no
+# [IPv6] and no {a,b} globbing.
+_HAS_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+_PLAIN_HOST_URL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*(?::\d*)?(?:[/?#].*)?\Z")
+# From `wget --help` (GNU Wget 1.21): the options shown with =VALUE. -n takes
+# its letters as a value (-nv, -nc, -nH, -np).
+_WGET_SHORT_VALUE = "aABDeiIlnoOPQRtTUwX"
+_WGET_LONG_VALUE = frozenset((
+    "execute", "output-file", "append-output", "report-speed", "input-file", "base", "config", "rejected-log",
+    "tries", "retry-on-http-error", "output-document", "start-pos", "progress", "timeout", "dns-timeout",
+    "connect-timeout", "read-timeout", "wait", "waitretry", "quota", "bind-address", "limit-rate",
+    "restrict-file-names", "prefer-family", "user", "password", "use-askpass", "local-encoding", "remote-encoding",
+    "directory-prefix", "cut-dirs", "http-user", "http-password", "default-page", "header", "compression",
+    "proxy-user", "proxy-password", "referer", "user-agent", "load-cookies", "save-cookies", "post-data",
+    "post-file", "method", "body-data", "body-file", "secure-protocol", "certificate", "certificate-type",
+    "private-key", "private-key-type", "ca-certificate", "ca-directory", "crl-file", "pinnedpubkey", "random-file",
+    "ciphers", "ftp-user", "ftp-password", "warc-file", "warc-header", "warc-max-size", "warc-dedup",
+    "warc-tempdir", "level", "backups", "accept", "reject", "accept-regex", "reject-regex", "regex-type", "domains",
+    "exclude-domains", "follow-tags", "ignore-tags", "include-directories", "exclude-directories",
+))
+# From `http --help` (HTTPie 3.2): the options that take a value. -i and
+# --input-file are read as a URL list, so their value is skipped too.
+_HTTPIE_SHORT_VALUE = "aAiopPs"
+_HTTPIE_LONG_VALUE = frozenset((
+    "boundary", "raw", "pretty", "style", "format-options", "response-charset", "response-mime", "print",
+    "history-print", "output", "session", "session-read-only", "auth", "auth-type", "proxy", "max-redirects",
+    "max-headers", "timeout", "verify", "ssl", "ciphers", "cert", "cert-key", "cert-key-pass", "default-scheme",
+    "input-file",
+))
+
+
+def _cli_positionals(args: list[str], short_value: str, long_value: frozenset[str]) -> list[str]:
+    out: list[str] = []
+    ended = False
+    i = 0
+    while i < len(args):
+        a = str(args[i])
+        i += 1
+        if ended or a == "-" or not a.startswith("-"):
+            out.append(a)
+            continue
+        if a == "--":
+            ended = True
+            continue
+        if a.startswith("--"):
+            if "=" not in a and a[2:] in long_value:
+                i += 1
+            continue
+        for j in range(1, len(a)):
+            if a[j] in short_value:
+                if j == len(a) - 1:
+                    i += 1
+                break
+    return out
+
+
+def _cli_place_urls(tool: str, args: list[str], base: str = "") -> list[str]:
+    def to_url(value: str, scheme: str) -> Optional[str]:
+        a = str(value)
+        if a.startswith("http://") or a.startswith("https://"):
+            return a
+        if _HAS_SCHEME.match(a):
+            return None
+        if tool == "httpie" and a.startswith(":"):
+            a = "localhost" + a
+        return f"{scheme}://{a}" if _PLAIN_HOST_URL.match(a) else None
+
+    if tool == "wget":
+        found = (to_url(a, "http") for a in _cli_positionals(args, _WGET_SHORT_VALUE, _WGET_LONG_VALUE))
+        return [u for u in found if u]
+    if tool != "httpie":
+        return []
+    scheme: Optional[str] = "https" if base == "https" else "http"
+    for i, a in enumerate(args):
+        a = str(a)
+        if a == "--":
+            break
+        v: Optional[str] = None
+        if a == "--default-scheme":
+            v = str(args[i + 1]) if i + 1 < len(args) else None
+        elif a.startswith("--default-scheme="):
+            v = a[len("--default-scheme="):]
+        if v is not None:
+            scheme = v.lower() if re.fullmatch(r"https?", v, re.I) else None
+    if not scheme:
+        return []
+    pos = _cli_positionals(args, _HTTPIE_SHORT_VALUE, _HTTPIE_LONG_VALUE)
+    at = 1 if len(pos) >= 2 and re.fullmatch(r"[A-Za-z]+", pos[0]) else 0
+    url = to_url(pos[at], scheme) if at < len(pos) else None
+    return [url] if url else []
 
 
 def _parse_wget_argv(
@@ -2001,6 +2186,9 @@ def _parse_wget_argv(
     urls: list[str] = []
     if url:
         urls.append(url)
+    for found in _cli_place_urls("wget", args):
+        if found not in urls:
+            urls.append(found)
     for path in list_paths:
         for found in _urls_from_list_file(path, stdin_size, kwargs, skipped):
             if found not in urls:
@@ -2013,6 +2201,8 @@ def _parse_url_only_argv(
     stdin_size: int = 0,
     kwargs: Optional[dict[str, Any]] = None,
     skipped: Optional[list[str]] = None,
+    tool: str = "",
+    base: str = "",
 ) -> tuple[list[str], int]:
     urls: list[str] = []
     list_paths: list[str] = []
@@ -2030,6 +2220,9 @@ def _parse_url_only_argv(
         if (a.startswith("http://") or a.startswith("https://")) and a not in urls:
             urls.append(a)
         i += 1
+    for found in _cli_place_urls(tool, args, base):
+        if found not in urls:
+            urls.append(found)
     for path in list_paths:
         for found in _urls_from_list_file(path, stdin_size, kwargs, skipped):
             if found not in urls:
@@ -2042,13 +2235,14 @@ def _parse_cli_argv(
     argv: list[str],
     kwargs: Optional[dict[str, Any]] = None,
     skipped: Optional[list[str]] = None,
+    base: str = "",
 ) -> tuple[list[str], int]:
     stdin_size = _stdin_byte_length(kwargs)
     if tool == "wget":
         return _parse_wget_argv(argv, stdin_size, kwargs, skipped)
     if tool in ("httpie", "aria2c"):
-        return _parse_url_only_argv(argv, stdin_size, kwargs, skipped)
-    return _parse_curl_argv(argv, stdin_size, skipped)
+        return _parse_url_only_argv(argv, stdin_size, kwargs, skipped, tool, base)
+    return _parse_curl_argv(argv, stdin_size, skipped, kwargs)
 
 
 def _cli_mediation(tool: str) -> str:
@@ -2062,15 +2256,16 @@ def _cli_mediation(tool: str) -> str:
 
 
 def _apply_cli_gate(
-    tool: str, argv: list[str], kwargs: Optional[dict[str, Any]] = None
+    tool: str, argv: list[str], kwargs: Optional[dict[str, Any]] = None, base: str = ""
 ) -> None:
     """Record in-scope CLI HTTP tools. Optics does not block or rewrite argv."""
     global _spent_usd
     skipped: list[str] = []
-    urls, data_bytes = _parse_cli_argv(tool, argv, kwargs, skipped)
+    urls, data_bytes = _parse_cli_argv(tool, argv, kwargs, skipped, base)
     if not urls and not skipped:
         return
     mediation = _cli_mediation(tool)
+    recorded = 0
     for url in urls:
         hostname, port, path = _host_port_from_url(url)
         if _decide(hostname, port, path, data_bytes) != "observe":
@@ -2082,13 +2277,16 @@ def _apply_cli_gate(
             path=path,
             bytes_observed=data_bytes,
         )
+        recorded += 1
         _spent_usd += (data_bytes or 0) * _USD_PER_BYTE
-    # Main would have read a -K or -i file to find the URL, and it could not
-    # be read in full: a FIFO, device or socket that the child alone may read,
-    # or a file over the cap (VAN-394). That file could hold a watched URL, so
-    # the call is recorded with no host. It adds no spend, and the run summary
-    # leaves it out of the call count.
-    if not urls and skipped:
+    # Main would have read a -K or -i file (or the child's stdin) to find the
+    # URL, and it could not be read in full: a FIFO, device or socket that the
+    # child alone may read, stdin that is a pipe, or a file over the cap
+    # (VAN-394, VAN-459). The part not read could hold a watched URL, so when
+    # no watched URL was found the call is recorded with no host, also when an
+    # unwatched URL was found. It adds no spend, and the run summary leaves it
+    # out of the call count.
+    if not recorded and skipped:
         _record(None, "OBSERVED", mediation, path=None, bytes_observed=data_bytes)
 
 
@@ -2097,7 +2295,7 @@ class _VantioPopen(subprocess.Popen):
         try:
             cli = _http_cli_from_popen(args, kwargs)
             if cli is not None:
-                _apply_cli_gate(cli[0], cli[1], kwargs)
+                _apply_cli_gate(cli[0], cli[1], kwargs, cli[2])
         except Exception:
             pass
         super().__init__(args, *pargs, **kwargs)
@@ -2107,7 +2305,7 @@ def _observe_os_system(command: Any) -> Any:
     try:
         cli = _http_cli_from_exec(command)
         if cli is not None:
-            _apply_cli_gate(cli[0], cli[1])
+            _apply_cli_gate(cli[0], cli[1], None, cli[2])
     except Exception:
         pass
     return _orig_os_system(command)
@@ -2117,7 +2315,7 @@ async def _observe_asyncio_exec(program: Any, *args: Any, **kwargs: Any) -> Any:
     try:
         cli = _http_cli_from_spawn(program, args)
         if cli is not None:
-            _apply_cli_gate(cli[0], cli[1], kwargs)
+            _apply_cli_gate(cli[0], cli[1], kwargs, cli[2])
     except Exception:
         pass
     return await _orig_asyncio_exec(program, *args, **kwargs)
@@ -2127,7 +2325,7 @@ async def _observe_asyncio_shell(cmd: Any, **kwargs: Any) -> Any:
     try:
         cli = _http_cli_from_exec(cmd)
         if cli is not None:
-            _apply_cli_gate(cli[0], cli[1], kwargs)
+            _apply_cli_gate(cli[0], cli[1], kwargs, cli[2])
     except Exception:
         pass
     return await _orig_asyncio_shell(cmd, **kwargs)

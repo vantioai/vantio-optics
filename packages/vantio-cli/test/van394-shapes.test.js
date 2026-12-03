@@ -9,6 +9,11 @@
 //                   and for Python. It is generated, not written by hand:
 //     git archive 8bee543 packages/vantio-cli/bin packages/vantio-agent-sdk-py/vantio | tar -x -C <dir>
 //     VAN394_MAIN_DIR=<dir> VAN394_MAIN_SHA=8bee543... node --test test/van394-shapes.test.js
+//   van459_changed  shapes whose result VAN-459 changed on purpose: the
+//                   expected hosts and the reason, used in place of expected_main.
+//   van459   VAN-459 shapes (no-scheme wget and httpie URLs, a cut or skipped
+//            file next to an unwatched URL, -K - and -i - on /dev/null, other
+//            spellings of /dev/stdin), with hand-written hosts and a `why`.
 //   special  shapes with a FIFO, a link to a FIFO, a socket, a directory,
 //            /dev/stdin, /dev/null or an oversize file. Main cannot run these
 //            (it hangs on a FIFO), so their expected hosts are written by hand
@@ -32,6 +37,10 @@ const PY_FIXTURE = join(PY_SDK_DIR, "tests", "van394_shapes.json");
 const HAS_PYTHON = existsSync(PY_RUNNER) && spawnSync("python3", ["--version"], { encoding: "utf8" }).status === 0;
 const MARK = "mark.example.test";
 const doc = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
+const changed = doc.van459_changed || {};
+// What the current tree must record for a shape: main's result, or the
+// VAN-459 result for a shape that VAN-459 changed.
+const wantShape = (side, id) => (changed[id] ? changed[id].hosts : doc.expected_main[side][id]);
 
 const AGENT = `
 const { spawnSync } = require("node:child_process");
@@ -92,7 +101,7 @@ async function runNode(interceptorPath, group) {
   const filesDir = join(work, "files");
   const home = join(work, "home");
   for (const d of [bin, filesDir, home]) mkdirSync(d);
-  for (const tool of ["curl", "wget", "aria2c", "http"]) {
+  for (const tool of ["curl", "wget", "aria2c", "http", "https"]) {
     writeFileSync(join(bin, tool), "#!/bin/sh\nexit 0\n");
     chmodSync(join(bin, tool), 0o755);
   }
@@ -193,9 +202,14 @@ if (generateFrom) {
   test("Node records the same hosts as main for every shape with a readable file or no file", { timeout: 200000 }, async () => {
     const got = await runNode(INTERCEPTOR_PATH, "shapes");
     const wrong = doc.shapes
-      .filter((s) => JSON.stringify(got.hosts[s.id]) !== JSON.stringify(doc.expected_main.node[s.id]))
-      .map((s) => `${s.id} ${s.tool} ${JSON.stringify(s.argv)}: got ${JSON.stringify(got.hosts[s.id])}, main ${JSON.stringify(doc.expected_main.node[s.id])}`);
+      .filter((s) => JSON.stringify(got.hosts[s.id]) !== JSON.stringify(wantShape("node", s.id)))
+      .map((s) => `${s.id} ${s.tool} ${JSON.stringify(s.argv)}: got ${JSON.stringify(got.hosts[s.id])}, want ${JSON.stringify(wantShape("node", s.id))}`);
     assert.deepEqual(wrong, []);
+    // Each VAN-459 change is a real change from main.
+    for (const [id, c] of Object.entries(changed)) {
+      assert.notDeepEqual(c.hosts, doc.expected_main.node[id], `${id} is listed as changed but main recorded the same`);
+      assert.ok(c.why, `${id} has no reason`);
+    }
     assert.ok(got.max_spawn_ms < 3000, `a spawn took ${got.max_spawn_ms} ms`);
   });
 
@@ -222,14 +236,23 @@ if (generateFrom) {
     assert.ok(got.max_spawn_ms < 3000, `a spawn took ${got.max_spawn_ms} ms`);
   });
 
+  test("VAN-459 shapes: no-scheme wget and httpie URLs, cut files next to an unwatched URL, -K - and other spellings of /dev/stdin", { timeout: 200000 }, async () => {
+    const got = await runNode(INTERCEPTOR_PATH, "van459");
+    const wrong = doc.van459
+      .filter((s) => JSON.stringify(got.hosts[s.id]) !== JSON.stringify(s.hosts))
+      .map((s) => `${s.id} ${s.tool} ${JSON.stringify(s.argv)}: got ${JSON.stringify(got.hosts[s.id])}, expected ${JSON.stringify(s.hosts)} (${s.why})`);
+    assert.deepEqual(wrong, []);
+    assert.ok(got.max_spawn_ms < 3000, `a spawn took ${got.max_spawn_ms} ms`);
+  });
+
   test("Node and Python record the same hosts on every shape, except where main's own Node and Python differ", { skip: HAS_PYTHON ? false : "python3 or the Python package is not here", timeout: 400000 }, async () => {
     const mismatch = new Set(doc.known_main_mismatch);
-    for (const group of HAS_PROCFS ? ["shapes", "special", "procfs"] : ["shapes", "special"]) {
+    for (const group of HAS_PROCFS ? ["shapes", "special", "van459", "procfs"] : ["shapes", "special", "van459"]) {
       const node = await runNode(INTERCEPTOR_PATH, group);
       const py = runPython(PY_SDK_DIR, group);
       const wrong = [];
       for (const s of doc[group]) {
-        const want = group === "shapes" ? doc.expected_main[mismatch.has(s.id) ? "python" : "node"][s.id] : (s.hosts_python || s.hosts);
+        const want = group === "shapes" ? wantShape(mismatch.has(s.id) ? "python" : "node", s.id) : (s.hosts_python || s.hosts);
         if (group === "procfs") {
           if (JSON.stringify(node.hosts[s.id]) !== JSON.stringify(py.hosts[s.id])) wrong.push(`${s.id}: Node ${JSON.stringify(node.hosts[s.id])}, Python ${JSON.stringify(py.hosts[s.id])}`);
         } else if (group === "shapes" && mismatch.has(s.id)) {

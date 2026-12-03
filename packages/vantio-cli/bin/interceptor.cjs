@@ -1546,7 +1546,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     const stripped = stripSpawnPrefixes(tokens);
     if (!stripped.length) return null;
     const direct = canonicalCliTool(cmdBase(stripped[0]));
-    if (direct) return { tool: direct, argv: stripped.slice(1) };
+    if (direct) return { tool: direct, argv: stripped.slice(1), base: cmdBase(stripped[0]) };
     const base = cmdBase(stripped[0]);
     if (base !== "sh" && base !== "bash" && base !== "dash" && base !== "zsh") return null;
     const args = stripped.slice(1);
@@ -1556,7 +1556,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     if (!inner.length) return null;
     const tool = canonicalCliTool(cmdBase(inner[0]));
     if (!tool) return null;
-    return { tool, argv: inner.slice(1) };
+    return { tool, argv: inner.slice(1), base: cmdBase(inner[0]) };
   }
 
   function httpCliFromSpawn(command, argv, options) {
@@ -1636,9 +1636,39 @@ globalThis.fetch = function vantioFetch(input, init) {
 
   // /dev/stdin, /dev/fd/N and /proc/self/fd/N name the child's descriptors
   // once it runs. Here they would name ours, so they are never opened.
+  const PER_PROCESS_PATH = /^\/dev\/(stdin|stdout|stderr|fd(\/.*)?)$|^\/proc\/(self|thread-self|\d+)(\/task\/\d+)?\/fd(\/.*)?$/;
+
+  // VAN-459: other spellings reach the same descriptors: //dev/stdin,
+  // /dev/./stdin, /dev/../dev/stdin, a relative path, a link to /dev/stdin, or
+  // a path through a link to /dev or /dev/fd. The directory part is resolved
+  // with realpath and each link in the last part is followed by hand (up to
+  // 40), checking every step. No file is opened here.
   function isPerProcessPath(path) {
-    return /^\/dev\/(stdin|stdout|stderr|fd\/\d+)$/.test(path)
-      || /^\/proc\/(self|thread-self)\/fd\/\d+$/.test(path);
+    const { lstatSync, readlinkSync, realpathSync } = require("node:fs");
+    const { dirname, posix, resolve } = require("node:path");
+    let cur = String(path || "");
+    for (let hop = 0; hop < 40; hop++) {
+      if (PER_PROCESS_PATH.test(cur) || PER_PROCESS_PATH.test(posix.normalize(cur).replace(/^\/+/, "/"))) return true;
+      const last = basename(cur);
+      let full;
+      try {
+        full = last === "" || last === "." || last === ".."
+          ? realpathSync(cur)
+          : join(realpathSync(dirname(cur)), last);
+      } catch {
+        return false;
+      }
+      if (PER_PROCESS_PATH.test(full)) return true;
+      let target;
+      try {
+        if (!lstatSync(full).isSymbolicLink()) return false;
+        target = readlinkSync(full);
+      } catch {
+        return false;
+      }
+      cur = resolve(dirname(full), target);
+    }
+    return true;
   }
 
   function isSpecialFile(st) {
@@ -1681,47 +1711,87 @@ globalThis.fetch = function vantioFetch(input, init) {
         chunks.push(chunk.slice(0, n));
         got += n;
       }
-      const all = Buffer.concat(chunks);
-      if (all.length <= cap) return all;
-      if (Array.isArray(skipped)) skipped.push(p);
-      if (all[cap] === 0x0a) return all.slice(0, cap);
-      const nl = all.lastIndexOf(0x0a, cap - 1);
-      return nl < 0 ? Buffer.alloc(0) : all.slice(0, nl + 1);
+      return capBytes(Buffer.concat(chunks), cap, skipped, p);
     } finally {
       closeSync(fd);
     }
   }
 
-  function urlsFromListFile(path, stdinSize, options, skipped) {
+  // Bytes past the cap are not parsed, and neither is the last line that the
+  // cap cut; the source is added to `skipped`, since the rest could hold a URL.
+  function capBytes(all, cap, skipped, p) {
+    if (all.length <= cap) return all;
+    if (Array.isArray(skipped)) skipped.push(p);
+    if (all[cap] === 0x0a) return all.slice(0, cap);
+    const nl = all.lastIndexOf(0x0a, cap - 1);
+    return nl < 0 ? Buffer.alloc(0) : all.slice(0, nl + 1);
+  }
+
+  // Where the child's stdin comes from, for curl -K - and wget -i - (VAN-459).
+  // { buf }: bytes given in `input`. { fd }: a regular file, read with a
+  // positioned read, so no offset moves. { empty }: the child gets no bytes.
+  // { unknown }: a pipe, terminal, socket or stream that only the child may
+  // read; reading it would take the child's bytes or wait.
+  function childStdin(options, sync) {
+    if (options && options.input != null) {
+      const input = options.input;
+      if (Buffer.isBuffer(input)) return { buf: input };
+      if (typeof input === "string") return { buf: Buffer.from(input, "utf8") };
+      if (ArrayBuffer.isView(input)) return { buf: Buffer.from(input.buffer, input.byteOffset, input.byteLength) };
+      return { unknown: true };
+    }
+    const stdio = options && options.stdio;
+    let s0 = Array.isArray(stdio) ? stdio[0] : stdio;
+    if (s0 == null) s0 = "pipe";
+    if (s0 === "ignore" || s0 === "ipc") return { empty: true };
+    // A sync call with a pipe and no input gives the child an empty stdin.
+    // An async child's pipe is written by the program later.
+    if (s0 === "pipe" || s0 === "overlapped") return sync ? { empty: true } : { unknown: true };
+    let fd;
+    if (s0 === "inherit") fd = 0;
+    else if (typeof s0 === "number") fd = s0;
+    else if (s0 && typeof s0.fd === "number") fd = s0.fd;
+    else return { unknown: true };
+    try {
+      return fstatSync(fd).isFile() ? { fd } : { unknown: true };
+    } catch {
+      return { unknown: true };
+    }
+  }
+
+  // The child's stdin, up to the cap, or null. Stdin that is not ours to read
+  // is added to `skipped` as "-", so the call is recorded with no host.
+  function readChildStdin(options, sync, cap, skipped) {
+    const src = childStdin(options, sync);
+    if (src.empty) return null;
+    if (src.unknown) {
+      if (Array.isArray(skipped)) skipped.push("-");
+      return null;
+    }
+    if (src.buf) return capBytes(src.buf.subarray(0, cap + 1), cap, skipped, "-");
+    const chunks = [];
+    let got = 0;
+    while (got <= cap) {
+      const want = Math.min(65536, cap + 1 - got);
+      const chunk = Buffer.alloc(want);
+      const n = readSync(src.fd, chunk, 0, want, got);
+      if (n <= 0) break;
+      chunks.push(chunk.slice(0, n));
+      got += n;
+    }
+    return capBytes(Buffer.concat(chunks), cap, skipped, "-");
+  }
+
+  function urlsFromListFile(path, options, sync, skipped) {
     const cap = CLI_LIST_CAP;
     const maxUrls = 32;
     let text = "";
     try {
-      if (String(path || "") === "-") {
-        if (options && options.input != null) {
-          const raw = Buffer.isBuffer(options.input)
-            ? options.input
-            : Buffer.from(String(options.input), "utf8");
-          text = raw.slice(0, cap).toString("utf8");
-        } else {
-          if (!stdinSize) return [];
-          let fd = 0;
-          const stdio = options && options.stdio;
-          if (stdio != null) {
-            const s0 = Array.isArray(stdio) ? stdio[0] : stdio;
-            if (typeof s0 === "number") fd = s0;
-            else if (s0 && typeof s0.fd === "number") fd = s0.fd;
-            else if (s0 !== "inherit") return [];
-          }
-          const buf = Buffer.alloc(Math.min(Number(stdinSize) || 0, cap));
-          const n = readSync(fd, buf, 0, buf.length, 0);
-          text = buf.slice(0, n).toString("utf8");
-        }
-      } else {
-        const raw = readRegularFile(path, cap, skipped);
-        if (raw == null) return [];
-        text = raw.toString("utf8");
-      }
+      const raw = String(path || "") === "-"
+        ? readChildStdin(options, sync, cap, skipped)
+        : readRegularFile(path, cap, skipped);
+      if (raw == null) return [];
+      text = raw.toString("utf8");
     } catch {
       return [];
     }
@@ -1746,9 +1816,12 @@ globalThis.fetch = function vantioFetch(input, init) {
     "--data-raw": false,
   };
 
-  function urlFromCurlConfig(path, skipped) {
+  function urlFromCurlConfig(path, skipped, options, sync) {
     try {
-      const raw = readRegularFile(path, CLI_CONFIG_CAP, skipped);
+      // VAN-459: "-" is the child's stdin, never a file named "-".
+      const raw = String(path || "") === "-"
+        ? readChildStdin(options, sync, CLI_CONFIG_CAP, skipped)
+        : readRegularFile(path, CLI_CONFIG_CAP, skipped);
       if (raw == null) return null;
       const text = raw.toString("utf8");
       for (const line of text.split(/\r?\n/)) {
@@ -1764,7 +1837,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     return null;
   }
 
-  function parseCurlArgv(argv, stdinSize) {
+  function parseCurlArgv(argv, stdinSize, options, sync) {
     let url = null;
     let dataBytes = 0;
     const configPaths = [];
@@ -1848,7 +1921,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     }
     if (!url) {
       for (const p of configPaths) {
-        const fromCfg = urlFromCurlConfig(p, skipped);
+        const fromCfg = urlFromCurlConfig(p, skipped, options, sync);
         if (fromCfg) {
           url = fromCfg;
           break;
@@ -1868,7 +1941,95 @@ globalThis.fetch = function vantioFetch(input, init) {
     return null;
   }
 
-  function parseWgetArgv(argv, stdinSize, options) {
+  // VAN-459: URLs in the URL places of a wget or httpie command line, with
+  // or without a scheme. wget fetches every one, and adds http:// to one with
+  // no scheme. httpie takes [METHOD] URL and adds http:// (https:// when run
+  // as `https`, or the --default-scheme value); ":port/path" is localhost.
+  // The value of an option that takes one is skipped, so `-O host` is not read
+  // as a URL. With no scheme, only a plain host[:port][/path] is read: no
+  // user:pw@, no [IPv6] and no {a,b} globbing.
+  const HAS_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+  const PLAIN_HOST_URL = /^[A-Za-z0-9][A-Za-z0-9.-]*(:\d*)?([/?#].*)?$/;
+  // From `wget --help` (GNU Wget 1.21): the options shown with =VALUE. -n
+  // takes its letters as a value (-nv, -nc, -nH, -np).
+  const WGET_SHORT_VALUE = "aABDeiIlnoOPQRtTUwX";
+  const WGET_LONG_VALUE = new Set([
+    "execute", "output-file", "append-output", "report-speed", "input-file", "base", "config", "rejected-log",
+    "tries", "retry-on-http-error", "output-document", "start-pos", "progress", "timeout", "dns-timeout",
+    "connect-timeout", "read-timeout", "wait", "waitretry", "quota", "bind-address", "limit-rate",
+    "restrict-file-names", "prefer-family", "user", "password", "use-askpass", "local-encoding", "remote-encoding",
+    "directory-prefix", "cut-dirs", "http-user", "http-password", "default-page", "header", "compression",
+    "proxy-user", "proxy-password", "referer", "user-agent", "load-cookies", "save-cookies", "post-data",
+    "post-file", "method", "body-data", "body-file", "secure-protocol", "certificate", "certificate-type",
+    "private-key", "private-key-type", "ca-certificate", "ca-directory", "crl-file", "pinnedpubkey", "random-file",
+    "ciphers", "ftp-user", "ftp-password", "warc-file", "warc-header", "warc-max-size", "warc-dedup",
+    "warc-tempdir", "level", "backups", "accept", "reject", "accept-regex", "reject-regex", "regex-type", "domains",
+    "exclude-domains", "follow-tags", "ignore-tags", "include-directories", "exclude-directories",
+  ]);
+  // From `http --help` (HTTPie 3.2): the options that take a value. -i and
+  // --input-file are read as a URL list above, so their value is skipped too.
+  const HTTPIE_SHORT_VALUE = "aAiopPs";
+  const HTTPIE_LONG_VALUE = new Set([
+    "boundary", "raw", "pretty", "style", "format-options", "response-charset", "response-mime", "print",
+    "history-print", "output", "session", "session-read-only", "auth", "auth-type", "proxy", "max-redirects",
+    "max-headers", "timeout", "verify", "ssl", "ciphers", "cert", "cert-key", "cert-key-pass", "default-scheme",
+    "input-file",
+  ]);
+
+  function cliPositionals(args, shortValue, longValue) {
+    const out = [];
+    let ended = false;
+    for (let i = 0; i < args.length; i++) {
+      const a = String(args[i]);
+      if (ended || a === "-" || !a.startsWith("-")) {
+        out.push(a);
+        continue;
+      }
+      if (a === "--") {
+        ended = true;
+        continue;
+      }
+      if (a.startsWith("--")) {
+        if (!a.includes("=") && longValue.has(a.slice(2))) i += 1;
+        continue;
+      }
+      for (let j = 1; j < a.length; j++) {
+        if (shortValue.includes(a[j])) {
+          if (j === a.length - 1) i += 1;
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  function cliPlaceUrls(tool, args, base) {
+    const toUrl = (value, scheme) => {
+      let a = String(value);
+      if (/^https?:\/\//i.test(a)) return a;
+      if (HAS_SCHEME.test(a)) return null;
+      if (tool === "httpie" && a.startsWith(":")) a = "localhost" + a;
+      return PLAIN_HOST_URL.test(a) ? `${scheme}://${a}` : null;
+    };
+    if (tool === "wget") {
+      return cliPositionals(args, WGET_SHORT_VALUE, WGET_LONG_VALUE).map((a) => toUrl(a, "http")).filter(Boolean);
+    }
+    if (tool !== "httpie") return [];
+    let scheme = base === "https" ? "https" : "http";
+    for (let i = 0; i < args.length; i++) {
+      const a = String(args[i]);
+      if (a === "--") break;
+      const v = a === "--default-scheme" ? args[i + 1] : a.startsWith("--default-scheme=") ? a.slice("--default-scheme=".length) : null;
+      if (v != null) scheme = /^https?$/i.test(String(v)) ? String(v).toLowerCase() : null;
+    }
+    if (!scheme) return [];
+    const pos = cliPositionals(args, HTTPIE_SHORT_VALUE, HTTPIE_LONG_VALUE);
+    const at = pos.length >= 2 && /^[A-Za-z]+$/.test(pos[0]) ? 1 : 0;
+    const url = pos[at] != null ? toUrl(pos[at], scheme) : null;
+    return url ? [url] : [];
+  }
+
+  function parseWgetArgv(argv, stdinSize, options, sync) {
     let url = null;
     let dataBytes = 0;
     const listPaths = [];
@@ -1913,15 +2074,18 @@ globalThis.fetch = function vantioFetch(input, init) {
     const urls = [];
     const skipped = [];
     if (url) urls.push(url);
+    for (const u of cliPlaceUrls("wget", args)) {
+      if (!urls.includes(u)) urls.push(u);
+    }
     for (const p of listPaths) {
-      for (const u of urlsFromListFile(p, stdinSize, options, skipped)) {
+      for (const u of urlsFromListFile(p, options, sync, skipped)) {
         if (!urls.includes(u)) urls.push(u);
       }
     }
     return { urls, dataBytes, skipped: skipped.length };
   }
 
-  function parseUrlOnlyArgv(argv, stdinSize, options) {
+  function parseUrlOnlyArgv(argv, options, sync, tool, base) {
     const urls = [];
     const listPaths = [];
     const args = Array.isArray(argv) ? argv : [];
@@ -1935,20 +2099,23 @@ globalThis.fetch = function vantioFetch(input, init) {
       }
       if (/^https?:\/\//i.test(a) && !urls.includes(a)) urls.push(a);
     }
+    for (const u of cliPlaceUrls(tool, args, base)) {
+      if (!urls.includes(u)) urls.push(u);
+    }
     const skipped = [];
     for (const p of listPaths) {
-      for (const u of urlsFromListFile(p, stdinSize, options, skipped)) {
+      for (const u of urlsFromListFile(p, options, sync, skipped)) {
         if (!urls.includes(u)) urls.push(u);
       }
     }
     return { urls, dataBytes: 0, skipped: skipped.length };
   }
 
-  function parseCliArgv(tool, argv, options) {
+  function parseCliArgv(tool, argv, options, sync, base) {
     const stdinSize = stdinByteLength(options);
-    if (tool === "wget") return parseWgetArgv(argv, stdinSize, options);
-    if (tool === "httpie" || tool === "aria2c") return parseUrlOnlyArgv(argv, stdinSize, options);
-    return parseCurlArgv(argv, stdinSize);
+    if (tool === "wget") return parseWgetArgv(argv, stdinSize, options, sync);
+    if (tool === "httpie" || tool === "aria2c") return parseUrlOnlyArgv(argv, options, sync, tool, base);
+    return parseCurlArgv(argv, stdinSize, options, sync);
   }
 
   function destFromCurlUrl(url) {
@@ -2011,21 +2178,25 @@ globalThis.fetch = function vantioFetch(input, init) {
     log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname || "host unknown"} — ${meta.label}`);
   }
 
-  function applyCliGate(tool, argv, options) {
-    const parsed = parseCliArgv(tool, argv, options);
+  function applyCliGate(tool, argv, options, sync, base) {
+    const parsed = parseCliArgv(tool, argv, options, sync, base);
     const urls = Array.isArray(parsed.urls) ? parsed.urls : [];
+    let recorded = 0;
     for (const url of urls) {
       const dest = destFromCurlUrl(url);
       if (decideCurl(url, dest.hostname, dest.port, parsed.dataBytes) !== "observe") continue;
       recordCli(tool, dest.hostname, dest.port, parsed.dataBytes);
+      recorded += 1;
       spentUsd += (parsed.dataBytes || 0) * USD_PER_BYTE;
     }
-    // Main would have read a -K or -i file to find the URL, and it could not
-    // be read in full: a FIFO, device or socket that the child alone may read,
-    // or a file over the cap (VAN-394). That file could hold a watched URL, so
-    // the call is recorded with no host. It adds no spend, and the run summary
-    // leaves it out of the call count and the byte totals.
-    if (urls.length === 0 && parsed.skipped > 0) recordCli(tool, null, null, parsed.dataBytes);
+    // Main would have read a -K or -i file (or the child's stdin) to find the
+    // URL, and it could not be read in full: a FIFO, device or socket that the
+    // child alone may read, stdin that is a pipe, or a file over the cap
+    // (VAN-394, VAN-459). The part not read could hold a watched URL, so when
+    // no watched URL was found the call is recorded with no host, also when an
+    // unwatched URL was found. It adds no spend, and the run summary leaves it
+    // out of the call count and the byte totals.
+    if (recorded === 0 && parsed.skipped > 0) recordCli(tool, null, null, parsed.dataBytes);
   }
 
   cp.spawn = function vantioSpawn(...args) {
@@ -2033,7 +2204,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       const { command, argv, options } = splitSpawnArgs(args);
       const cli = httpCliFromSpawn(command, argv, options);
       if (!cli) return origSpawn(...args);
-      applyCliGate(cli.tool, cli.argv, options);
+      applyCliGate(cli.tool, cli.argv, options, false, cli.base);
       return origSpawn(...args);
     } catch {
       return origSpawn(...args);
@@ -2046,7 +2217,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         const { command, argv, options } = splitSpawnArgs(args);
         const cli = httpCliFromSpawn(command, argv, options);
         if (!cli) return origSpawnSync(...args);
-        applyCliGate(cli.tool, cli.argv, options);
+        applyCliGate(cli.tool, cli.argv, options, true, cli.base);
         return origSpawnSync(...args);
       } catch {
         return origSpawnSync(...args);
@@ -2059,7 +2230,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     try {
       const { command: file, argv, options } = splitSpawnArgs(args);
       const cli = httpCliFromSpawn(file, argv, options);
-      if (cli) applyCliGate(cli.tool, cli.argv, options);
+      if (cli) applyCliGate(cli.tool, cli.argv, options, false, cli.base);
     } catch {
       /* observation must not stop the child */
     }
@@ -2071,7 +2242,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       const cli = httpCliFromExec(command);
       if (!cli) return;
       const options = args[1] && typeof args[1] === "object" ? args[1] : null;
-      applyCliGate(cli.tool, cli.argv, options);
+      applyCliGate(cli.tool, cli.argv, options, false, cli.base);
     } catch {
       /* observation must not stop the child */
     }
@@ -2110,7 +2281,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         const { command: file, argv, options } = splitSpawnArgs(args);
         const cli = httpCliFromSpawn(file, argv, options);
         if (cli) {
-          applyCliGate(cli.tool, cli.argv, options);
+          applyCliGate(cli.tool, cli.argv, options, true, cli.base);
         }
       } catch {
         /* observation must not stop the child */
@@ -2139,7 +2310,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         const cli = httpCliFromExec(command);
         if (cli) {
           const options = args[1] && typeof args[1] === "object" ? args[1] : null;
-          applyCliGate(cli.tool, cli.argv, options);
+          applyCliGate(cli.tool, cli.argv, options, true, cli.base);
         }
       } catch {
         /* observation must not stop the child */

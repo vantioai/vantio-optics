@@ -1,5 +1,5 @@
 {
- "note": "VAN-394 differential fixture. See test/van394-shapes.test.js.",
+ "note": "VAN-394 differential fixture, with the VAN-459 changes in van459_changed and the van459 group. See test/van394-shapes.test.js.",
  "files": {
   "empty": {
    "text": ""
@@ -153,6 +153,30 @@
   },
   "procenv-l": {
    "procenv": "https://api.openai.com/v1/proc?x=1"
+  },
+  "cfg-big-other-late": {
+   "text": "url = \"https://example.com/a\"\n",
+   "repeat": "# pad\n",
+   "times": 180000,
+   "then": "url = \"https://api.openai.com/v1/late\"\n"
+  },
+  "list-big-other-late": {
+   "text": "https://example.com/x\n",
+   "repeat": "# pad\n",
+   "times": 12000,
+   "then": "https://api.openai.com/v1/l\n"
+  },
+  "lnk-stdin": {
+   "symlink": "/dev/stdin"
+  },
+  "lnk-lnk-stdin": {
+   "symlink": "{dir}/lnk-stdin"
+  },
+  "lnk-dev": {
+   "symlink": "/dev"
+  },
+  "lnk-cfg": {
+   "symlink": "{dir}/cfg-https"
   }
  },
  "shapes": [
@@ -1936,8 +1960,10 @@
     "-K",
     "{dir}/cfg-other"
    ],
-   "hosts": [],
-   "why": "the second config gives a URL (unwatched): one URL found, no record"
+   "hosts": [
+    null
+   ],
+   "why": "the FIFO is skipped and the second config gives an unwatched URL; the FIFO could hold a watched URL: one call, no host (VAN-459; was no record)"
   },
   {
    "id": "s021",
@@ -2119,8 +2145,10 @@
     "{dir}/fifo",
     "https://example.com/a"
    ],
-   "hosts": [],
-   "why": "a URL was found (unwatched): no record"
+   "hosts": [
+    null
+   ],
+   "why": "the FIFO list is skipped and the URL on the command line is unwatched; the list could hold a watched URL: one call, no host (VAN-459; was no record)"
   },
   {
    "id": "s037",
@@ -2181,9 +2209,9 @@
     "api.openai.com/v1"
    ],
    "hosts": [
-    null
+    "api.openai.com"
    ],
-   "why": "a URL with no scheme is not read (as on main): one call, no host (VAN-459)"
+   "why": "wget reads a URL with no scheme as http:// (VAN-459): the watched host is found, so no no-host call"
   },
   {
    "id": "s042",
@@ -3179,6 +3207,482 @@
     "-i",
     "{dir}/procenv-l"
    ]
+  }
+ ],
+ "van459_changed": {
+  "w152": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "wget adds http:// to a URL with no scheme (VAN-459)"
+  },
+  "h174": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "httpie adds http:// to a URL with no scheme (VAN-459)"
+  }
+ },
+ "van459": [
+  {
+   "id": "n001",
+   "tool": "wget",
+   "argv": [
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "no scheme: wget fetches http://api.openai.com/v1"
+  },
+  {
+   "id": "n002",
+   "tool": "wget",
+   "argv": [
+    "-q",
+    "-O",
+    "-",
+    "api.openai.com/v1/models"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "-O takes the value -, the next word is the URL"
+  },
+  {
+   "id": "n003",
+   "tool": "wget",
+   "argv": [
+    "-qO-",
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "-qO- is a cluster whose -O value is -"
+  },
+  {
+   "id": "n004",
+   "tool": "wget",
+   "argv": [
+    "-O",
+    "api.openai.com",
+    "example.com/a"
+   ],
+   "hosts": [],
+   "why": "the value of -O is a file name, not a URL"
+  },
+  {
+   "id": "n005",
+   "tool": "wget",
+   "argv": [
+    "--output-document",
+    "api.openai.com",
+    "example.com"
+   ],
+   "hosts": [],
+   "why": "the value of --output-document is a file name"
+  },
+  {
+   "id": "n006",
+   "tool": "wget",
+   "argv": [
+    "-U",
+    "api.openai.com",
+    "example.com"
+   ],
+   "hosts": [],
+   "why": "the value of -U is a user agent"
+  },
+  {
+   "id": "n007",
+   "tool": "wget",
+   "argv": [
+    "--header",
+    "api.openai.com",
+    "example.com"
+   ],
+   "hosts": [],
+   "why": "the value of --header is a header"
+  },
+  {
+   "id": "n008",
+   "tool": "wget",
+   "argv": [
+    "-nv",
+    "api.openai.com:443/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "-nv takes its letter as a value; the port is kept"
+  },
+  {
+   "id": "n009",
+   "tool": "wget",
+   "argv": [
+    "example.com/a",
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "wget fetches every URL on the command line"
+  },
+  {
+   "id": "n010",
+   "tool": "wget",
+   "argv": [
+    "https://example.com/a",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "every URL, with a scheme too"
+  },
+  {
+   "id": "n011",
+   "tool": "wget",
+   "argv": [
+    "--",
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "after -- every word is a URL"
+  },
+  {
+   "id": "n012",
+   "tool": "wget",
+   "argv": [
+    "-i",
+    "{dir}/list-other",
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "a URL with no scheme next to a list"
+  },
+  {
+   "id": "n013",
+   "tool": "wget",
+   "argv": [
+    "ftp://api.openai.com/x"
+   ],
+   "hosts": [],
+   "why": "another scheme: not an HTTP call"
+  },
+  {
+   "id": "n014",
+   "tool": "wget",
+   "argv": [
+    "--user-agent=api.openai.com",
+    "example.com"
+   ],
+   "hosts": [],
+   "why": "--opt=value: the value is not a URL"
+  },
+  {
+   "id": "n020",
+   "tool": "http",
+   "argv": [
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "no scheme: httpie adds http://"
+  },
+  {
+   "id": "n021",
+   "tool": "http",
+   "argv": [
+    "POST",
+    "api.openai.com/v1",
+    "a=b"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "METHOD then URL"
+  },
+  {
+   "id": "n022",
+   "tool": "https",
+   "argv": [
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "run as https: httpie adds https://"
+  },
+  {
+   "id": "n023",
+   "tool": "http",
+   "argv": [
+    "--default-scheme=https",
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "--default-scheme sets the scheme"
+  },
+  {
+   "id": "n024",
+   "tool": "http",
+   "argv": [
+    "--default-scheme",
+    "ftp",
+    "api.openai.com/v1"
+   ],
+   "hosts": [],
+   "why": "a scheme that is not HTTP: no call read"
+  },
+  {
+   "id": "n025",
+   "tool": "http",
+   "argv": [
+    "example.com",
+    "Host:api.openai.com"
+   ],
+   "hosts": [],
+   "why": "the word after the URL is a request item, not a URL"
+  },
+  {
+   "id": "n026",
+   "tool": "http",
+   "argv": [
+    "-o",
+    "api.openai.com",
+    "example.com"
+   ],
+   "hosts": [],
+   "why": "the value of -o is a file name"
+  },
+  {
+   "id": "n027",
+   "tool": "http",
+   "argv": [
+    "--auth",
+    "u:p",
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "the value of --auth is skipped, the URL is read"
+  },
+  {
+   "id": "n028",
+   "tool": "http",
+   "argv": [
+    "GET",
+    "example.com",
+    "api.openai.com"
+   ],
+   "hosts": [],
+   "why": "METHOD URL ITEM: only the URL place is read"
+  },
+  {
+   "id": "n040",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-big-other-late"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "over the 1 MiB cap: the URL read is unwatched and a watched URL could be in the rest: one call, no host (was no record)"
+  },
+  {
+   "id": "n041",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-other"
+   ],
+   "hosts": [],
+   "why": "read in full, unwatched URL: no record"
+  },
+  {
+   "id": "n042",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-big-early"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "over the cap, watched URL in the part read: no no-host call"
+  },
+  {
+   "id": "n043",
+   "tool": "wget",
+   "argv": [
+    "-i",
+    "{dir}/list-big-other-late"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "over the 64 KiB cap: unwatched URL read, the rest not read: one call, no host (was no record)"
+  },
+  {
+   "id": "n044",
+   "tool": "wget",
+   "argv": [
+    "-i",
+    "{dir}/list-other"
+   ],
+   "hosts": [],
+   "why": "read in full, unwatched URL: no record"
+  },
+  {
+   "id": "n050",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "-"
+   ],
+   "hosts": [],
+   "why": "stdin is /dev/null (ignore/DEVNULL): the child gets no config, no record"
+  },
+  {
+   "id": "n051",
+   "tool": "wget",
+   "argv": [
+    "-i",
+    "-"
+   ],
+   "hosts": [],
+   "why": "as n050 for a wget list"
+  },
+  {
+   "id": "n060",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "//dev/stdin"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "another spelling of /dev/stdin: never opened, one call, no host"
+  },
+  {
+   "id": "n061",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "/dev/./stdin"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "as n060"
+  },
+  {
+   "id": "n062",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "/dev/../dev/stdin"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "as n060"
+  },
+  {
+   "id": "n063",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/lnk-stdin"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "a link to /dev/stdin"
+  },
+  {
+   "id": "n064",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/lnk-lnk-stdin"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "a link to a link to /dev/stdin"
+  },
+  {
+   "id": "n065",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/lnk-dev/stdin"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "through a link to /dev"
+  },
+  {
+   "id": "n066",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "/dev/fd/0"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "/dev/fd/0"
+  },
+  {
+   "id": "n067",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "/proc/self/fd/0"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "/proc/self/fd/0"
+  },
+  {
+   "id": "n068",
+   "tool": "wget",
+   "argv": [
+    "-i",
+    "//dev/stdin"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "as n060 for a wget list"
+  },
+  {
+   "id": "n069",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/lnk-cfg"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "a link to a regular config is still read"
   }
  ]
 }
