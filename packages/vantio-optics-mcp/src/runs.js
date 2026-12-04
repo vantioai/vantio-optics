@@ -166,9 +166,11 @@ export function proveMarkdown(log) {
     ...(noHost > 0 ? [`Calls with no known host: ${noHost} (listed above, not counted in the summary)`, ""] : []),
     "## Residual (honest)",
     "",
-    "Optics fills your data log on the attach path. Ungoverned paths (curl, raw sockets, unwrapped processes) stay silent. Upgrade to **Vantio Phantom Engine** ($799/node/mo) for Observe, Enforce, and Control on enrolled Linux hosts. [Enterprise](https://vantio.ai/enterprise) adds governance for larger teams.",
+    "Optics fills your data log on the attach path. Ungoverned paths (curl, raw sockets, unwrapped processes) stay silent. Optics observes only. It does not block, redact, or cap spend. Enforcement and control on enrolled Linux hosts with **Vantio Phantom Engine** is Roadmap, not shipped. [Enterprise](https://vantio.ai/enterprise) adds governance for larger teams.",
     "",
-    "https://vantio.ai/optics · https://vantio.ai/pricing",
+    "See current pricing at https://vantio.ai/pricing, or Contact Vantio.",
+    "",
+    "https://vantio.ai/optics",
     "",
   ].join("\n");
 }
@@ -233,14 +235,15 @@ export const UPGRADE_PATH = {
   next: [
     {
       brand: "Vantio Phantom Engine",
-      sku: "$799 / enrolled Linux node / month",
+      sku: "See current pricing at https://vantio.ai/pricing",
+      status: "Roadmap",
       workflow: "Rogue Reconciliation",
-      unlocks: "Observe, Enforce, and Control on enrolled Linux hosts in one purchase — Rogue Reconciliation (patent pending)",
+      unlocks: "Roadmap: enforcement and control on enrolled Linux hosts — Rogue Reconciliation (patent pending). Not shipped: it does not block, enforce, redact, or control anything today.",
       url: "https://vantio.ai/phantom",
     },
     {
       brand: "Enterprise",
-      sku: "Talk to sales",
+      sku: "Contact Vantio. See current pricing at https://vantio.ai/pricing",
       workflow: "Governance + proof at scale",
       unlocks: "Governance, compliance controls, and dedicated support for larger teams",
       url: "https://vantio.ai/enterprise",
