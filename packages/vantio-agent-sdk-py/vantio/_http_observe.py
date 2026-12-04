@@ -1807,6 +1807,19 @@ def _cap_bytes(data: bytes, cap: int, skipped: Optional[list[str]], path: str) -
     return b"" if nl < 0 else data[: nl + 1]
 
 
+def _child_path(path: Any, kwargs: Optional[dict[str, Any]]) -> str:
+    """A relative -K or -i path names a file in the child's working directory
+    (the cwd argument), not ours (VAN-459)."""
+    p = str(path or "")
+    cwd = (kwargs or {}).get("cwd")
+    if not p or p.startswith("/") or cwd is None:
+        return p
+    try:
+        return os.path.join(os.fsdecode(cwd), p)
+    except Exception:
+        return p
+
+
 def _read_child_stdin(
     kwargs: Optional[dict[str, Any]], cap: int, skipped: Optional[list[str]] = None
 ) -> Optional[bytes]:
@@ -1877,7 +1890,7 @@ def _urls_from_list_file(
         if str(path or "") == "-":
             raw = _read_child_stdin(kwargs, cap, skipped)
         else:
-            raw = _read_regular_file(str(path), cap, skipped)
+            raw = _read_regular_file(_child_path(path, kwargs), cap, skipped)
         if raw is None:
             return []
         text = raw.decode("utf-8", "replace")
@@ -1907,34 +1920,286 @@ _CURL_DATA_AT_FILE = {
 }
 
 
+# VAN-459: curl's own option table, from `curl --help all` (curl 8.5.0): the
+# options that take a value, the ones that do not, and the one-letter forms.
+# Long names are matched as curl matches them: any case, an exact name, else
+# the one name that the word starts (an unambiguous prefix), else --no-<flag>.
+_CURL_VALUE_OPTS = frozenset((
+    "abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config "
+    "connect-timeout connect-to continue-at cookie cookie-jar create-file-mode crlfile curves "
+    "data data-ascii data-binary data-raw data-urlencode delegation dns-interface dns-ipv4-addr "
+    "dns-ipv6-addr dns-servers doh-url dump-header egd-file engine etag-compare etag-save "
+    "expect100-timeout form form-string ftp-account ftp-alternative-to-user ftp-method ftp-port "
+    "ftp-ssl-ccc-mode happy-eyeballs-timeout-ms header help hostpubmd5 hostpubsha256 hsts "
+    "interface ipfs-gateway json keepalive-time key key-type krb libcurl limit-rate local-port "
+    "login-options mail-auth mail-from mail-rcpt max-filesize max-redirs max-time netrc-file "
+    "noproxy oauth2-bearer output output-dir parallel-max pass pinnedpubkey preproxy proto "
+    "proto-default proto-redir proxy proxy-cacert proxy-capath proxy-cert proxy-cert-type "
+    "proxy-ciphers proxy-crlfile proxy-header proxy-key proxy-key-type proxy-pass "
+    "proxy-pinnedpubkey proxy-service-name proxy-tls13-ciphers proxy-tlsauthtype "
+    "proxy-tlspassword proxy-tlsuser proxy-user proxy1.0 pubkey quote random-file range rate "
+    "referer request request-target resolve retry retry-delay retry-max-time sasl-authzid "
+    "service-name socks4 socks4a socks5 socks5-gssapi-service socks5-hostname speed-limit "
+    "speed-time stderr telnet-option tftp-blksize time-cond tls-max tls13-ciphers tlsauthtype "
+    "tlspassword tlsuser trace trace-ascii trace-config unix-socket upload-file url url-query "
+    "user user-agent variable write-out"
+).split())
+_CURL_FLAG_OPTS = frozenset((
+    "anyauth append basic ca-native cert-status compressed compressed-ssh create-dirs crlf digest "
+    "disable disable-eprt disable-epsv disallow-username-in-url doh-cert-status doh-insecure fail "
+    "fail-early fail-with-body false-start form-escape ftp-create-dirs ftp-pasv ftp-pret "
+    "ftp-skip-pasv-ip ftp-ssl-ccc ftp-ssl-control get globoff haproxy-clientip haproxy-protocol "
+    "head http0.9 http1.0 http1.1 http2 http2-prior-knowledge http3 http3-only "
+    "ignore-content-length include insecure ipv4 ipv6 junk-session-cookies list-only location "
+    "location-trusted mail-rcpt-allowfails manual metalink negotiate netrc netrc-optional next "
+    "no-alpn no-buffer no-clobber no-keepalive no-npn no-progress-meter no-sessionid ntlm ntlm-wb "
+    "parallel parallel-immediate path-as-is post301 post302 post303 progress-bar proxy-anyauth "
+    "proxy-basic proxy-ca-native proxy-digest proxy-http2 proxy-insecure proxy-negotiate "
+    "proxy-ntlm proxy-ssl-allow-beast proxy-ssl-auto-client-cert proxy-tlsv1 proxytunnel raw "
+    "remote-header-name remote-name remote-name-all remote-time remove-on-error retry-all-errors "
+    "retry-connrefused sasl-ir show-error silent socks5-basic socks5-gssapi socks5-gssapi-nec ssl "
+    "ssl-allow-beast ssl-auto-client-cert ssl-no-revoke ssl-reqd ssl-revoke-best-effort sslv2 "
+    "sslv3 styled-output suppress-connect-headers tcp-fastopen tcp-nodelay tftp-no-options tlsv1 "
+    "tlsv1.0 tlsv1.1 tlsv1.2 tlsv1.3 tr-encoding trace-ids trace-time use-ascii verbose version "
+    "xattr"
+).split())
+_CURL_SHORT = {
+    "#": "progress-bar", "0": "http1.0", "1": "tlsv1", "2": "sslv2", "3": "sslv3", "4": "ipv4",
+    "6": "ipv6", ":": "next", "A": "user-agent", "B": "use-ascii", "C": "continue-at",
+    "D": "dump-header", "E": "cert", "F": "form", "G": "get", "H": "header", "I": "head",
+    "J": "remote-header-name", "K": "config", "L": "location", "M": "manual", "N": "no-buffer",
+    "O": "remote-name", "P": "ftp-port", "Q": "quote", "R": "remote-time", "S": "show-error",
+    "T": "upload-file", "U": "proxy-user", "V": "version", "X": "request", "Y": "speed-limit",
+    "Z": "parallel", "a": "append", "b": "cookie", "c": "cookie-jar", "d": "data", "e": "referer",
+    "f": "fail", "g": "globoff", "h": "help", "i": "include", "j": "junk-session-cookies",
+    "k": "insecure", "l": "list-only", "m": "max-time", "n": "netrc", "o": "output",
+    "p": "proxytunnel", "q": "disable", "r": "range", "s": "silent", "t": "telnet-option",
+    "u": "user", "v": "verbose", "w": "write-out", "x": "proxy", "y": "speed-time",
+    "z": "time-cond",
+}
+_CURL_LONG_NAMES = sorted(_CURL_VALUE_OPTS | _CURL_FLAG_OPTS)
+# These print text and make no transfer.
+_CURL_NO_TRANSFER = frozenset(("help", "manual", "version"))
+# With no scheme and no --proto-default, curl guesses these from the host.
+_CURL_NOT_HTTP_GUESS = re.compile(r"^(?:ftp|dict|ldap|imap|smtp|pop3)\.", re.I)
+_CURL_CONFIG_DEPTH = 8
+_CURL_MAX_URLS = 64
+
+
+def _curl_long_name(word: str) -> Optional[tuple[str, bool]]:
+    """(name, negated), or None. --expand-<option> comes back as
+    "expand:<option>": it takes the option's value with {{variables}} in it."""
+    w = str(word).lower()
+    if not w:
+        return None
+    if w.startswith("expand-") and w[7:] in _CURL_VALUE_OPTS:
+        return "expand:" + w[7:], False
+    if w in _CURL_VALUE_OPTS or w in _CURL_FLAG_OPTS:
+        return w, False
+    if w.startswith("no-") and w[3:] in _CURL_FLAG_OPTS:
+        return w[3:], True
+    hits = [n for n in _CURL_LONG_NAMES if n.startswith(w)]
+    return (hits[0], False) if len(hits) == 1 else None
+
+
+class _CurlState:
+    def __init__(self, stdin_size: int, kwargs: Optional[dict[str, Any]], skipped: Optional[list[str]]) -> None:
+        self.raw: list[str] = []
+        self.data_bytes = 0
+        self.skipped: list[str] = skipped if skipped is not None else []
+        self.proto_default = "http"
+        self.proto_default_set = False
+        self.globoff = False
+        self.no_transfer = False
+        self.uncertain = False
+        self.unknown_option = False
+        self.part_urls = 0
+        self.stdin_size = stdin_size
+        self.kwargs = kwargs
+
+
+def _curl_url_word(st: _CurlState, value: Any) -> None:
+    st.raw.append(str(value))
+    st.part_urls += 1
+
+
+def _curl_option(st: _CurlState, name: str, negated: bool, value: Optional[str], depth: int) -> None:
+    """One curl option, from the command line or a config line."""
+    if name.startswith("expand:"):
+        # A {{variable}} is only known to curl: the value cannot be read.
+        if "{{" in str(value):
+            st.uncertain = True
+            return
+        name = name[len("expand:"):]
+    if name == "url":
+        _curl_url_word(st, value)
+    elif name == "next":
+        # curl stops before any transfer when a --next part has no URL.
+        if st.part_urls == 0:
+            st.no_transfer = True
+        st.part_urls = 0
+    elif name == "config":
+        _read_curl_config(st, str(value), depth)
+    elif name == "proto-default":
+        st.proto_default = str(value).lower()
+        st.proto_default_set = True
+    elif name == "globoff":
+        st.globoff = not negated
+    elif name == "form":
+        st.data_bytes += _bytes_from_curl_form_value(value, True, st.stdin_size)
+    elif name == "form-string":
+        st.data_bytes += _bytes_from_curl_form_value(value, False, st.stdin_size)
+    elif name == "upload-file":
+        st.data_bytes += _file_byte_length(value, st.stdin_size)
+    elif f"--{name}" in _CURL_DATA_AT_FILE:
+        st.data_bytes += _bytes_from_at_or_literal(value, _CURL_DATA_AT_FILE[f"--{name}"], st.stdin_size)
+    elif name in _CURL_NO_TRANSFER:
+        st.no_transfer = True
+
+
+def _curl_config_value(rest: str) -> str:
+    """A config value: "quoted with \\ escapes", or a word up to the first blank."""
+    if rest.startswith('"'):
+        out: list[str] = []
+        i = 1
+        while i < len(rest):
+            ch = rest[i]
+            if ch == '"':
+                break
+            if ch == "\\" and i + 1 < len(rest):
+                i += 1
+                e = rest[i]
+                out.append({"t": "\t", "n": "\n", "r": "\r", "v": "\v"}.get(e, e))
+            else:
+                out.append(ch)
+            i += 1
+        return "".join(out)
+    m = re.match(r"[^ \t]*", rest)
+    return m.group(0) if m else ""
+
+
+def _read_curl_config(st: _CurlState, path: str, depth: int) -> None:
+    """A -K file, read as curl reads it: one option per line, "--" optional,
+    the value after blanks, "=" or ":". Nested -K files are followed. curl
+    skips a line it does not know, and so does this. curl stops before any
+    transfer when a -K file is missing or is a directory, and so does this."""
+    if depth >= _CURL_CONFIG_DEPTH:
+        st.uncertain = True
+        return
+    is_stdin = str(path or "") == "-"
+    before = len(st.skipped)
+    raw: Optional[bytes] = None
+    try:
+        if is_stdin:
+            raw = _read_child_stdin(st.kwargs, _CLI_CONFIG_CAP, st.skipped)
+        else:
+            raw = _read_regular_file(_child_path(path, st.kwargs), _CLI_CONFIG_CAP, st.skipped)
+    except Exception:
+        st.no_transfer = True
+        return
+    if raw is None:
+        if not is_stdin and len(st.skipped) == before:
+            st.no_transfer = True
+        return
+    for raw_line in raw.decode("utf-8", "replace").split("\n"):
+        line = re.sub(r"^[ \t]+", "", raw_line)
+        if line.endswith("\r"):
+            line = line[:-1]
+        if not line or line.startswith("#"):
+            continue
+        token = re.match(r"[^ \t=:]+", line)
+        if not token:
+            continue
+        rest = re.sub(r"^[ \t]*[=:]?[ \t]*", "", line[len(token.group(0)):])
+        word = token.group(0)
+        opt: Optional[tuple[str, bool]]
+        if len(word) == 2 and word[0] == "-" and word[1] != "-":
+            short = _CURL_SHORT.get(word[1])
+            opt = (short, False) if short else None
+        else:
+            opt = _curl_long_name(word[2:] if word.startswith("--") else word)
+        if opt is None:
+            continue
+        takes = opt[0] in _CURL_VALUE_OPTS or opt[0].startswith("expand:")
+        value = _curl_config_value(rest) if takes else None
+        _curl_option(st, opt[0], opt[1], value, depth + 1)
+
+
+def _curl_range(body: str) -> Optional[list[str]]:
+    m = re.fullmatch(r"(\d+)-(\d+)(?::(\d+))?|([a-zA-Z])-([a-zA-Z])(?::(\d+))?", body)
+    if not m:
+        return None
+    out: list[str] = []
+    if m.group(1) is not None:
+        step = int(m.group(3) or 1) or 1
+        n = int(m.group(1))
+        while n <= int(m.group(2)) and len(out) < _CURL_MAX_URLS:
+            out.append(str(n).zfill(len(m.group(1))))
+            n += step
+    else:
+        step = int(m.group(6) or 1) or 1
+        n = ord(m.group(4))
+        while n <= ord(m.group(5)) and len(out) < _CURL_MAX_URLS:
+            out.append(chr(n))
+            n += step
+    return out
+
+
+def _expand_curl_glob(url: str) -> list[str]:
+    """{a,b} sets and [1-3] or [a-c] ranges in a URL, as curl expands them
+    unless --globoff. An [IPv6] address has a ":" and is not a range."""
+    found = [url]
+    for _ in range(8):
+        nxt: list[str] = []
+        changed = False
+        for u in found:
+            m = re.search(r"\{([^{}]*)\}", u)
+            r = re.search(r"\[([^\]:]*)\]", u)
+            rng = _curl_range(r.group(1)) if r else None
+            if m:
+                changed = True
+                for part in m.group(1).split(","):
+                    nxt.append(u[: m.start()] + part + u[m.end():])
+            elif rng is not None and r is not None:
+                changed = True
+                for part in rng:
+                    nxt.append(u[: r.start()] + part + u[r.end():])
+            else:
+                nxt.append(u)
+        found = nxt[:_CURL_MAX_URLS]
+        if not changed:
+            break
+    return found
+
+
+def _curl_http_url(value: str, st: _CurlState) -> Any:
+    """A curl URL as curl would send it; None when it is surely not an HTTP
+    URL (another scheme, or a guessed one); False when it cannot be read."""
+    v = str(value)
+    if not v:
+        return None
+    if re.match(r"^https?://", v, re.I):
+        return v
+    if _HAS_SCHEME.match(v):
+        return None
+    if not _PLAIN_HOST_URL.match(v):
+        return False
+    if st.proto_default_set:
+        return f"{st.proto_default}://{v}" if re.fullmatch(r"https?", st.proto_default) else None
+    return None if _CURL_NOT_HTTP_GUESS.match(re.sub(r"^[^@/]*@", "", v)) else f"http://{v}"
+
+
 def _url_from_curl_config(
     path: str, skipped: Optional[list[str]] = None, kwargs: Optional[dict[str, Any]] = None
 ) -> Optional[str]:
-    try:
-        # VAN-459: "-" is the child's stdin, never a file named "-".
-        if str(path or "") == "-":
-            raw = _read_child_stdin(kwargs, _CLI_CONFIG_CAP, skipped)
-        else:
-            raw = _read_regular_file(str(path), _CLI_CONFIG_CAP, skipped)
-        if raw is None:
-            return None
-        # Same line splitting as open(path, encoding="utf-8", errors="replace").
-        with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                s = line.strip()
-                if not s or s.startswith("#"):
-                    continue
-                lower = s.lower()
-                if not lower.startswith("url"):
-                    continue
-                rest = s[3:].lstrip()
-                if rest.startswith("="):
-                    rest = rest[1:].strip()
-                rest = rest.strip("\"'")
-                if rest.startswith("http://") or rest.startswith("https://"):
-                    return rest
-    except Exception:
-        return None
+    """The first HTTP URL in a -K file, or None. VAN-459: "-" is the child's
+    stdin, never a file named "-"."""
+    st = _CurlState(0, kwargs, skipped)
+    _read_curl_config(st, path, 0)
+    for r in st.raw:
+        u = _curl_http_url(r, st)
+        if u:
+            return u
     return None
 
 
@@ -1944,90 +2209,74 @@ def _parse_curl_argv(
     skipped: Optional[list[str]] = None,
     kwargs: Optional[dict[str, Any]] = None,
 ) -> tuple[list[str], int]:
-    url: Optional[str] = None
-    data_bytes = 0
-    config_paths: list[str] = []
+    """VAN-459: every URL curl would fetch: each URL word and --url, in every
+    --next part, and every url line of every -K file (read at its place, not
+    only when the command line has no URL). The value of an option that takes
+    one is never read as a URL. When the result is uncertain, "?" is added to
+    ``skipped`` so the call is recorded with no host if no watched URL is
+    found."""
+    st = _CurlState(stdin_size, kwargs, skipped)
     args = [str(a) for a in argv]
+    ended = False
     i = 0
     while i < len(args):
         a = args[i]
-        if a in ("--url", "-url"):
-            url = args[i + 1] if i + 1 < len(args) else None
-            i += 2
-            continue
-        if a.startswith("--url="):
-            url = a[len("--url="):]
-            i += 1
-            continue
-        if a in ("-K", "--config"):
-            if i + 1 < len(args):
-                config_paths.append(args[i + 1])
-            i += 2
-            continue
-        if a.startswith("--config="):
-            config_paths.append(a[len("--config="):])
-            i += 1
-            continue
-        if a in _CURL_DATA_AT_FILE:
-            value = args[i + 1] if i + 1 < len(args) else ""
-            data_bytes += _bytes_from_at_or_literal(value, _CURL_DATA_AT_FILE[a], stdin_size)
-            i += 2
-            continue
-        eq_handled = False
-        for flag, at_file in _CURL_DATA_AT_FILE.items():
-            if flag.startswith("--") and a.startswith(flag + "="):
-                data_bytes += _bytes_from_at_or_literal(a[len(flag) + 1:], at_file, stdin_size)
-                eq_handled = True
-                break
-        if eq_handled:
-            i += 1
-            continue
-        if a.startswith("-d") and len(a) > 2 and not a.startswith("--"):
-            data_bytes += _bytes_from_at_or_literal(a[2:], True, stdin_size)
-            i += 1
-            continue
-        if a in ("-F", "--form"):
-            data_bytes += _bytes_from_curl_form_value(args[i + 1] if i + 1 < len(args) else "", True, stdin_size)
-            i += 2
-            continue
-        if a.startswith("--form="):
-            data_bytes += _bytes_from_curl_form_value(a[len("--form="):], True, stdin_size)
-            i += 1
-            continue
-        if a.startswith("-F") and len(a) > 2 and not a.startswith("--"):
-            data_bytes += _bytes_from_curl_form_value(a[2:], True, stdin_size)
-            i += 1
-            continue
-        if a == "--form-string":
-            data_bytes += _bytes_from_curl_form_value(args[i + 1] if i + 1 < len(args) else "", False, stdin_size)
-            i += 2
-            continue
-        if a.startswith("--form-string="):
-            data_bytes += _bytes_from_curl_form_value(a[len("--form-string="):], False, stdin_size)
-            i += 1
-            continue
-        if a in ("-T", "--upload-file"):
-            data_bytes += _file_byte_length(args[i + 1] if i + 1 < len(args) else "", stdin_size)
-            i += 2
-            continue
-        if a.startswith("--upload-file="):
-            data_bytes += _file_byte_length(a[len("--upload-file="):], stdin_size)
-            i += 1
-            continue
-        if a.startswith("-T") and len(a) > 2 and not a.startswith("--"):
-            data_bytes += _file_byte_length(a[2:], stdin_size)
-            i += 1
-            continue
-        if url is None and (a.startswith("http://") or a.startswith("https://")):
-            url = a
         i += 1
-    if url is None:
-        for path in config_paths:
-            found = _url_from_curl_config(path, skipped, kwargs)
-            if found:
-                url = found
+        if ended or a == "-" or not a.startswith("-"):
+            _curl_url_word(st, a)
+            continue
+        if a == "--":
+            ended = True
+            continue
+        if a.startswith("--"):
+            opt = _curl_long_name(a[2:])
+            if opt is None:
+                st.unknown_option = True
                 break
-    return ([url] if url else []), data_bytes
+            value: Optional[str] = None
+            if opt[0] in _CURL_VALUE_OPTS or opt[0].startswith("expand:"):
+                if i >= len(args):
+                    break
+                value = args[i]
+                i += 1
+            _curl_option(st, opt[0], opt[1], value, 0)
+            continue
+        for j in range(1, len(a)):
+            name = _CURL_SHORT.get(a[j])
+            if not name:
+                st.unknown_option = True
+                break
+            if name in _CURL_VALUE_OPTS:
+                val: Optional[str] = a[j + 1:]
+                if not val:
+                    val = args[i] if i < len(args) else None
+                    i += 1
+                if val is not None:
+                    _curl_option(st, name, False, val, 0)
+                break
+            _curl_option(st, name, False, None, 0)
+        if st.unknown_option:
+            break
+    # An option curl does not know (or an ambiguous prefix): curl 8.5 stops
+    # before any transfer, and a newer curl may take a value for it that this
+    # table cannot tell from a URL. No URL is read: one call with no host.
+    if st.unknown_option:
+        st.skipped.append("?")
+        return [], st.data_bytes
+    if st.no_transfer:
+        del st.skipped[:]
+        return [], st.data_bytes
+    urls: list[str] = []
+    for r in st.raw:
+        for g in ([r] if st.globoff else _expand_curl_glob(r)):
+            u = _curl_http_url(g, st)
+            if u is False:
+                st.uncertain = True
+            elif u and len(urls) < _CURL_MAX_URLS:
+                urls.append(u)
+    if st.uncertain:
+        st.skipped.append("?")
+    return urls, st.data_bytes
 
 
 def _take_input_file_arg(args: list[str], i: int, a: str) -> Optional[tuple[str, int]]:
@@ -2043,10 +2292,9 @@ def _take_input_file_arg(args: list[str], i: int, a: str) -> Optional[tuple[str,
 # scheme. httpie takes [METHOD] URL and adds http:// (https:// when run as
 # `https`, or the --default-scheme value); ":port/path" is localhost. The value
 # of an option that takes one is skipped, so `-O host` is not read as a URL.
-# With no scheme, only a plain host[:port][/path] is read: no user:pw@, no
-# [IPv6] and no {a,b} globbing.
+# With no scheme, only a plain [user@]host[:port][/path] is read: no [IPv6].
 _HAS_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
-_PLAIN_HOST_URL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*(?::\d*)?(?:[/?#].*)?\Z")
+_PLAIN_HOST_URL = re.compile(r"^(?:[^@/\s]+@)?[A-Za-z0-9][A-Za-z0-9.-]*(?::\d*)?(?:[/?#].*)?\Z")
 # From `wget --help` (GNU Wget 1.21): the options shown with =VALUE. -n takes
 # its letters as a value (-nv, -nc, -nH, -np).
 _WGET_SHORT_VALUE = "aABDeiIlnoOPQRtTUwX"
@@ -2266,8 +2514,14 @@ def _apply_cli_gate(
         return
     mediation = _cli_mediation(tool)
     recorded = 0
+    unread = 0
     for url in urls:
         hostname, port, path = _host_port_from_url(url)
+        # A trailing dot names the same host (VAN-459).
+        if hostname.endswith("."):
+            hostname = hostname[:-1]
+        if not hostname:
+            unread += 1
         if _decide(hostname, port, path, data_bytes) != "observe":
             continue
         _record(
@@ -2285,8 +2539,9 @@ def _apply_cli_gate(
     # (VAN-394, VAN-459). The part not read could hold a watched URL, so when
     # no watched URL was found the call is recorded with no host, also when an
     # unwatched URL was found. It adds no spend, and the run summary leaves it
-    # out of the call count.
-    if not recorded and skipped:
+    # out of the call count. A URL whose host cannot be read is treated the
+    # same way (VAN-459).
+    if not recorded and (skipped or unread):
         _record(None, "OBSERVED", mediation, path=None, bytes_observed=data_bytes)
 
 

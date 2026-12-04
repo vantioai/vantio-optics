@@ -44,7 +44,8 @@ _AGENT = textwrap.dedent(
             kind = step["kind"]
             if kind == "popen":
                 stdin = {"devnull": subprocess.DEVNULL, "inherit": None, "pipe": subprocess.PIPE}[step["stdin"]]
-                p = subprocess.Popen(step["argv"], stdin=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                p = subprocess.Popen(step["argv"], stdin=stdin, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, cwd=step.get("cwd"))
                 if step["stdin"] == "pipe":
                     p.stdin.write(step.get("write", "").encode())
                     p.stdin.close()
@@ -82,6 +83,8 @@ class _Run:
         for name in ("cfg", "stdin-cfg"):
             with open(os.path.join(self.files, name), "w", encoding="utf-8") as fh:
                 fh.write(CFG)
+        with open(os.path.join(self.files, "list"), "w", encoding="utf-8") as fh:
+            fh.write(f"https://{WATCHED}/v1\n")
         os.symlink("/dev/stdin", os.path.join(self.files, "lnk-stdin"))
         os.symlink("/dev", os.path.join(self.files, "lnk-dev"))
         os.symlink("/dev/fd", os.path.join(self.files, "lnk-fd"))
@@ -194,6 +197,22 @@ class StdinTests(unittest.TestCase):
             ("-K - inherit (pipe)", {"kind": "popen", "argv": ["curl", "-K", "-"], "stdin": "inherit"}, [None]),
         ], "pipe")
         self.assertEqual(self.r.seen_counts(), [len(CFG.encode())])
+
+    def test_a_relative_path_is_read_from_the_childs_working_directory(self) -> None:
+        def step(argv: list, cwd: bool) -> dict:
+            out = {"kind": "popen", "argv": argv, "stdin": "devnull"}
+            if cwd:
+                out["cwd"] = "{dir}"
+            return out
+
+        self.check("van459pycwd", [
+            ("-K cfg with cwd", step(["curl", "-K", "cfg"], True), [WATCHED]),
+            ("-i list with cwd", step(["wget", "-i", "list"], True), [WATCHED]),
+            # Negative: the agent's own directory has no such file. curl stops
+            # before any transfer on a missing -K file; wget reads no list.
+            ("-K cfg without cwd", step(["curl", "-K", "cfg"], False), []),
+            ("-i list without cwd", step(["wget", "-i", "list"], False), []),
+        ], "file")
 
 
 if __name__ == "__main__":

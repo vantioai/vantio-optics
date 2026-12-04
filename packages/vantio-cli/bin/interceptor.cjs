@@ -335,15 +335,18 @@ function inScope(hostname, port) {
 // Anonymous opt-in telemetry, once per process, after the first recorded call.
 // Disabled unless VANTIO_TELEMETRY=1. VANTIO_TELEMETRY_DISABLED=1 and
 // DO_NOT_TRACK=1 override that opt-in.
+// VAN-459: a call with no known host is not counted here either, as in the
+// run summary: the ping waits for the first call with a host, and its
+// callCount leaves no-host calls out.
 let _runTelemetrySent = false;
 function sendRunTelemetryOnce(hostname) {
-  if (_runTelemetrySent) return;
+  if (_runTelemetrySent || !hostname) return;
   _runTelemetrySent = true;
   try {
     sendTelemetry({
       event: "run",
-      hosts: hostname ? [hostname] : [],
-      callCount: _calls.length,
+      hosts: [hostname],
+      callCount: countedCalls(_calls).length,
       cliVersion: CLI_VERSION,
     });
   } catch {
@@ -1727,6 +1730,19 @@ globalThis.fetch = function vantioFetch(input, init) {
     return nl < 0 ? Buffer.alloc(0) : all.slice(0, nl + 1);
   }
 
+  // A relative -K or -i path names a file in the child's working directory
+  // (the cwd option), not ours (VAN-459).
+  function childPath(path, options) {
+    const p = String(path ?? "");
+    let cwd = "";
+    try {
+      const raw = options && options.cwd;
+      cwd = raw instanceof URL ? require("node:url").fileURLToPath(raw) : raw != null ? String(raw) : "";
+    } catch { /* unreadable cwd: ours */ }
+    if (!p || p.startsWith("/") || !cwd) return p;
+    return join(cwd, p);
+  }
+
   // Where the child's stdin comes from, for curl -K - and wget -i - (VAN-459).
   // { buf }: bytes given in `input`. { fd }: a regular file, read with a
   // positioned read, so no offset moves. { empty }: the child gets no bytes.
@@ -1789,7 +1805,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     try {
       const raw = String(path || "") === "-"
         ? readChildStdin(options, sync, cap, skipped)
-        : readRegularFile(path, cap, skipped);
+        : readRegularFile(childPath(path, options), cap, skipped);
       if (raw == null) return [];
       text = raw.toString("utf8");
     } catch {
@@ -1816,119 +1832,294 @@ globalThis.fetch = function vantioFetch(input, init) {
     "--data-raw": false,
   };
 
-  function urlFromCurlConfig(path, skipped, options, sync) {
-    try {
-      // VAN-459: "-" is the child's stdin, never a file named "-".
-      const raw = String(path || "") === "-"
-        ? readChildStdin(options, sync, CLI_CONFIG_CAP, skipped)
-        : readRegularFile(path, CLI_CONFIG_CAP, skipped);
-      if (raw == null) return null;
-      const text = raw.toString("utf8");
-      for (const line of text.split(/\r?\n/)) {
-        const s = line.trim();
-        if (!s || s.startsWith("#")) continue;
-        if (!s.toLowerCase().startsWith("url")) continue;
-        let rest = s.slice(3).trim();
-        if (rest.startsWith("=")) rest = rest.slice(1).trim();
-        rest = rest.replace(/^["']|["']$/g, "");
-        if (/^https?:\/\//i.test(rest)) return rest;
-      }
-    } catch { /* missing config — pass through */ }
-    return null;
+  // VAN-459: curl's own option table, from `curl --help all` (curl 8.5.0):
+  // the options that take a value, the ones that do not, and the one-letter
+  // forms. Long names are matched as curl matches them: any case, an exact
+  // name, else the one name that the word starts (an unambiguous prefix),
+  // else --no-<flag>.
+  const CURL_VALUE_OPTS = new Set((
+    "abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config connect-timeout " +
+    "connect-to continue-at cookie cookie-jar create-file-mode crlfile curves data data-ascii data-binary " +
+    "data-raw data-urlencode delegation dns-interface dns-ipv4-addr dns-ipv6-addr dns-servers doh-url " +
+    "dump-header egd-file engine etag-compare etag-save expect100-timeout form form-string ftp-account " +
+    "ftp-alternative-to-user ftp-method ftp-port ftp-ssl-ccc-mode happy-eyeballs-timeout-ms header help " +
+    "hostpubmd5 hostpubsha256 hsts interface ipfs-gateway json keepalive-time key key-type krb libcurl " +
+    "limit-rate local-port login-options mail-auth mail-from mail-rcpt max-filesize max-redirs max-time " +
+    "netrc-file noproxy oauth2-bearer output output-dir parallel-max pass pinnedpubkey preproxy proto " +
+    "proto-default proto-redir proxy proxy-cacert proxy-capath proxy-cert proxy-cert-type proxy-ciphers " +
+    "proxy-crlfile proxy-header proxy-key proxy-key-type proxy-pass proxy-pinnedpubkey proxy-service-name " +
+    "proxy-tls13-ciphers proxy-tlsauthtype proxy-tlspassword proxy-tlsuser proxy-user proxy1.0 pubkey quote " +
+    "random-file range rate referer request request-target resolve retry retry-delay retry-max-time " +
+    "sasl-authzid service-name socks4 socks4a socks5 socks5-gssapi-service socks5-hostname speed-limit " +
+    "speed-time stderr telnet-option tftp-blksize time-cond tls-max tls13-ciphers tlsauthtype tlspassword " +
+    "tlsuser trace trace-ascii trace-config unix-socket upload-file url url-query user user-agent variable " +
+    "write-out"
+  ).split(" "));
+  const CURL_FLAG_OPTS = new Set((
+    "anyauth append basic ca-native cert-status compressed compressed-ssh create-dirs crlf digest disable " +
+    "disable-eprt disable-epsv disallow-username-in-url doh-cert-status doh-insecure fail fail-early " +
+    "fail-with-body false-start form-escape ftp-create-dirs ftp-pasv ftp-pret ftp-skip-pasv-ip ftp-ssl-ccc " +
+    "ftp-ssl-control get globoff haproxy-clientip haproxy-protocol head http0.9 http1.0 http1.1 http2 " +
+    "http2-prior-knowledge http3 http3-only ignore-content-length include insecure ipv4 ipv6 " +
+    "junk-session-cookies list-only location location-trusted mail-rcpt-allowfails manual metalink " +
+    "negotiate netrc netrc-optional next no-alpn no-buffer no-clobber no-keepalive no-npn no-progress-meter " +
+    "no-sessionid ntlm ntlm-wb parallel parallel-immediate path-as-is post301 post302 post303 progress-bar " +
+    "proxy-anyauth proxy-basic proxy-ca-native proxy-digest proxy-http2 proxy-insecure proxy-negotiate " +
+    "proxy-ntlm proxy-ssl-allow-beast proxy-ssl-auto-client-cert proxy-tlsv1 proxytunnel raw " +
+    "remote-header-name remote-name remote-name-all remote-time remove-on-error retry-all-errors " +
+    "retry-connrefused sasl-ir show-error silent socks5-basic socks5-gssapi socks5-gssapi-nec ssl " +
+    "ssl-allow-beast ssl-auto-client-cert ssl-no-revoke ssl-reqd ssl-revoke-best-effort sslv2 sslv3 " +
+    "styled-output suppress-connect-headers tcp-fastopen tcp-nodelay tftp-no-options tlsv1 tlsv1.0 tlsv1.1 " +
+    "tlsv1.2 tlsv1.3 tr-encoding trace-ids trace-time use-ascii verbose version xattr"
+  ).split(" "));
+  const CURL_SHORT = {
+    "#": "progress-bar", "0": "http1.0", "1": "tlsv1", "2": "sslv2", "3": "sslv3", "4": "ipv4", "6": "ipv6",
+    ":": "next", "A": "user-agent", "B": "use-ascii", "C": "continue-at", "D": "dump-header", "E": "cert",
+    "F": "form", "G": "get", "H": "header", "I": "head", "J": "remote-header-name", "K": "config",
+    "L": "location", "M": "manual", "N": "no-buffer", "O": "remote-name", "P": "ftp-port", "Q": "quote",
+    "R": "remote-time", "S": "show-error", "T": "upload-file", "U": "proxy-user", "V": "version",
+    "X": "request", "Y": "speed-limit", "Z": "parallel", "a": "append", "b": "cookie", "c": "cookie-jar",
+    "d": "data", "e": "referer", "f": "fail", "g": "globoff", "h": "help", "i": "include",
+    "j": "junk-session-cookies", "k": "insecure", "l": "list-only", "m": "max-time", "n": "netrc",
+    "o": "output", "p": "proxytunnel", "q": "disable", "r": "range", "s": "silent", "t": "telnet-option",
+    "u": "user", "v": "verbose", "w": "write-out", "x": "proxy", "y": "speed-time", "z": "time-cond",
+  };
+  const CURL_LONG_NAMES = [...CURL_VALUE_OPTS, ...CURL_FLAG_OPTS];
+  // These print text and make no transfer.
+  const CURL_NO_TRANSFER = new Set(["help", "manual", "version"]);
+  // With no scheme and no --proto-default, curl guesses these from the host.
+  const CURL_NOT_HTTP_GUESS = /^(ftp|dict|ldap|imap|smtp|pop3)\./i;
+  const CURL_CONFIG_DEPTH = 8;
+  const CURL_MAX_URLS = 64;
+
+  function curlLongName(word) {
+    const w = String(word).toLowerCase();
+    if (!w) return null;
+    // --expand-<option> takes the option's value with {{variables}} in it.
+    if (w.startsWith("expand-") && CURL_VALUE_OPTS.has(w.slice(7))) return { name: w.slice(7), negated: false, expand: true };
+    if (CURL_VALUE_OPTS.has(w) || CURL_FLAG_OPTS.has(w)) return { name: w, negated: false };
+    if (w.startsWith("no-") && CURL_FLAG_OPTS.has(w.slice(3))) return { name: w.slice(3), negated: true };
+    const hits = CURL_LONG_NAMES.filter((n) => n.startsWith(w));
+    return hits.length === 1 ? { name: hits[0], negated: false } : null;
   }
 
+  // One curl option, from the command line or a config line.
+  function curlOption(st, name, negated, value, ctx, expand) {
+    // A {{variable}} is only known to curl: the value cannot be read.
+    if (expand && String(value).includes("{{")) {
+      st.uncertain = true;
+      return;
+    }
+    if (name === "url") curlUrlWord(st, value);
+    else if (name === "next") {
+      // curl stops before any transfer when a --next part has no URL.
+      if (st.partUrls === 0) st.noTransfer = true;
+      st.partUrls = 0;
+    } else if (name === "config") readCurlConfig(st, value, ctx);
+    else if (name === "proto-default") {
+      st.protoDefault = String(value).toLowerCase();
+      st.protoDefaultSet = true;
+    } else if (name === "globoff") st.globoff = !negated;
+    else if (name === "form") st.dataBytes += bytesFromCurlFormValue(value, true, ctx.stdinSize);
+    else if (name === "form-string") st.dataBytes += bytesFromCurlFormValue(value, false, ctx.stdinSize);
+    else if (name === "upload-file") st.dataBytes += fileByteLength(value, ctx.stdinSize);
+    else if (Object.prototype.hasOwnProperty.call(CURL_DATA_AT_FILE, `--${name}`)) {
+      st.dataBytes += bytesFromAtOrLiteral(value, CURL_DATA_AT_FILE[`--${name}`], ctx.stdinSize);
+    } else if (CURL_NO_TRANSFER.has(name)) st.noTransfer = true;
+  }
+
+  function curlUrlWord(st, value) {
+    st.raw.push(String(value));
+    st.partUrls += 1;
+  }
+
+  // A config value: "quoted with \ escapes", or a word up to the first blank.
+  function curlConfigValue(rest) {
+    if (rest.startsWith("\"")) {
+      let out = "";
+      for (let i = 1; i < rest.length; i++) {
+        const ch = rest[i];
+        if (ch === "\"") break;
+        if (ch === "\\" && i + 1 < rest.length) {
+          i += 1;
+          const e = rest[i];
+          out += e === "t" ? "\t" : e === "n" ? "\n" : e === "r" ? "\r" : e === "v" ? "\v" : e;
+        } else out += ch;
+      }
+      return out;
+    }
+    const m = /^[^ \t]*/.exec(rest);
+    return m ? m[0] : "";
+  }
+
+  // A -K file, read as curl reads it: one option per line, "--" optional,
+  // the value after blanks, "=" or ":". Nested -K files are followed. curl
+  // skips a line it does not know, and so does this. curl stops before any
+  // transfer when a -K file is missing or is a directory, and so does this.
+  function readCurlConfig(st, path, ctx) {
+    if (ctx.depth >= CURL_CONFIG_DEPTH) {
+      st.uncertain = true;
+      return;
+    }
+    const isStdin = String(path ?? "") === "-";
+    const before = st.skipped.length;
+    let raw = null;
+    try {
+      raw = isStdin
+        ? readChildStdin(ctx.options, ctx.sync, CLI_CONFIG_CAP, st.skipped)
+        : readRegularFile(childPath(path, ctx.options), CLI_CONFIG_CAP, st.skipped);
+    } catch {
+      st.noTransfer = true;
+      return;
+    }
+    if (raw == null) {
+      if (!isStdin && st.skipped.length === before) st.noTransfer = true;
+      return;
+    }
+    const inner = { ...ctx, depth: ctx.depth + 1 };
+    for (const rawLine of raw.toString("utf8").split("\n")) {
+      const line = rawLine.replace(/^[ \t]+/, "").replace(/\r$/, "");
+      if (!line || line.startsWith("#")) continue;
+      const token = /^[^ \t=:]+/.exec(line);
+      if (!token) continue;
+      const rest = line.slice(token[0].length).replace(/^[ \t]*[=:]?[ \t]*/, "");
+      let opt = null;
+      if (token[0].length === 2 && token[0][0] === "-" && token[0][1] !== "-") {
+        const n = CURL_SHORT[token[0][1]];
+        opt = n ? { name: n, negated: false } : null;
+      } else {
+        opt = curlLongName(token[0].replace(/^--/, ""));
+      }
+      if (!opt) continue;
+      curlOption(st, opt.name, opt.negated, CURL_VALUE_OPTS.has(opt.name) ? curlConfigValue(rest) : null, inner, opt.expand);
+    }
+  }
+
+  // {a,b} sets and [1-3] or [a-c] ranges in a URL, as curl expands them
+  // unless --globoff. An [IPv6] address has a ":" and is not a range.
+  function curlRange(body) {
+    const m = /^(\d+)-(\d+)(?::(\d+))?$|^([a-zA-Z])-([a-zA-Z])(?::(\d+))?$/.exec(body);
+    if (!m) return null;
+    const out = [];
+    if (m[1] != null) {
+      const step = Number(m[3] || 1) || 1;
+      for (let n = Number(m[1]); n <= Number(m[2]) && out.length < CURL_MAX_URLS; n += step) {
+        out.push(String(n).padStart(m[1].length, "0"));
+      }
+    } else {
+      const step = Number(m[6] || 1) || 1;
+      for (let n = m[4].charCodeAt(0); n <= m[5].charCodeAt(0) && out.length < CURL_MAX_URLS; n += step) {
+        out.push(String.fromCharCode(n));
+      }
+    }
+    return out;
+  }
+
+  function expandCurlGlob(url) {
+    let list = [url];
+    for (let round = 0; round < 8; round++) {
+      const next = [];
+      let changed = false;
+      for (const u of list) {
+        const m = /\{([^{}]*)\}/.exec(u);
+        const r = /\[([^\]:]*)\]/.exec(u);
+        const range = r ? curlRange(r[1]) : null;
+        if (m) {
+          changed = true;
+          for (const part of m[1].split(",")) next.push(u.slice(0, m.index) + part + u.slice(m.index + m[0].length));
+        } else if (range) {
+          changed = true;
+          for (const part of range) next.push(u.slice(0, r.index) + part + u.slice(r.index + r[0].length));
+        } else next.push(u);
+      }
+      list = next.slice(0, CURL_MAX_URLS);
+      if (!changed) break;
+    }
+    return list;
+  }
+
+  // A curl URL as curl would send it; null when it is surely not an HTTP URL
+  // (another scheme, or a guessed one); undefined when it cannot be read.
+  function curlHttpUrl(value, st) {
+    const v = String(value);
+    if (!v) return null;
+    if (/^https?:\/\//i.test(v)) return v;
+    if (HAS_SCHEME.test(v)) return null;
+    if (!PLAIN_HOST_URL.test(v)) return undefined;
+    if (st.protoDefaultSet) return /^https?$/.test(st.protoDefault) ? `${st.protoDefault}://${v}` : null;
+    return CURL_NOT_HTTP_GUESS.test(v.replace(/^[^@/]*@/, "")) ? null : `http://${v}`;
+  }
+
+  // VAN-459: every URL curl would fetch: each URL word and --url, in every
+  // --next part, and every url line of every -K file (read at its place, not
+  // only when the command line has no URL). The value of an option that takes
+  // one is never read as a URL.
   function parseCurlArgv(argv, stdinSize, options, sync) {
-    let url = null;
-    let dataBytes = 0;
-    const configPaths = [];
-    const skipped = [];
-    const args = Array.isArray(argv) ? argv : [];
+    const st = {
+      raw: [], dataBytes: 0, skipped: [], protoDefault: "http", protoDefaultSet: false,
+      globoff: false, noTransfer: false, uncertain: false, unknownOption: false, partUrls: 0,
+    };
+    const ctx = { stdinSize, options, sync, depth: 0 };
+    const args = Array.isArray(argv) ? argv.map((a) => String(a)) : [];
+    let ended = false;
     for (let i = 0; i < args.length; i++) {
-      const a = String(args[i]);
-      if (a === "--url" || a === "-url") {
-        url = args[i + 1] != null ? String(args[i + 1]) : null;
-        i += 1;
+      const a = args[i];
+      if (ended || a === "-" || !a.startsWith("-")) {
+        curlUrlWord(st, a);
         continue;
       }
-      if (a.startsWith("--url=")) {
-        url = a.slice("--url=".length);
+      if (a === "--") {
+        ended = true;
         continue;
       }
-      if (a === "-K" || a === "--config") {
-        if (args[i + 1] != null) configPaths.push(String(args[i + 1]));
-        i += 1;
-        continue;
-      }
-      if (a.startsWith("--config=")) {
-        configPaths.push(a.slice("--config=".length));
-        continue;
-      }
-      if (Object.prototype.hasOwnProperty.call(CURL_DATA_AT_FILE, a)) {
-        const v = args[i + 1] != null ? String(args[i + 1]) : "";
-        dataBytes += bytesFromAtOrLiteral(v, CURL_DATA_AT_FILE[a], stdinSize);
-        i += 1;
-        continue;
-      }
-      let eqHandled = false;
-      for (const flag of Object.keys(CURL_DATA_AT_FILE)) {
-        if (flag.startsWith("--") && a.startsWith(flag + "=")) {
-          dataBytes += bytesFromAtOrLiteral(a.slice(flag.length + 1), CURL_DATA_AT_FILE[flag], stdinSize);
-          eqHandled = true;
+      if (a.startsWith("--")) {
+        const opt = curlLongName(a.slice(2));
+        if (!opt) {
+          st.unknownOption = true;
           break;
         }
-      }
-      if (eqHandled) continue;
-      if (a.startsWith("-d") && a.length > 2 && !a.startsWith("--")) {
-        dataBytes += bytesFromAtOrLiteral(a.slice(2), true, stdinSize);
+        let value = null;
+        if (CURL_VALUE_OPTS.has(opt.name)) {
+          i += 1;
+          if (i >= args.length) break;
+          value = args[i];
+        }
+        curlOption(st, opt.name, opt.negated, value, ctx, opt.expand);
         continue;
       }
-      if (a === "-F" || a === "--form") {
-        dataBytes += bytesFromCurlFormValue(args[i + 1] != null ? String(args[i + 1]) : "", true, stdinSize);
-        i += 1;
-        continue;
-      }
-      if (a.startsWith("--form=")) {
-        dataBytes += bytesFromCurlFormValue(a.slice("--form=".length), true, stdinSize);
-        continue;
-      }
-      if (a.startsWith("-F") && a.length > 2 && !a.startsWith("--")) {
-        dataBytes += bytesFromCurlFormValue(a.slice(2), true, stdinSize);
-        continue;
-      }
-      if (a === "--form-string") {
-        dataBytes += bytesFromCurlFormValue(args[i + 1] != null ? String(args[i + 1]) : "", false, stdinSize);
-        i += 1;
-        continue;
-      }
-      if (a.startsWith("--form-string=")) {
-        dataBytes += bytesFromCurlFormValue(a.slice("--form-string=".length), false, stdinSize);
-        continue;
-      }
-      if (a === "-T" || a === "--upload-file") {
-        dataBytes += fileByteLength(args[i + 1] != null ? String(args[i + 1]) : "", stdinSize);
-        i += 1;
-        continue;
-      }
-      if (a.startsWith("--upload-file=")) {
-        dataBytes += fileByteLength(a.slice("--upload-file=".length), stdinSize);
-        continue;
-      }
-      if (a.startsWith("-T") && a.length > 2 && !a.startsWith("--")) {
-        dataBytes += fileByteLength(a.slice(2), stdinSize);
-        continue;
-      }
-      if (!url && /^https?:\/\//i.test(a)) url = a;
-    }
-    if (!url) {
-      for (const p of configPaths) {
-        const fromCfg = urlFromCurlConfig(p, skipped, options, sync);
-        if (fromCfg) {
-          url = fromCfg;
+      for (let j = 1; j < a.length; j++) {
+        const name = CURL_SHORT[a[j]];
+        if (!name) {
+          st.unknownOption = true;
           break;
         }
+        if (CURL_VALUE_OPTS.has(name)) {
+          let value = a.slice(j + 1);
+          if (!value) {
+            i += 1;
+            value = i < args.length ? args[i] : null;
+          }
+          if (value != null) curlOption(st, name, false, value, ctx);
+          break;
+        }
+        curlOption(st, name, false, null, ctx);
+      }
+      if (st.unknownOption) break;
+    }
+    // An option curl does not know (or an ambiguous prefix): curl 8.5 stops
+    // before any transfer, and a newer curl may take a value for it that this
+    // table cannot tell from a URL. No URL is read: one call with no host.
+    if (st.unknownOption) return { urls: [], dataBytes: st.dataBytes, skipped: 1 };
+    if (st.noTransfer) return { urls: [], dataBytes: st.dataBytes, skipped: 0 };
+    const urls = [];
+    for (const r of st.raw) {
+      for (const g of st.globoff ? [r] : expandCurlGlob(r)) {
+        const u = curlHttpUrl(g, st);
+        if (u === undefined) st.uncertain = true;
+        else if (u && urls.length < CURL_MAX_URLS) urls.push(u);
       }
     }
-    return { urls: url ? [url] : [], dataBytes, skipped: skipped.length };
+    return { urls, dataBytes: st.dataBytes, skipped: st.skipped.length + (st.uncertain ? 1 : 0) };
   }
 
   function takeInputFileArg(args, i, a) {
@@ -1946,10 +2137,10 @@ globalThis.fetch = function vantioFetch(input, init) {
   // no scheme. httpie takes [METHOD] URL and adds http:// (https:// when run
   // as `https`, or the --default-scheme value); ":port/path" is localhost.
   // The value of an option that takes one is skipped, so `-O host` is not read
-  // as a URL. With no scheme, only a plain host[:port][/path] is read: no
-  // user:pw@, no [IPv6] and no {a,b} globbing.
+  // as a URL. With no scheme, only a plain [user@]host[:port][/path] is read:
+  // no [IPv6].
   const HAS_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
-  const PLAIN_HOST_URL = /^[A-Za-z0-9][A-Za-z0-9.-]*(:\d*)?([/?#].*)?$/;
+  const PLAIN_HOST_URL = /^([^@/\s]+@)?[A-Za-z0-9][A-Za-z0-9.-]*(:\d*)?([/?#].*)?$/;
   // From `wget --help` (GNU Wget 1.21): the options shown with =VALUE. -n
   // takes its letters as a value (-nv, -nc, -nH, -np).
   const WGET_SHORT_VALUE = "aABDeiIlnoOPQRtTUwX";
@@ -2122,7 +2313,8 @@ globalThis.fetch = function vantioFetch(input, init) {
     try {
       const u = new URL(String(url));
       const port = u.port || (u.protocol === "https:" ? "443" : "80");
-      return { hostname: u.hostname, port: String(port) };
+      // A trailing dot names the same host (VAN-459).
+      return { hostname: u.hostname.replace(/\.$/, ""), port: String(port) };
     } catch {
       return { hostname: null, port: null };
     }
@@ -2182,8 +2374,10 @@ globalThis.fetch = function vantioFetch(input, init) {
     const parsed = parseCliArgv(tool, argv, options, sync, base);
     const urls = Array.isArray(parsed.urls) ? parsed.urls : [];
     let recorded = 0;
+    let unread = 0;
     for (const url of urls) {
       const dest = destFromCurlUrl(url);
+      if (!dest.hostname) unread += 1;
       if (decideCurl(url, dest.hostname, dest.port, parsed.dataBytes) !== "observe") continue;
       recordCli(tool, dest.hostname, dest.port, parsed.dataBytes);
       recorded += 1;
@@ -2196,7 +2390,8 @@ globalThis.fetch = function vantioFetch(input, init) {
     // no watched URL was found the call is recorded with no host, also when an
     // unwatched URL was found. It adds no spend, and the run summary leaves it
     // out of the call count and the byte totals.
-    if (recorded === 0 && parsed.skipped > 0) recordCli(tool, null, null, parsed.dataBytes);
+    // A URL whose host cannot be read is treated the same way (VAN-459).
+    if (recorded === 0 && parsed.skipped + unread > 0) recordCli(tool, null, null, parsed.dataBytes);
   }
 
   cp.spawn = function vantioSpawn(...args) {

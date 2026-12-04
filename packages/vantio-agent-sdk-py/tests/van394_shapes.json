@@ -1,5 +1,5 @@
 {
- "note": "VAN-394 differential fixture, with the VAN-459 changes in van459_changed and the van459 group. See test/van394-shapes.test.js.",
+ "note": "VAN-394 differential fixture, with the VAN-459 changes (van459_changed, the van459 and van459_curl groups, curl_truth). See test/van394-shapes.test.js.",
  "files": {
   "empty": {
    "text": ""
@@ -177,6 +177,24 @@
   },
   "lnk-cfg": {
    "symlink": "{dir}/cfg-https"
+  },
+  "cfg-colon": {
+   "text": "url: api.openai.com/v1\n"
+  },
+  "cfg-dashurl": {
+   "text": "--url https://api.openai.com/v1\n"
+  },
+  "cfg-unknown": {
+   "text": "bogus-option = 1\nurl = \"https://api.openai.com/v1\"\n"
+  },
+  "cfg-escape": {
+   "text": "url = \"https://api.open\\ai.com/v1\"\n"
+  },
+  "cfg-words": {
+   "text": "url = https://api.openai.com/v1 trailing words\n"
+  },
+  "cfg-short-o": {
+   "text": "-o api.openai.com\nurl = example.com\n"
   }
  },
  "shapes": [
@@ -1842,8 +1860,10 @@
     "{dir}/fifo",
     "http://example.com"
    ],
-   "hosts": [],
-   "why": "a URL with a scheme is on the command line: main never reads the config; no record"
+   "hosts": [
+    null
+   ],
+   "why": "every -K file is read now, also next to a URL; the FIFO is skipped and the URL is unwatched: one call, no host (VAN-459)"
   },
   {
    "id": "s012",
@@ -1880,9 +1900,9 @@
     "api.openai.com/v1"
    ],
    "hosts": [
-    null
+    "api.openai.com"
    ],
-   "why": "as s013, with a watched host and no scheme (VAN-459)"
+   "why": "a URL with no scheme is read now (VAN-459): the watched host is found"
   },
   {
    "id": "s015",
@@ -1893,8 +1913,10 @@
     "-K",
     "{dir}/fifo"
    ],
-   "hosts": [],
-   "why": "--url is set, so main never reads the config"
+   "hosts": [
+    null
+   ],
+   "why": "as s011: the config is read next to --url, and the FIFO is skipped"
   },
   {
    "id": "s016",
@@ -1908,8 +1930,7 @@
    "hosts": [
     null
    ],
-   "hosts_python": [],
-   "why": "an empty --url is no URL: Node reads the config (one call, no host). Python on main does not read it (it tests `url is None`), so it records nothing. A difference in main that is left as it is."
+   "why": "an empty --url is no URL; the FIFO is skipped: one call, no host, in both runtimes now (VAN-459)"
   },
   {
    "id": "s017",
@@ -1934,8 +1955,10 @@
     "-K",
     "{dir}/fifo"
    ],
-   "hosts": [],
-   "why": "main stops at the first URL found (unwatched); the FIFO is not read: no record"
+   "hosts": [
+    null
+   ],
+   "why": "every -K file is read now: the FIFO is skipped and the URL found is unwatched: one call, no host (VAN-459)"
   },
   {
    "id": "s019",
@@ -2031,8 +2054,10 @@
     "-K",
     "{dir}/cfg-nested"
    ],
-   "hosts": [],
-   "why": "a config that holds a url line: main uses it"
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "a nested config line is followed, as curl follows it (VAN-459)"
   },
   {
    "id": "s027",
@@ -2040,8 +2065,10 @@
    "argv": [
     "{dir}/fifo"
    ],
-   "hosts": [],
-   "why": "a path as the URL, not a config: nothing"
+   "hosts": [
+    null
+   ],
+   "why": "a path is not a URL the wrapper can read: one call, no host (VAN-459)"
   },
   {
    "id": "s028",
@@ -3221,6 +3248,244 @@
     "api.openai.com"
    ],
    "why": "httpie adds http:// to a URL with no scheme (VAN-459)"
+  },
+  "c009": {
+   "hosts": [
+    null
+   ],
+   "why": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host"
+  },
+  "c011": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c012": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c013": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c022": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c042": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c046": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c048": {
+   "hosts": [
+    null
+   ],
+   "why": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host"
+  },
+  "c049": {
+   "hosts": [
+    null
+   ],
+   "why": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host"
+  },
+  "c057": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c060": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c061": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c065": {
+   "hosts": [
+    null
+   ],
+   "why": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host"
+  },
+  "c069": {
+   "hosts": [],
+   "why": "the value of -x is the proxy, not the destination; the proxy host is not recorded (not run against real curl)"
+  },
+  "c070": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c071": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c072": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c073": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c074": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c075": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c076": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c081": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c082": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c083": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c088": {
+   "hosts": [
+    null
+   ],
+   "why": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host"
+  },
+  "c092": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c093": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c094": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c096": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c097": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c098": {
+   "hosts": [
+    "api.openai.com",
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com', 'api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c101": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c108": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c109": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c113": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c115": {
+   "hosts": [
+    null
+   ],
+   "why": "a single-quoted config value is not a URL curl can use (curl stops). The value cannot be read: one call with no host"
+  },
+  "c119": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c120": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c121": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c122": {
+   "hosts": [
+    "api.openai.com",
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com', 'api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c124": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c126": {
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "real curl contacts ['api.openai.com'] here (curl_truth); the wrapper now parses curl's options as curl does"
+  },
+  "c128": {
+   "hosts": [
+    null
+   ],
+   "why": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host"
+  },
+  "c134": {
+   "hosts": [],
+   "why": "real curl contacts no watched host here (curl_truth); the wrapper now parses curl's options as curl does"
   }
  },
  "van459": [
@@ -3684,5 +3949,824 @@
    ],
    "why": "a link to a regular config is still read"
   }
- ]
+ ],
+ "van459_curl": [
+  {
+   "id": "k001",
+   "tool": "curl",
+   "argv": [
+    "--sil",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "--sil is a prefix of --silent only"
+  },
+  {
+   "id": "k002",
+   "tool": "curl",
+   "argv": [
+    "--outp",
+    "x",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "--outp is a prefix of --output and --output-dir: curl stops with an error; read as an unknown option, one call with no host"
+  },
+  {
+   "id": "k003",
+   "tool": "curl",
+   "argv": [
+    "--ur",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "--ur is ambiguous (--url, --url-query): as k002"
+  },
+  {
+   "id": "k004",
+   "tool": "curl",
+   "argv": [
+    "--URL",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "option names are matched in any case"
+  },
+  {
+   "id": "k005",
+   "tool": "curl",
+   "argv": [
+    "--no-silent",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "--no-<flag>"
+  },
+  {
+   "id": "k006",
+   "tool": "curl",
+   "argv": [
+    "--refer",
+    "https://api.openai.com/v1",
+    "http://example.com/"
+   ],
+   "hosts": [],
+   "why": "--refer is --referer: its value is not a URL"
+  },
+  {
+   "id": "k007",
+   "tool": "curl",
+   "argv": [
+    "--user-ag",
+    "api.openai.com",
+    "example.com"
+   ],
+   "hosts": [],
+   "why": "--user-ag is --user-agent: its value is not a URL"
+  },
+  {
+   "id": "k008",
+   "tool": "curl",
+   "argv": [
+    "--brand-new-option",
+    "api.openai.com"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "an option curl does not list: its next word may be its value, so no URL is read; one call with no host"
+  },
+  {
+   "id": "k009",
+   "tool": "curl",
+   "argv": [
+    "-sK",
+    "{dir}/cfg-https"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "-sK cluster: -K takes the next word"
+  },
+  {
+   "id": "k010",
+   "tool": "curl",
+   "argv": [
+    "-sSK{dir}/cfg-https"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "-sSK<path>: -K takes the rest of the word"
+  },
+  {
+   "id": "k011",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-colon"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "url: host in a config, no scheme"
+  },
+  {
+   "id": "k012",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-dashurl"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "--url host in a config"
+  },
+  {
+   "id": "k013",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-unknown"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "curl skips a config line it does not know"
+  },
+  {
+   "id": "k014",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-escape"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "a backslash in a quoted config value escapes the next character"
+  },
+  {
+   "id": "k015",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-words"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "an unquoted config value ends at the first blank"
+  },
+  {
+   "id": "k016",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-short-o"
+   ],
+   "hosts": [],
+   "why": "-o in a config takes a value; the URL is example.com"
+  },
+  {
+   "id": "k017",
+   "tool": "curl",
+   "argv": [
+    "api.openai.com/v1",
+    "https://example.com/a"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "curl fetches every URL"
+  },
+  {
+   "id": "k018",
+   "tool": "curl",
+   "argv": [
+    "https://example.com/a",
+    "--next",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "every --next part"
+  },
+  {
+   "id": "k019",
+   "tool": "curl",
+   "argv": [
+    "-Z",
+    "https://api.openai.com/v1",
+    "llm.example.test/v1"
+   ],
+   "hosts": [
+    "api.openai.com",
+    "llm.example.test"
+   ],
+   "why": "--parallel: every URL"
+  },
+  {
+   "id": "k020",
+   "tool": "curl",
+   "argv": [
+    "http://api.openai.com./v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "a trailing dot names the same host"
+  },
+  {
+   "id": "k021",
+   "tool": "curl",
+   "argv": [
+    "u:p@api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "user:password@ with no scheme"
+  },
+  {
+   "id": "k022",
+   "tool": "curl",
+   "argv": [
+    "https://{api.openai.com,example.com}/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "{a,b} globbing"
+  },
+  {
+   "id": "k023",
+   "tool": "curl",
+   "argv": [
+    "-g",
+    "https://{api.openai.com,example.com}/v1"
+   ],
+   "hosts": [],
+   "why": "--globoff: no globbing, and the braces are not a watched host"
+  },
+  {
+   "id": "k024",
+   "tool": "curl",
+   "argv": [
+    "http://llm.example.test/v[1-2]"
+   ],
+   "hosts": [
+    "llm.example.test",
+    "llm.example.test"
+   ],
+   "why": "[1-2] range: two transfers"
+  },
+  {
+   "id": "k025",
+   "tool": "curl",
+   "argv": [
+    "--proto-default",
+    "https",
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "--proto-default https"
+  },
+  {
+   "id": "k026",
+   "tool": "curl",
+   "argv": [
+    "ftp.openai.com/x"
+   ],
+   "hosts": [],
+   "why": "no scheme and an ftp. host: curl guesses ftp"
+  },
+  {
+   "id": "k027",
+   "tool": "curl",
+   "argv": [
+    "--version",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [],
+   "why": "--version makes no transfer"
+  },
+  {
+   "id": "k028",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/missing",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [],
+   "why": "a missing -K file: curl stops before any transfer"
+  },
+  {
+   "id": "k029",
+   "tool": "curl",
+   "argv": [
+    "-o",
+    "https://api.openai.com/v1",
+    "http://example.com"
+   ],
+   "hosts": [],
+   "why": "the value of -o is a file name"
+  },
+  {
+   "id": "k030",
+   "tool": "curl",
+   "argv": [
+    "-d",
+    "x",
+    "api.openai.com/v1/chat"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "-d takes x, the next word is the URL"
+  },
+  {
+   "id": "k031",
+   "tool": "curl",
+   "argv": [
+    "--header",
+    "api.openai.com",
+    "example.com"
+   ],
+   "hosts": [],
+   "why": "the value of --header is not a URL"
+  },
+  {
+   "id": "k032",
+   "tool": "curl",
+   "argv": [
+    "--expand-url",
+    "https://api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "curl 8.5 knows --expand-<option>; with no {{variable}} in it the URL is read as usual"
+  },
+  {
+   "id": "k033",
+   "tool": "curl",
+   "argv": [
+    "-sSLX",
+    "POST",
+    "api.openai.com/v1"
+   ],
+   "hosts": [
+    "api.openai.com"
+   ],
+   "why": "-X in a cluster takes the next word"
+  },
+  {
+   "id": "k034",
+   "tool": "curl",
+   "argv": [
+    "-K",
+    "{dir}/cfg-https",
+    "-K",
+    "{dir}/cfg-https"
+   ],
+   "hosts": [
+    "api.openai.com",
+    "api.openai.com"
+   ],
+   "why": "a config given twice: two transfers"
+  },
+  {
+   "id": "k035",
+   "tool": "curl",
+   "argv": [
+    "--variable",
+    "h=api.openai.com",
+    "--expand-url",
+    "https://{{h}}/v1"
+   ],
+   "hosts": [
+    null
+   ],
+   "why": "a {{variable}} only curl can fill in: the URL cannot be read, one call with no host"
+  }
+ ],
+ "curl_truth": {
+  "curl": "curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13 zlib/1.3.1.zlib-ng brotli/1.1.0 zstd/1.5.5 libidn2/2.3.7 libpsl/0.21.2 (+libidn2/2.3.7) libssh/0.10.6/openssl/zlib nghttp2/1.59.0 librtmp/2.3 OpenLDAP/2.6.10",
+  "hosts": {
+   "c001": [
+    "api.openai.com"
+   ],
+   "c002": [
+    "api.openai.com"
+   ],
+   "c003": [
+    "api.openai.com"
+   ],
+   "c004": [
+    "api.openai.com"
+   ],
+   "c005": [
+    "api.openai.com"
+   ],
+   "c006": [
+    "api.openai.com"
+   ],
+   "c007": [
+    "api.openai.com"
+   ],
+   "c008": [
+    "api.openai.com"
+   ],
+   "c009": [],
+   "c010": [
+    "api.openai.com"
+   ],
+   "c011": [
+    "api.openai.com"
+   ],
+   "c012": [
+    "api.openai.com"
+   ],
+   "c013": [
+    "api.openai.com"
+   ],
+   "c014": [
+    "api.openai.com"
+   ],
+   "c015": [
+    "llm.example.test"
+   ],
+   "c016": [
+    "api.openai.com"
+   ],
+   "c017": [
+    "api.openai.com"
+   ],
+   "c018": [
+    "api.openai.com"
+   ],
+   "c019": [
+    "api.openai.com"
+   ],
+   "c020": null,
+   "c021": [
+    "api.openai.com"
+   ],
+   "c022": [
+    "api.openai.com"
+   ],
+   "c023": [
+    "api.openai.com"
+   ],
+   "c024": [
+    "api.openai.com"
+   ],
+   "c025": [
+    "api.openai.com"
+   ],
+   "c026": [
+    "api.openai.com"
+   ],
+   "c027": [
+    "api.openai.com"
+   ],
+   "c028": [
+    "api.openai.com"
+   ],
+   "c029": [
+    "api.openai.com"
+   ],
+   "c030": [
+    "api.openai.com"
+   ],
+   "c031": [
+    "api.openai.com"
+   ],
+   "c032": [
+    "api.openai.com"
+   ],
+   "c033": [
+    "api.openai.com"
+   ],
+   "c034": [
+    "api.openai.com"
+   ],
+   "c035": [
+    "api.openai.com"
+   ],
+   "c036": [
+    "api.openai.com"
+   ],
+   "c037": [
+    "api.openai.com"
+   ],
+   "c038": [
+    "api.openai.com"
+   ],
+   "c039": [
+    "api.openai.com"
+   ],
+   "c040": [
+    "api.openai.com"
+   ],
+   "c041": [
+    "api.anthropic.com"
+   ],
+   "c042": [
+    "api.openai.com"
+   ],
+   "c043": [
+    "api.openai.com"
+   ],
+   "c044": [
+    "api.openai.com"
+   ],
+   "c045": [
+    "api.openai.com"
+   ],
+   "c046": [
+    "api.openai.com"
+   ],
+   "c047": [
+    "api.openai.com"
+   ],
+   "c048": [],
+   "c049": [],
+   "c050": [
+    "api.openai.com"
+   ],
+   "c051": [
+    "api.openai.com"
+   ],
+   "c052": [
+    "api.openai.com"
+   ],
+   "c053": [
+    "api.openai.com"
+   ],
+   "c054": [
+    "api.openai.com"
+   ],
+   "c055": [
+    "api.openai.com"
+   ],
+   "c056": [
+    "api.openai.com"
+   ],
+   "c057": [],
+   "c058": [],
+   "c059": [],
+   "c060": [],
+   "c061": [],
+   "c062": [],
+   "c063": [],
+   "c064": [],
+   "c065": [],
+   "c066": [],
+   "c067": [],
+   "c068": null,
+   "c069": null,
+   "c070": [],
+   "c071": [],
+   "c072": [],
+   "c073": [],
+   "c074": [],
+   "c075": [],
+   "c076": [
+    "api.openai.com"
+   ],
+   "c077": [],
+   "c078": [],
+   "c079": [],
+   "c080": [],
+   "c081": [
+    "api.openai.com"
+   ],
+   "c082": [
+    "api.openai.com"
+   ],
+   "c083": [
+    "api.openai.com"
+   ],
+   "c084": [],
+   "c085": [],
+   "c086": [
+    "api.openai.com"
+   ],
+   "c087": [
+    "api.openai.com"
+   ],
+   "c088": [],
+   "c089": [
+    "api.openai.com"
+   ],
+   "c090": [
+    "api.openai.com"
+   ],
+   "c091": [
+    "api.openai.com"
+   ],
+   "c092": [
+    "api.openai.com"
+   ],
+   "c093": [
+    "api.openai.com"
+   ],
+   "c094": [],
+   "c095": [
+    "api.openai.com"
+   ],
+   "c096": [
+    "api.openai.com"
+   ],
+   "c097": [
+    "api.openai.com"
+   ],
+   "c098": [
+    "api.openai.com",
+    "api.openai.com"
+   ],
+   "c099": [
+    "api.openai.com"
+   ],
+   "c100": [
+    "api.openai.com"
+   ],
+   "c101": [
+    "api.openai.com"
+   ],
+   "c102": [],
+   "c103": [],
+   "c104": [],
+   "c105": [],
+   "c106": [],
+   "c107": [],
+   "c108": [],
+   "c109": [],
+   "c110": [],
+   "c111": [],
+   "c112": [],
+   "c113": [
+    "api.openai.com"
+   ],
+   "c114": [
+    "api.openai.com"
+   ],
+   "c115": [],
+   "c116": [
+    "api.openai.com"
+   ],
+   "c117": [],
+   "c118": [],
+   "c119": [
+    "api.openai.com"
+   ],
+   "c120": [
+    "api.openai.com"
+   ],
+   "c121": [
+    "api.openai.com"
+   ],
+   "c122": [
+    "api.openai.com",
+    "api.openai.com"
+   ],
+   "c123": [
+    "api.openai.com"
+   ],
+   "c124": [
+    "api.openai.com"
+   ],
+   "c125": [],
+   "c126": [
+    "api.openai.com"
+   ],
+   "c127": [],
+   "c128": [],
+   "c129": [],
+   "c130": [
+    "api.openai.com"
+   ],
+   "c131": [],
+   "c132": [],
+   "c133": [],
+   "c134": [],
+   "x175": [
+    "api.openai.com"
+   ],
+   "k001": [
+    "api.openai.com"
+   ],
+   "k002": [],
+   "k003": [],
+   "k004": [
+    "api.openai.com"
+   ],
+   "k005": [
+    "api.openai.com"
+   ],
+   "k006": [],
+   "k007": [],
+   "k008": [],
+   "k009": [
+    "api.openai.com"
+   ],
+   "k010": [
+    "api.openai.com"
+   ],
+   "k011": [
+    "api.openai.com"
+   ],
+   "k012": [
+    "api.openai.com"
+   ],
+   "k013": [
+    "api.openai.com"
+   ],
+   "k014": [
+    "api.openai.com"
+   ],
+   "k015": [
+    "api.openai.com"
+   ],
+   "k016": [],
+   "k017": [
+    "api.openai.com"
+   ],
+   "k018": [
+    "api.openai.com"
+   ],
+   "k019": [
+    "api.openai.com",
+    "llm.example.test"
+   ],
+   "k020": [
+    "api.openai.com"
+   ],
+   "k021": [
+    "api.openai.com"
+   ],
+   "k022": [
+    "api.openai.com"
+   ],
+   "k023": [],
+   "k024": [
+    "llm.example.test",
+    "llm.example.test"
+   ],
+   "k025": [
+    "api.openai.com"
+   ],
+   "k026": [],
+   "k027": [],
+   "k028": [],
+   "k029": [],
+   "k030": [
+    "api.openai.com"
+   ],
+   "k031": [],
+   "k032": [
+    "api.openai.com"
+   ],
+   "k033": [
+    "api.openai.com"
+   ],
+   "k034": [
+    "api.openai.com",
+    "api.openai.com"
+   ],
+   "k035": [
+    "api.openai.com"
+   ]
+  }
+ },
+ "curl_truth_differs": {
+  "c009": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host",
+  "c048": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host",
+  "c049": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host",
+  "c065": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host",
+  "c088": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host",
+  "c128": "--name=value is not a curl option: curl stops before any transfer. Read as an unknown option: no URL, one call with no host",
+  "c115": "a single-quoted config value is not a URL curl can use (curl stops). The value cannot be read: one call with no host",
+  "k002": "an ambiguous prefix: curl stops before any transfer. Read as an unknown option: one call with no host",
+  "k003": "as k002",
+  "k008": "an option curl 8.5 does not know: curl stops; a newer curl may know it. One call with no host",
+  "k035": "curl fills in the {{variable}}; the wrapper cannot: one call with no host"
+ }
 }

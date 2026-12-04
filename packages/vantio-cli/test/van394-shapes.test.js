@@ -14,6 +14,14 @@
 //   van459   VAN-459 shapes (no-scheme wget and httpie URLs, a cut or skipped
 //            file next to an unwatched URL, -K - and -i - on /dev/null, other
 //            spellings of /dev/stdin), with hand-written hosts and a `why`.
+//   van459_curl  VAN-459 curl shapes (abbreviated and unknown options, value
+//            options, clusters, config line forms, several URLs, globbing).
+//   curl_truth  the watched hosts that real curl contacts for each curl shape
+//            of `shapes` and `van459_curl`, generated, not written by hand:
+//              python3 -I fixtures/van459-curl-truth.py fixtures/van394-shapes.json \
+//                ../../vantio-agent-sdk-py/tests/van394_shapes.json
+//            curl_truth_differs lists the shapes where the wrapper differs on
+//            purpose, with the reason.
 //   special  shapes with a FIFO, a link to a FIFO, a socket, a directory,
 //            /dev/stdin, /dev/null or an oversize file. Main cannot run these
 //            (it hangs on a FIFO), so their expected hosts are written by hand
@@ -207,7 +215,9 @@ if (generateFrom) {
     assert.deepEqual(wrong, []);
     // Each VAN-459 change is a real change from main.
     for (const [id, c] of Object.entries(changed)) {
-      assert.notDeepEqual(c.hosts, doc.expected_main.node[id], `${id} is listed as changed but main recorded the same`);
+      const same = JSON.stringify(c.hosts) === JSON.stringify(doc.expected_main.node[id])
+        && JSON.stringify(c.hosts) === JSON.stringify(doc.expected_main.python[id]);
+      assert.ok(!same, `${id} is listed as changed but main recorded the same in both runtimes`);
       assert.ok(c.why, `${id} has no reason`);
     }
     assert.ok(got.max_spawn_ms < 3000, `a spawn took ${got.max_spawn_ms} ms`);
@@ -245,9 +255,36 @@ if (generateFrom) {
     assert.ok(got.max_spawn_ms < 3000, `a spawn took ${got.max_spawn_ms} ms`);
   });
 
+  test("VAN-459 curl shapes: abbreviated and unknown options, option values, clusters, config lines, several URLs, globbing", { timeout: 200000 }, async () => {
+    const got = await runNode(INTERCEPTOR_PATH, "van459_curl");
+    const wrong = doc.van459_curl
+      .filter((s) => JSON.stringify(got.hosts[s.id]) !== JSON.stringify(s.hosts))
+      .map((s) => `${s.id} ${JSON.stringify(s.argv)}: got ${JSON.stringify(got.hosts[s.id])}, expected ${JSON.stringify(s.hosts)} (${s.why})`);
+    assert.deepEqual(wrong, []);
+    assert.ok(got.max_spawn_ms < 3000, `a spawn took ${got.max_spawn_ms} ms`);
+  });
+
+  test("curl shapes: Node records the watched hosts real curl contacts, except where curl_truth_differs says why", { timeout: 300000 }, async () => {
+    const truth = doc.curl_truth.hosts;
+    const differs = doc.curl_truth_differs;
+    const got = { ...(await runNode(INTERCEPTOR_PATH, "shapes")).hosts, ...(await runNode(INTERCEPTOR_PATH, "van459_curl")).hosts };
+    const wrong = [];
+    for (const [id, want] of Object.entries(truth)) {
+      if (want === null) continue;
+      const mine = got[id];
+      const sameAsCurl = !mine.includes(null) && JSON.stringify([...mine].sort()) === JSON.stringify(want);
+      if (differs[id]) {
+        if (sameAsCurl) wrong.push(`${id}: listed in curl_truth_differs but matches curl`);
+        else if (!(mine.length === 1 && mine[0] === null)) wrong.push(`${id}: differs from curl but is not one call with no host: ${JSON.stringify(mine)}`);
+      } else if (!sameAsCurl) wrong.push(`${id}: got ${JSON.stringify(mine)}, curl ${JSON.stringify(want)}`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.ok(Object.values(truth).filter((v) => v !== null).length >= 160, "curl_truth covers the curl shapes");
+  });
+
   test("Node and Python record the same hosts on every shape, except where main's own Node and Python differ", { skip: HAS_PYTHON ? false : "python3 or the Python package is not here", timeout: 400000 }, async () => {
     const mismatch = new Set(doc.known_main_mismatch);
-    for (const group of HAS_PROCFS ? ["shapes", "special", "van459", "procfs"] : ["shapes", "special", "van459"]) {
+    for (const group of HAS_PROCFS ? ["shapes", "special", "van459", "van459_curl", "procfs"] : ["shapes", "special", "van459", "van459_curl"]) {
       const node = await runNode(INTERCEPTOR_PATH, group);
       const py = runPython(PY_SDK_DIR, group);
       const wrong = [];

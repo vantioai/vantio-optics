@@ -52,6 +52,7 @@ function setup() {
     chmodSync(join(bin, tool), 0o755);
   }
   writeFileSync(join(files, "cfg"), CFG);
+  writeFileSync(join(files, "list"), `https://${WATCHED}/v1\n`);
   writeFileSync(join(files, "stdin-cfg"), CFG);
   symlinkSync("/dev/stdin", join(files, "lnk-stdin"));
   symlinkSync("/dev", join(files, "lnk-dev"));
@@ -186,4 +187,16 @@ test("curl -K - when the parent's stdin is a pipe: not read, one call with no ho
     { name: "-K - inherit (pipe)", step: sync(["curl", "-K", "-"], { stdio: ["inherit", "ignore", "ignore"] }), hosts: [null] },
   ]);
   assert.deepEqual(seen, [Buffer.byteLength(CFG)]);
+});
+
+test("a relative -K or -i path is read from the child's working directory (the cwd option)", async () => {
+  const inFiles = (argv) => (t) => ({ kind: "sync", argv, opts: { stdio: "ignore", cwd: t.files } });
+  await check("file", "van459cwd", [
+    { name: "-K cfg with cwd", step: inFiles(["curl", "-K", "cfg"]), hosts: [WATCHED] },
+    { name: "-i list with cwd", step: inFiles(["wget", "-i", "list"]), hosts: [WATCHED] },
+    // Negative: with no cwd the agent's own directory has no such file. curl
+    // stops before any transfer on a missing -K file, and wget reads no list.
+    { name: "-K cfg without cwd", step: sync(["curl", "-K", "cfg"], { stdio: "ignore" }), hosts: [] },
+    { name: "-i list without cwd", step: sync(["wget", "-i", "list"], { stdio: "ignore" }), hosts: [] },
+  ]);
 });

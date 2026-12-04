@@ -71,7 +71,10 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(wrong, [])
         self.assertLess(got["max_spawn_ms"], 3000)
         for shape_id, change in self.doc["van459_changed"].items():
-            self.assertNotEqual(change["hosts"], self.doc["expected_main"]["python"][shape_id], shape_id)
+            main = self.doc["expected_main"]
+            self.assertFalse(
+                change["hosts"] == main["python"][shape_id] and change["hosts"] == main["node"][shape_id], shape_id
+            )
 
     def test_van459_shapes(self) -> None:
         # No-scheme wget and httpie URLs, a cut or skipped file next to an
@@ -94,6 +97,37 @@ class ShapeTests(unittest.TestCase):
                 wrong.append(f"{s['id']} {s['tool']} {s['argv']}: got {got['hosts'][s['id']]}, expected {want} ({s['why']})")
         self.assertEqual(wrong, [])
         self.assertLess(got["max_spawn_ms"], 3000)
+
+    def test_van459_curl_shapes(self) -> None:
+        # Abbreviated and unknown options, option values, clusters, config
+        # lines, several URLs, globbing.
+        got = _run("van459_curl")
+        wrong = [
+            f"{s['id']} {s['argv']}: got {got['hosts'][s['id']]}, expected {s['hosts']} ({s['why']})"
+            for s in self.doc["van459_curl"]
+            if got["hosts"][s["id"]] != s["hosts"]
+        ]
+        self.assertEqual(wrong, [])
+
+    def test_curl_shapes_match_real_curl_except_where_listed(self) -> None:
+        # curl_truth: the watched hosts real curl contacts (see the Node test
+        # for how it is generated). curl_truth_differs: the shapes that differ
+        # on purpose, each one call with no host.
+        truth = self.doc["curl_truth"]["hosts"]
+        differs = self.doc["curl_truth_differs"]
+        got = {**_run("shapes")["hosts"], **_run("van459_curl")["hosts"]}
+        wrong = []
+        for shape_id, want in truth.items():
+            if want is None:
+                continue
+            mine = got[shape_id]
+            same = None not in mine and sorted(mine) == want
+            if shape_id in differs:
+                if same or mine != [None]:
+                    wrong.append(f"{shape_id}: {mine}, curl {want}, listed as differing")
+            elif not same:
+                wrong.append(f"{shape_id}: got {mine}, curl {want}")
+        self.assertEqual(wrong, [])
 
     @unittest.skipUnless(os.path.exists("/proc/self/environ"), "no /proc here")
     def test_a_regular_file_that_reports_size_zero_is_read_as_main_reads_it(self) -> None:
