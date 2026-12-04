@@ -2,7 +2,7 @@
 Vantio Optics Python SDK — Sight Loop observe.
 Provides shield() decorator/context-manager and report_anomaly() for cloud ingest.
 fetch_policy() does not load a policy. redact_pii() does not rewrite text.
-Enforcement is provided by Phantom Engine.
+Optics observes only and does not enforce. Phantom Engine enforcement is Roadmap.
 Zero dependencies beyond the Python standard library. requests, httpx, and
 aiohttp are optional: if they are installed, shield() observes them the same way
 as urllib.
@@ -150,8 +150,8 @@ async def report_anomaly(
     """
     Send an anomaly event to the Vantio ingest endpoint.
 
-    Scope: Phantom Engine and Enterprise, separately provisioned. This is not
-    part of free Optics, which runs local-first with no account and no API key.
+    Scope: optional. Sends only when VANTIO_CLOUD_INGEST is set and an API key
+    is available. Free Optics runs local-first with no account and no API key.
 
     Must be called within a shield() context. Non-fatal — never crashes the agent.
     Activated only when VANTIO_CLOUD_INGEST=true (or '1').
@@ -225,7 +225,7 @@ async def report_anomaly(
 class VantioPolicy:
     """
     Local policy shape. Optics does not fetch it and does not apply it.
-    Enforcement is provided by Phantom Engine. Build one manually in tests.
+    Optics does not enforce. Build one manually in tests.
 
     Note: the ``pii_redact`` attribute corresponds to ``redact_pii`` in the
     JSON policy object and in the JS SDK. Named ``pii_redact`` here to avoid
@@ -282,12 +282,12 @@ def fetch_policy(
     Optics does not fetch a policy and does not send the API key.
 
     This writes a loud line and returns a permissive :class:`VantioPolicy`.
-    Enforcement is provided by Phantom Engine.
+    Optics observes only and does not enforce. Phantom Engine enforcement is Roadmap.
     """
     del api_key, ingest_url, timeout
     sys.stderr.write(
         "[ ∅ VANTIO ] fetch_policy does not load a policy and does not send VANTIO_API_KEY. "
-        "Enforcement is provided by Phantom Engine. Optics stays observational.\n"
+        "Optics observes only and does not enforce. Phantom Engine enforcement is Roadmap.\n"
     )
     return VantioPolicy()
 
@@ -302,7 +302,7 @@ class RedactionResult:
 
     Attributes:
         text:       The original string. Optics does not rewrite it.
-        redactions: Always empty. Enforcement is provided by Phantom Engine.
+        redactions: Always empty.
     """
     text: str
     redactions: List[str]
@@ -316,12 +316,12 @@ def redact_pii(
     Optics does not rewrite request text.
 
     This writes a loud line and returns the original text with an empty
-    redaction list. Enforcement is provided by Phantom Engine.
+    redaction list. Optics observes only and does not enforce. Phantom Engine enforcement is Roadmap.
     """
     del pii_types
     sys.stderr.write(
         "[ ∅ VANTIO ] redact_pii does not rewrite request text. "
-        "Enforcement is provided by Phantom Engine.\n"
+        "Optics observes only and does not enforce. Phantom Engine enforcement is Roadmap.\n"
     )
     if not isinstance(text, str):
         return RedactionResult(text=text, redactions=[])
