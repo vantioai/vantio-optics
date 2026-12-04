@@ -198,7 +198,7 @@ Free Optics runs on this machine with no account and no API key. These three var
 | `VANTIO_TELEMETRY_DISABLED` | Set to `1` to keep the ping off even when `VANTIO_TELEMETRY=1`. |
 | `DO_NOT_TRACK` | Set to `1` to keep the ping off even when `VANTIO_TELEMETRY=1`. |
 
-Released versions accept only `1`. Source after CLI 0.3.27 and Python SDK 3.1.2 also accepts any value other than empty, `0` or `false` (trimmed, any case), so `DO_NOT_TRACK=true` works there. `VANTIO_TELEMETRY` still opts in only with `1`.
+Released versions accept only `1`. From the next release, any value other than empty, `0` or `false` (trimmed, any case) also works, so `DO_NOT_TRACK=true` turns the ping off. `VANTIO_TELEMETRY` still opts in only with `1`.
 
 The variables below are for a separately provisioned Phantom Engine or Enterprise control plane. They are not required for free Optics.
 
