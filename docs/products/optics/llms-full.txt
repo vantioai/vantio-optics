@@ -217,7 +217,7 @@ vantio prove --format=md --out=report.md
 
 Exit status 0 means the command finished, including an empty result. Exit status 1 means bad arguments or a file that could not be read or parsed.
 
-Next release: `search`, `discover`, and `prove --list` skip a run file that cannot be read or parsed. They print one warning line per skipped file on stderr, show the good runs, and exit with a non-zero status.
+Next release: exit status 2 means the command finished but skipped one or more run files that could not be read or parsed. `prove --list`, `discover`, `coverage`, `destinations`, `export`, `search` without `--run`, and `prove` and `tail` without `--run` skip such a file, print one warning line per skipped file on stderr, and show the good runs. A run you name with `--run`, `--from`, or `diff` still fails with exit 1.
 
 `vantio logout` is hidden from help. It deletes `~/.vantio/config.json` only.
 
@@ -547,7 +547,7 @@ Next release: `discover` and `search` leave runs written by `vantio demo` out by
 
 Exit status for these commands: 0 when the command finished, including an empty result. 1 for bad arguments, or for a file that exists but cannot be read or parsed.
 
-Next release: `search`, `discover`, and `prove --list` skip a file that cannot be read or parsed, print one warning line per skipped file on stderr, and exit with a non-zero status.
+Next release: `prove --list`, `discover`, `coverage`, `destinations`, `export`, `search` without `--run`, and `prove` and `tail` without `--run` skip a run file that cannot be read or parsed. They print one warning line per skipped file on stderr and exit 2. A run you name with `--run`, `--from`, or `diff` still fails with exit 1.
 
 ## Coverage, destinations, and export
 
@@ -1220,7 +1220,7 @@ Browser traffic, a second language runtime, and a subprocess that drops the wrap
 
 `vantio search`, `vantio discover`, and `vantio prove --list` exit 1 when a `.json` file in the reader directory is unreadable or is not valid JSON. One corrupt file blocks those commands. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`. The MCP reader skips corrupt files. The same directory does not have one error policy.
 
-Next release: `search`, `discover`, and `prove --list` skip the bad file instead of stopping. They print one warning line per skipped file on stderr, show the good runs, and exit with a non-zero status so scripts still notice.
+Next release: `prove --list`, `discover`, `coverage`, `destinations`, `export`, `search` without `--run`, and `prove` and `tail` without `--run` skip the bad file instead of stopping. They print one warning line per skipped file on stderr, show the good runs, and exit 2 so scripts still notice. With `--json`, stdout stays valid JSON. A run you name with `--run`, `--from`, or `diff` still fails with exit 1.
 
 Move the bad file aside, or fix the JSON, and retry. Optics does not rebuild an empty store for you.
 
@@ -1419,7 +1419,7 @@ Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved. Th
 - The published PyPI summary and the MCP package description still contain that older phrase. This manual does not adopt it.
 - `vantio prove` HTML and MCP Markdown do not show the same columns.
 - `prove --from` can render JSON that Optics did not write.
-- Next release: when a run file cannot be read or is not valid JSON, `search`, `discover`, and `prove --list` skip it, print one warning line per skipped file on stderr, and exit with a non-zero status. The good files are still read. `status` flags the file and MCP skips it, as before. In the current release, one such file makes those three commands stop with exit 1.
+- Next release: when a run file cannot be read or is not valid JSON, `prove --list`, `discover`, `coverage`, `destinations`, `export`, `search` without `--run`, and `prove` and `tail` without `--run` skip it. They print one warning line per skipped file on stderr, read the good files, and exit 2. A run you name with `--run`, `--from`, or `diff` still fails with exit 1. `status` flags the file and MCP skips it, as before. In the current release, one such file makes `search`, `discover`, and `prove --list` stop with exit 1.
 - Node and Python envelopes differ under the same `schema_version`. Nothing migrates them.
 
 ## Demo runs (next release)
@@ -1435,20 +1435,21 @@ Next release. Not in the published CLI yet.
 
 ## Calls from curl, wget, httpie, and aria2c
 
-Optics reads the command line, `curl -K` config files, and `wget -i` URL lists to find where a spawned download tool connects. These cases are not handled. The call still goes out, and Optics may record nothing for it or record it with no host:
+Optics reads the command line, `curl -K` config files, and `wget -i` URL lists to find where a spawned download tool connects. These cases are not handled. The call still goes out:
 
-- aria2c URLs with no scheme, such as `aria2c api.openai.com/v1`.
-- curl URLs with no scheme that have a trailing dot on the host, or a user name and password before the host (`user:pw@host`).
-- `{a,b}` globbing in the host part of a curl URL.
-- More than one URL on one curl command line, for example `curl api.openai.com/v1 https://example.com`.
-- `--next`, `--expand-url`, and short options written together with `-K`, such as `-sK cfg`.
-- `url: host` and `--url host` lines inside a `curl -K` config file.
-- A relative `-K` or `-i` path. Optics resolves it against the parent's working directory, not the child's `cwd` option.
-- In Python, `subprocess.run(..., input=...)` with `curl -K -`. The input is not visible to Optics, so the call is recorded with no host.
+- aria2c URLs with no scheme are not read.
+- curl options newer than curl 8.5.0, and unknown or ambiguous options, give one call with no host. No URL on that command line is read.
+- The host of a `-x` or `--preproxy` proxy is not recorded.
+- `--proto-default` and `--globoff` apply to the whole curl command, not to each `--next` part.
+- `wget -qi` clusters, and shortened long options for wget and httpie, are not read.
+- In Python, `subprocess.run(..., input=...)` with `curl -K -` gives one call with no host.
+- When the child's stdin is `/dev/null` by inheritance, the call has no host.
 
 When Optics cannot read the whole config file or URL list, or skips it, it records one call with no host. It does not guess a host.
 
-IPv6 hosts are written differently by the two runtimes: `[::1]` in Node and `::1` in Python.
+IPv6 hosts show as `[::1]` from Node and `::1` from Python.
+
+Next release: `vantio coverage --json` no longer lists a call with no host as a connection to `unknown`. It counts those calls separately, as `discover` does.
 
 ## Python child processes
 

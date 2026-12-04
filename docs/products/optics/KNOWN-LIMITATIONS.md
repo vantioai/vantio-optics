@@ -39,7 +39,7 @@ Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved. Th
 - The published PyPI summary and the MCP package description still contain that older phrase. This manual does not adopt it.
 - `vantio prove` HTML and MCP Markdown do not show the same columns.
 - `prove --from` can render JSON that Optics did not write.
-- Next release: when a run file cannot be read or is not valid JSON, `search`, `discover`, and `prove --list` skip it, print one warning line per skipped file on stderr, and exit with a non-zero status. The good files are still read. `status` flags the file and MCP skips it, as before. In the current release, one such file makes those three commands stop with exit 1.
+- Next release: when a run file cannot be read or is not valid JSON, `prove --list`, `discover`, `coverage`, `destinations`, `export`, `search` without `--run`, and `prove` and `tail` without `--run` skip it. They print one warning line per skipped file on stderr, read the good files, and exit 2. A run you name with `--run`, `--from`, or `diff` still fails with exit 1. `status` flags the file and MCP skips it, as before. In the current release, one such file makes `search`, `discover`, and `prove --list` stop with exit 1.
 - Node and Python envelopes differ under the same `schema_version`. Nothing migrates them.
 
 ## Demo runs (next release)
@@ -55,20 +55,21 @@ Next release. Not in the published CLI yet.
 
 ## Calls from curl, wget, httpie, and aria2c
 
-Optics reads the command line, `curl -K` config files, and `wget -i` URL lists to find where a spawned download tool connects. These cases are not handled. The call still goes out, and Optics may record nothing for it or record it with no host:
+Optics reads the command line, `curl -K` config files, and `wget -i` URL lists to find where a spawned download tool connects. These cases are not handled. The call still goes out:
 
-- aria2c URLs with no scheme, such as `aria2c api.openai.com/v1`.
-- curl URLs with no scheme that have a trailing dot on the host, or a user name and password before the host (`user:pw@host`).
-- `{a,b}` globbing in the host part of a curl URL.
-- More than one URL on one curl command line, for example `curl api.openai.com/v1 https://example.com`.
-- `--next`, `--expand-url`, and short options written together with `-K`, such as `-sK cfg`.
-- `url: host` and `--url host` lines inside a `curl -K` config file.
-- A relative `-K` or `-i` path. Optics resolves it against the parent's working directory, not the child's `cwd` option.
-- In Python, `subprocess.run(..., input=...)` with `curl -K -`. The input is not visible to Optics, so the call is recorded with no host.
+- aria2c URLs with no scheme are not read.
+- curl options newer than curl 8.5.0, and unknown or ambiguous options, give one call with no host. No URL on that command line is read.
+- The host of a `-x` or `--preproxy` proxy is not recorded.
+- `--proto-default` and `--globoff` apply to the whole curl command, not to each `--next` part.
+- `wget -qi` clusters, and shortened long options for wget and httpie, are not read.
+- In Python, `subprocess.run(..., input=...)` with `curl -K -` gives one call with no host.
+- When the child's stdin is `/dev/null` by inheritance, the call has no host.
 
 When Optics cannot read the whole config file or URL list, or skips it, it records one call with no host. It does not guess a host.
 
-IPv6 hosts are written differently by the two runtimes: `[::1]` in Node and `::1` in Python.
+IPv6 hosts show as `[::1]` from Node and `::1` from Python.
+
+Next release: `vantio coverage --json` no longer lists a call with no host as a connection to `unknown`. It counts those calls separately, as `discover` does.
 
 ## Python child processes
 
