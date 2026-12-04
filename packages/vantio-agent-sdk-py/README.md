@@ -2,7 +2,7 @@
 
 **Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics does not block, redact, or cap spend on its own.
 
-Optics helps you see. [Phantom Engine](https://vantio.ai/phantom) is runtime protection on enrolled Linux — Observe, Enforce, and Control in one purchase. Contact Vantio. [Enterprise](https://vantio.ai/enterprise) adds governance when you need proof and process on top. Contact Vantio. Continuous Assurance is how the suite stays true after install; it is not a separate product.
+Optics helps you see. It does not block, redact or enforce. Roadmap: [Phantom Engine](https://vantio.ai/phantom), runtime protection on enrolled Linux. Contact Vantio. [Enterprise](https://vantio.ai/enterprise) adds governance when you need proof and process on top. Contact Vantio. Continuous Assurance is how the suite stays true after install; it is not a separate product.
 
 > **Optics** (Free) · **Phantom Engine** (Contact Vantio) · **Enterprise** (Contact Vantio)
 
@@ -44,7 +44,7 @@ When the hostname is in the supported provider catalog, the record names that pr
 
 A trace with no supported call does not write a run log. The empty view is Optics status `Not observed` and observed outcome `No supported AI call observed`.
 
-Telemetry is unchanged: it stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` still override that opt-in. Phantom Engine and Enterprise APIs stay separately provisioned. Free Optics still needs no account and no API key.
+Telemetry is unchanged: it stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` still override that opt-in. Free Optics still needs no account and no API key.
 
 ## 3.0.15 — telemetry wording
 
@@ -108,7 +108,7 @@ get_current_trace_id()  # None — outside shield() frame
 
 ## fetch_policy() — does not fetch
 
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
+Scope: makes no request and needs no key. Free Vantio Optics runs local-first with no account and no API key. Roadmap: a Phantom Engine / Enterprise control plane serving this policy.
 
 `fetch_policy` does not make a request and does not send the API key. It writes a
 warning to stderr and returns a default `VantioPolicy`, with every flag off and every
@@ -166,16 +166,14 @@ The `pii_types` argument is accepted and ignored.
 
 ## report_anomaly() — cloud ingest
 
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
+Scope: optional. It sends event metadata only when `VANTIO_CLOUD_INGEST=true` and an API key are set. Free Vantio Optics does not need it; it runs local-first with no account and no API key.
 
 ```python
 async with shield():
     await run_agent()
     await report_anomaly(
         target_host="api.openai.com",
-        bytes_severed=14382,
-        # Valid values: "OBSERVED" | "ALLOWED" | "REDACTED" | "BLOCKED_HOST" | "BLOCKED_SIZE" | "BLOCKED_SPEND"
-        action_taken="BLOCKED_HOST",
+        action_taken="OBSERVED",
     )
 ```
 
@@ -196,7 +194,7 @@ Free Optics runs on this machine with no account and no API key. These three var
 
 Released versions accept only `1`. From the next release, any value other than empty, `0` or `false` (trimmed, any case) also works, so `DO_NOT_TRACK=true` turns the ping off. `VANTIO_TELEMETRY` still opts in only with `1`.
 
-The variables below are for a separately provisioned Phantom Engine or Enterprise control plane. They are not required for free Optics.
+The variables below only affect `report_anomaly()`. They are not required for free Optics.
 
 | Variable | Description |
 |---|---|

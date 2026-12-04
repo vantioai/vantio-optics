@@ -2,7 +2,7 @@
 
 **Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Node: a trace ID around your agent. It does not wrap `fetch` by itself — Node wrap lives in [`@vantio/cli`](https://www.npmjs.com/package/@vantio/cli) (`vantio run`).
 
-Optics does not block on its own. [Phantom Engine](https://github.com/vantioai/vantio-phantom-engine) enforces rules on the wrapped path and provides runtime protection on enrolled Linux — Observe, Enforce, and Control in one purchase.
+Optics observes. It does not block, redact or enforce. Roadmap: [Phantom Engine](https://github.com/vantioai/vantio-phantom-engine), rule enforcement on the wrapped path and runtime protection on enrolled Linux.
 
 ```bash
 npm install @vantio/agent-sdk@0.2.4
@@ -43,9 +43,9 @@ await shield(async () => { ... }, {
 
 ---
 
-### `reportAnomaly(event, opts?)` — send metadata to Phantom Engine ingest
+### `reportAnomaly(event, opts?)` — send metadata to an ingest endpoint
 
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
+Scope: optional. It sends event metadata only when `VANTIO_CLOUD_INGEST=true` and `VANTIO_API_KEY` are set. Free Vantio Optics does not need it; it runs local-first with no account and no API key.
 
 ```ts
 import { shield, reportAnomaly } from "@vantio/agent-sdk";
@@ -54,11 +54,9 @@ await shield(async () => {
   await runMyAgent();
 
   await reportAnomaly({
-    target_host:   "api.openai.com",
-    bytes_severed: 14382,
-    // VantioActionTaken: "OBSERVED" | "ALLOWED" | "REDACTED" | "BLOCKED_HOST" | "BLOCKED_SIZE" | "BLOCKED_SPEND"
-    action_taken:  "BLOCKED_HOST",
-    pid:           process.pid,
+    target_host:  "api.openai.com",
+    action_taken: "OBSERVED",
+    pid:          process.pid,
   });
 });
 ```
@@ -73,7 +71,7 @@ Optics does not fetch, apply or enforce a policy. It does not block or redact an
 
 ### `fetchPolicy(apiKey, opts?)` — does not fetch
 
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
+Scope: makes no request and needs no key. Free Vantio Optics runs local-first with no account and no API key. Roadmap: a Phantom Engine / Enterprise control plane serving this policy.
 
 ```ts
 import { fetchPolicy, type VantioPolicy } from "@vantio/agent-sdk";
@@ -118,7 +116,7 @@ getCurrentTraceId(); // undefined — outside shield() frame
 
 ## Environment variables
 
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
+Scope: these variables only affect `reportAnomaly()`. Free Vantio Optics does not need them; it runs local-first with no account and no API key.
 
 | Variable | Description |
 |---|---|
