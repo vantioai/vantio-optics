@@ -1450,16 +1450,10 @@ When Optics cannot read the whole config file or URL list, or skips it, it recor
 
 IPv6 hosts are written differently by the two runtimes: `[::1]` in Node and `::1` in Python.
 
-## Python run record shared across processes
+## Python child processes
 
-These limits apply only when `VANTIO_RUN_ID` is set, so that several Python processes add their calls to one run record. No shipped command sets `VANTIO_RUN_ID`.
-
-- The Node writer takes no lock and does not merge. In a run that mixes Node and Python, a child of the other runtime does not add its calls.
-- A child's calls are dropped with no note when the first process has not written the record yet, or when `VANTIO_RUN_ID` is unset in the child. A Python first process writes nothing until it has a call.
-- The first process replaces a record it cannot read (too large, not valid JSON, or a different id). Two trace ids that become the same after clean-up and the 80-character cut share one file.
-- The first process is identified by an environment variable. A child started with a hand-built environment that keeps the trace id but not that variable becomes a second owner. So can a process that reuses the owner's process id.
-- A `shield()` opened in a worker thread shows in the running record but not in the final one.
-- A forked child has no update thread. Later calls to a destination it already reached are written only at its next new destination or at a normal exit.
+- Under `vantio run python`, each Python process records only its own calls. A Python child process started by the program does not add its calls to the parent's run record.
+- The run file is named after the trace id, with characters other than letters, digits, `-`, and `_` changed to `_` and the name cut to 80 characters. Two trace ids that are the same after that share one file.
 
 ## Telemetry gap between published packages
 
