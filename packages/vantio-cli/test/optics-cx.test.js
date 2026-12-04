@@ -276,22 +276,26 @@ describe("empty results and usage errors", () => {
     }
   });
 
-  test("a corrupt run file is exit 1 without a stack", async () => {
+  // VAN-404: a scan skips the corrupt file with one warning and exits 2. A
+  // run named by --run or by diff still fails with exit 1.
+  test("a corrupt run file is skipped with exit 2, or exit 1 when named, without a stack", async () => {
     const home = mkdtempSync(join(tmpdir(), "vantio-corrupt-"));
     const dir = join(home, ".vantio", "runs");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "0xbroken.json"), "{");
     try {
-      for (const args of [
-        ["prove", "--run=0xbroken"],
-        ["search", "openai"],
-        ["tail"],
-        ["discover"],
-        ["diff", "0xbroken", "0xbroken"],
+      for (const [args, code] of [
+        [["prove", "--run=0xbroken"], 1],
+        [["search", "openai"], 2],
+        [["tail"], 2],
+        [["discover"], 2],
+        [["prove", "--list"], 2],
+        [["diff", "0xbroken", "0xbroken"], 1],
       ]) {
         const result = await runCli(args, { HOME: home });
-        assert.equal(result.code, 1, args.join(" "));
+        assert.equal(result.code, code, args.join(" "));
         assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, STACK);
+        if (code === 2) assert.match(result.stderr, /skipped .*0xbroken\.json: /, args.join(" "));
       }
     } finally {
       rmSync(home, { recursive: true, force: true });
