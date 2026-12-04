@@ -47,10 +47,10 @@ function activate(context) {
           "Ungoverned paths stay silent — that gap is the upgrade signal.",
           "",
           "When observe is not enough:",
-          "  → Vantio Phantom Engine ($799/enrolled node/mo) — Observe, Enforce, and Control — protect machines you own",
-          "  → Vantio Enterprise (talk to sales) — governance on top",
+          "  → Vantio Phantom Engine (Roadmap) — enforcement and control on machines you own; it does not block or enforce today",
+          "  → Vantio Enterprise — governance on top. Contact Vantio.",
           "",
-          "https://vantio.ai/pricing",
+          "See current pricing at https://vantio.ai/pricing",
         ].join("\n"),
       );
     }),
