@@ -6,7 +6,7 @@ This page lists what Optics does not do, and the gaps that are easy to over-read
 
 | Item | State |
 | --- | --- |
-| Enforcement, blocking, redaction, spend caps | Phantom Engine. Free Optics records `OBSERVED` and does not apply those controls. |
+| Enforcement, blocking, redaction, spend caps | Absent. Optics records `OBSERVED` and does not apply these controls. Phantom Engine work on these controls is Roadmap. |
 | SQLite or any other database | Absent. One JSON file per trace id. |
 | `vantio ui`, `vantio doctor`, a resident daemon | Absent. |
 | New-destination flag | `vantio destinations` in this source tree flags the first connection from a program to a destination that is not on the allowlist. It does not stop the call and it does not page a person. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |

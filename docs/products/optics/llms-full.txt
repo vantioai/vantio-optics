@@ -150,7 +150,7 @@ Manual version 1. Product name: **Vantio Optics**.
 
 Optics is free, local-first observability for supported AI traffic. It records that a wrapped process called a destination, when, and how large the exchange was. Prompts and completions are absent from the record.
 
-Optics observes. Phantom Engine is the separate product that enforces. This manual stops at Optics.
+Optics observes. It does not enforce, block, redact, or cap anything. Phantom Engine is a separate product, and its work on those controls is Roadmap. This manual stops at Optics.
 
 The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`, the same as this source tree. See [VERSION-METADATA.json](VERSION-METADATA.json).
 
@@ -1386,7 +1386,7 @@ This page lists what Optics does not do, and the gaps that are easy to over-read
 
 | Item | State |
 | --- | --- |
-| Enforcement, blocking, redaction, spend caps | Phantom Engine. Free Optics records `OBSERVED` and does not apply those controls. |
+| Enforcement, blocking, redaction, spend caps | Absent. Optics records `OBSERVED` and does not apply these controls. Phantom Engine work on these controls is Roadmap. |
 | SQLite or any other database | Absent. One JSON file per trace id. |
 | `vantio ui`, `vantio doctor`, a resident daemon | Absent. |
 | New-destination flag | `vantio destinations` in this source tree flags the first connection from a program to a destination that is not on the allowlist. It does not stop the call and it does not page a person. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
