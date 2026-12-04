@@ -26,8 +26,10 @@ const {
   destinationsCommand,
   exportCommand,
   formatLiveAlert,
+  listedRunFileProblem,
   noteWrappedSocket,
   recordWrappedRun,
+  skipRunFile,
   watchLiveJournal,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
@@ -99,7 +101,7 @@ Options:
   --local             Same local history (accepted; this command is always local)
   -h, --help          Show this help
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio discover
@@ -138,7 +140,7 @@ Examples:
   vantio prove --format=md                   → Markdown to stdout
   vantio prove --format=html --out=proof.html
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, or the file named by --run or --from cannot be read or parsed. 2 completed (--list or the most recent run), but one or more run files could not be read or parsed and were skipped, one stderr line each.
 `;
 
 const SEARCH_HELP = `\
@@ -159,7 +161,7 @@ Options:
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   -h, --help          Show this help
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, or the run named by --run cannot be read or parsed. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio search openai
@@ -198,7 +200,7 @@ Examples:
   vantio tail --run=0x1a2b3c4d
   vantio tail -f
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, or the run named by --run cannot be read or parsed. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 `;
 
 const DIFF_HELP = `\
@@ -774,8 +776,8 @@ function listRuns(dir) {
       .filter((f) => f.endsWith(".json"))
       .map((f) => {
         try {
-          const loaded = readJsonFile(join(dir, f));
-          if (loaded.unreadable || loaded.corrupt) failUnreadable("prove", join(dir, f), loaded.error);
+          const loaded = readListedRunFile(join(dir, f));
+          if (loaded.unreadable || loaded.corrupt) { skipRunFile("prove", join(dir, f), loaded.error); return null; }
           const log = loaded.json;
           if (log?.vantio_run_log !== "1") return null;
           return { f, log };
@@ -857,13 +859,20 @@ function readJsonFile(path) {
   }
 }
 
+// VAN-404: a run file found by listing the runs folder. A FIFO, a device, a
+// symlink or an oversized file is refused before it is opened.
+function readListedRunFile(path) {
+  const problem = listedRunFileProblem(path);
+  return problem ? { unreadable: true, error: problem } : readJsonFile(path);
+}
+
 function failUnreadable(cmd, path, err) {
   const detail = err && err.message ? String(err.message).split("\n")[0] : "could not read the file";
   process.stderr.write(`vantio ${cmd}: could not read ${path}: ${detail}\n`);
   process.exit(1);
 }
 
-function findMostRecentRun(dir) {
+function findMostRecentRun(dir, cmd) {
   let files = [];
   try { files = readdirSync(dir).filter((f) => f.endsWith(".json")); } catch { return null; }
   if (files.length === 0) return null;
@@ -874,14 +883,15 @@ function findMostRecentRun(dir) {
       // Prefer the JSON's generated_at timestamp for stable ordering (mtime can
       // be the same when fixtures are written in quick succession in tests).
       let t = 0;
-      try {
-        const log = JSON.parse(readFileSync(p, "utf8"));
-        // A JSON file that is not a run log is never the latest run (VAN-415).
-        // prove --list, search, discover and coverage skip it too.
-        if (log?.vantio_run_log !== "1") continue;
-        if (log?.generated_at) t = new Date(log.generated_at).getTime();
-        else if (log?.started_at) t = new Date(log.started_at).getTime();
-      } catch { /* fall through to mtime */ }
+      const loaded = readListedRunFile(p);
+      const log = loaded.json;
+      // A JSON file that is not a run log is never the latest run (VAN-415).
+      // prove --list, search, discover and coverage skip it too. A file that
+      // could not be read or parsed is skipped with a warning (VAN-404).
+      if (loaded.unreadable || loaded.corrupt) { skipRunFile(cmd, p, loaded.error); continue; }
+      if (log?.vantio_run_log !== "1") continue;
+      if (log?.generated_at) t = new Date(log.generated_at).getTime();
+      else if (log?.started_at) t = new Date(log.started_at).getTime();
       if (!t) t = statSync(p).mtimeMs;
       if (t > newestTime) { newestTime = t; newest = p; }
     } catch { /* skip */ }
@@ -925,7 +935,7 @@ async function proveCommand(args) {
     }
     logPath = found.path;
   } else {
-    logPath = findMostRecentRun(dir);
+    logPath = findMostRecentRun(dir, "prove");
     if (!logPath) {
       process.stdout.write(
         "No local run logs found. Run an agent first:\n" +
@@ -1010,8 +1020,8 @@ function discoverLocalCommand(since, hostFilter, asJson) {
     try {
       const s = statSync(filePath);
       if (s.mtimeMs < cutoff) continue;
-      const loaded = readJsonFile(filePath);
-      if (loaded.unreadable || loaded.corrupt) failUnreadable("discover", filePath, loaded.error);
+      const loaded = readListedRunFile(filePath);
+      if (loaded.unreadable || loaded.corrupt) { skipRunFile("discover", filePath, loaded.error); continue; }
       const log = loaded.json;
       if (log?.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
       scannedRuns++;
@@ -1142,7 +1152,7 @@ function tryLoadRunLog(path) {
 
 function resolveRunPath(dir, runPrefix, cmd) {
   if (runPrefix) return findRunByPrefix(dir, runPrefix, cmd);
-  const newest = findMostRecentRun(dir);
+  const newest = findMostRecentRun(dir, cmd);
   if (!newest) return { path: null, empty: true };
   return { path: newest, empty: false };
 }
@@ -1155,8 +1165,8 @@ function listValidRunEntries(dir, sinceMs = null) {
   for (const f of files) {
     const p = join(dir, f);
     try {
-      const loaded = readJsonFile(p);
-      if (loaded.unreadable || loaded.corrupt) failUnreadable("search", p, loaded.error);
+      const loaded = readListedRunFile(p);
+      if (loaded.unreadable || loaded.corrupt) { skipRunFile("search", p, loaded.error); continue; }
       const log = loaded.json;
       if (log?.vantio_run_log !== "1") continue;
       if (cutoff != null) {

@@ -16,9 +16,11 @@ const {
   readSync,
   renameSync,
   rmSync,
+  lstatSync,
   statSync,
   writeFileSync,
 } = require("node:fs");
+const { constants: bufferConstants } = require("node:buffer");
 const { dirname, join } = require("node:path");
 const { request: httpRequest } = require("node:http");
 const { request: httpsRequest } = require("node:https");
@@ -95,7 +97,7 @@ Options:
   --json                   Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   -h, --help               Show this help
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed, other than a run file in the runs folder. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio coverage
@@ -130,7 +132,7 @@ Options:
   --json                   Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   -h, --help               Show this help
 
-Exit status: 0 completed, including no new destination. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including no new destination. 1 bad arguments, or a file that exists but cannot be read or parsed, other than a run file in the runs folder. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio destinations
@@ -177,7 +179,7 @@ Options:
 
 --json cannot be combined with --jsonl=- or --syslog=-.
 
-Exit status: 0 when every selected destination accepted the batch, including an empty batch that is not sent. 1 bad arguments, an unreadable file, or a destination that did not accept the batch.
+Exit status: 0 when every selected destination accepted the batch, including an empty batch that is not sent. 1 bad arguments, an unreadable file other than a run file, or a destination that did not accept the batch. 2 as for 0, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio export --otlp=http://127.0.0.1:4318
@@ -194,6 +196,36 @@ function detailOf(err) {
 function fail(command, message) {
   process.stderr.write(`vantio ${command}: ${message}\n`);
   process.exit(1);
+}
+
+// VAN-404: a command that reads every run file skips one it cannot read or
+// parse, writes one stderr line for it, and exits EXIT_SKIPPED at the end.
+// A run file the operator named still fails with exit 1.
+const EXIT_SKIPPED = 2;
+
+function skipRunFile(command, path, err) {
+  const line = `vantio ${command}: skipped ${path}: ${detailOf(err)}`;
+  process.stderr.write(`${line.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?")}\n`);
+  if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
+}
+
+// A run file found by listing the runs folder is opened only when it is a
+// regular file, not a symlink, and small enough to hold, so a FIFO or a
+// device cannot hang a scan. VAN-395 (#37) adds the same rule to the reader.
+const RUN_FILE_MAX_BYTES = bufferConstants.MAX_STRING_LENGTH;
+
+function listedRunFileProblem(path) {
+  let info;
+  try {
+    info = lstatSync(path);
+  } catch (err) {
+    return err;
+  }
+  const problem = info.isSymbolicLink() ? "is a symbolic link"
+    : !info.isFile() ? "is not a regular file"
+      : info.size > RUN_FILE_MAX_BYTES ? `is larger than ${RUN_FILE_MAX_BYTES} bytes`
+        : null;
+  return problem ? new Error(problem) : null;
 }
 
 function parseArgsSafe(command, config) {
@@ -443,7 +475,7 @@ function readMachineId() {
   }
 }
 
-function listRunLogs(roots) {
+function listRunLogs(roots, command) {
   const logs = [];
   const seen = new Set();
   for (const root of roots) {
@@ -460,8 +492,12 @@ function listRunLogs(roots) {
       const path = join(dir, name);
       if (seen.has(path)) continue;
       seen.add(path);
-      const loaded = readJsonObject(path);
-      if (loaded.error) return { error: `could not read ${path}: ${detailOf(loaded.error)}` };
+      const problem = listedRunFileProblem(path);
+      const loaded = problem ? { error: problem } : readJsonObject(path);
+      if (loaded.error) {
+        skipRunFile(command, path, loaded.error);
+        continue;
+      }
       const log = loaded.json;
       if (!log || log.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
       logs.push(log);
@@ -1597,13 +1633,13 @@ function alertsInWindow(alerts, cutoff) {
   return alerts.filter((alert) => inWindow(alert.first_connection, cutoff));
 }
 
-function loadBundle(since, explicitAllowlist, now) {
+function loadBundle(since, explicitAllowlist, now, command) {
   const window = cutoffFromSince(since, now);
   if (window.error) return { error: window.error };
   const allow = loadAllowlist(explicitAllowlist);
   if (allow.error) return { error: allow.error };
   const roots = dataRoots(process.env);
-  const logs = listRunLogs(roots);
+  const logs = listRunLogs(roots, command);
   if (logs.error) return { error: logs.error };
   const mcp = listMcpRecords(roots);
   if (mcp.error) return { error: mcp.error };
@@ -1641,7 +1677,7 @@ function coverageCommand(args) {
     process.stdout.write(COVERAGE_HELP);
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now());
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), "coverage");
   if (bundle.error) fail("coverage", bundle.error);
   const proc = procGapsForCoverage(bundle);
   const coverage = buildCoverage({
@@ -1691,7 +1727,7 @@ function destinationsCommand(args) {
     process.stdout.write(DESTINATIONS_HELP);
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now());
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), "destinations");
   if (bundle.error) fail("destinations", bundle.error);
   const path = seenPath();
   const seen = loadSeen();
@@ -1776,7 +1812,7 @@ async function exportCommand(args) {
     await runFollowExport(sinks);
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now());
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), "export");
   if (bundle.error) fail("export", bundle.error);
   const path = seenPath();
   const seen = loadSeen();
@@ -2381,6 +2417,7 @@ module.exports = {
   DESTINATIONS_HELP,
   EXPORT_HELP,
   EXPORT_SCHEMA,
+  EXIT_SKIPPED,
   NOT_COVERED,
   SEEN_SCHEMA,
   assertExportUrl,
@@ -2410,7 +2447,9 @@ module.exports = {
   programLabelFromArgv,
   publicExportEvent,
   procGapsForCoverage,
+  listedRunFileProblem,
   recordWrappedRun,
+  skipRunFile,
   stepFollowExport,
   validateWebhookToken,
   watchLiveJournal,
