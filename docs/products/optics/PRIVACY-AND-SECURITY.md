@@ -58,6 +58,8 @@ Reviewers should treat `~/.vantio` as local operational data, readable by the us
 
 `vantio demo` writes a normal run file for host `optics-demo.invalid`. Discover, search, tail, diff, and prove include it. There is no origin field that excludes fixtures. A security review of "all production calls" must filter that hostname, or any other fixture you wrote by hand.
 
+Next release: `vantio demo` marks its file as a demo run, and `discover` and `search` leave demo runs out unless you pass `--include-demo`. See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md#demo-runs-next-release). `tail`, `diff`, and `prove` still include a demo file. A fixture you wrote by hand is not marked.
+
 ## Proof export
 
 `vantio prove` re-renders the run file as HTML, Markdown, or unstable JSON. It does not add a content hash, signature, or completeness manifest. `--from` reads a path you choose and renders a JSON object. That path does not have to carry `vantio_run_log`. Rendering a file does not copy it into `runs/` and does not prove Optics produced it.
