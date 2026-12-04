@@ -70,9 +70,13 @@ vantio diff 0xabc 0xdef
 
 `vantio search` scans every `.json` file in the reader directory. The query is a substring, not a regular expression. Filters: `--host`, `--provider`, `--action`, `--run`, `--since=24h|7d|30d`. Default is all time, unlike `discover`, whose default is 24 hours.
 
+Next release: `discover` and `search` leave runs written by `vantio demo` out by default. `--include-demo` shows them, marked `(demo)`. `search --run=<trace id>` still finds a demo run.
+
 `vantio diff` compares two runs: call-count delta, byte delta, hosts added, hosts removed, and hosts whose call or byte counts changed. It prefers `summary.by_host` when present. Python 3.0.14 logs omit `by_host`, so diff sums call rows.
 
 Exit status for these commands: 0 when the command finished, including an empty result. 1 for bad arguments, or for a file that exists but cannot be read or parsed.
+
+Next release: `search`, `discover`, and `prove --list` skip a file that cannot be read or parsed, print one warning line per skipped file on stderr, and exit with a non-zero status.
 
 ## Coverage, destinations, and export
 

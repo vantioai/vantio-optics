@@ -34,6 +34,8 @@ Browser traffic, a second language runtime, and a subprocess that drops the wrap
 
 `vantio search`, `vantio discover`, and `vantio prove --list` exit 1 when a `.json` file in the reader directory is unreadable or is not valid JSON. One corrupt file blocks those commands. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`. The MCP reader skips corrupt files. The same directory does not have one error policy.
 
+Next release: `search`, `discover`, and `prove --list` skip the bad file instead of stopping. They print one warning line per skipped file on stderr, show the good runs, and exit with a non-zero status so scripts still notice.
+
 Move the bad file aside, or fix the JSON, and retry. Optics does not rebuild an empty store for you.
 
 `loadRunLog` also exits 1 when `vantio_run_log` is not `"1"`. Readers do not check `schema_version`.

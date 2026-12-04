@@ -71,6 +71,8 @@ vantio prove --format=md --out=report.md
 
 Exit status 0 means the command finished, including an empty result. Exit status 1 means bad arguments or a file that could not be read or parsed.
 
+Next release: `search`, `discover`, and `prove --list` skip a run file that cannot be read or parsed. They print one warning line per skipped file on stderr, show the good runs, and exit with a non-zero status.
+
 `vantio logout` is hidden from help. It deletes `~/.vantio/config.json` only.
 
 ## How to read an outcome
@@ -100,7 +102,7 @@ CLI 0.3.24 through 0.3.27 does not send the ping unless `VANTIO_TELEMETRY=1`. Pu
 
 `vantio prove` reads a run log and writes a report. The report is the same evidence, rendered. It has no signature and no content hash. Default HTML is `vantio-proof-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
 
-`vantio demo` creates a real file in `runs/` with no origin marker. Filter `optics-demo.invalid` when you want production calls only.
+`vantio demo` creates a real file in `runs/`. In the current release it has no origin marker. Filter `optics-demo.invalid` when you want production calls only. Next release: `vantio demo` marks its file as a demo run, and `discover` and `search` leave demo runs out unless you pass `--include-demo`. See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md#demo-runs-next-release).
 
 ## Read-only MCP
 

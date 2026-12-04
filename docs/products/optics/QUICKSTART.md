@@ -18,7 +18,7 @@ There is no `https://vantio.ai/install.sh` installer. Node.js 18.3 or newer is r
 
 ## 2. See one local demo record
 
-`vantio demo` writes one stub call and does not use the network. The stub host is `optics-demo.invalid`. Later `discover`, `search`, `tail`, `diff`, and `prove` treat that file like any other run. The file has no separate origin marker.
+`vantio demo` writes one stub call and does not use the network. The stub host is `optics-demo.invalid`. In the current release, later `discover`, `search`, `tail`, `diff`, and `prove` treat that file like any other run. The file has no separate origin marker. Next release: `vantio demo` marks its file as a demo run, and `discover` and `search` leave demo runs out unless you pass `--include-demo`. See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md#demo-runs-next-release).
 
 ```bash
 # Example status: illustrative

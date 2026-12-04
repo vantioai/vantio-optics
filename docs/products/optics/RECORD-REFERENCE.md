@@ -137,7 +137,9 @@ Hostname comes from URL parsing. Catalog checks lowercase the host. The stored c
 
 ## Demo and hand-written files
 
-`vantio demo` is an in-process stub: `POST /v1/chat/completions`, HTTP 200, host `optics-demo.invalid`, provider `openai`, bytes 0, action `OBSERVED`, duration 0, no network. The file is a normal run. There is no fixture flag.
+`vantio demo` is an in-process stub: `POST /v1/chat/completions`, HTTP 200, host `optics-demo.invalid`, provider `openai`, bytes 0, action `OBSERVED`, duration 0, no network. The file is a normal run. There is no fixture flag in the current release.
+
+Next release: the file written by `vantio demo` also carries `"demo": true`. `discover` and `search` leave a run out by default when it has that field, or when its program is `vantio-demo` and every call is to `optics-demo.invalid`, which is how a demo file from an older CLI looks. `--include-demo` shows those runs. `discover --json` adds `demo_runs_skipped` and a `demo` field on each host.
 
 Tests in the repository write the same kind of file. Those tests are not part of the installed CLI.
 
