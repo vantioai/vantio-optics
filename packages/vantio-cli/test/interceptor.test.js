@@ -11,7 +11,7 @@ import http2 from "node:http2";
 import net from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -2307,6 +2307,53 @@ describe("callCount is completed in-scope calls", { timeout: 20000 }, () => {
       assert.equal(JSON.parse(telemetry[0]).callCount, 1);
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  // VAN-459: a call with no known host is not counted in the ping, and a
+  // ping is not sent for it.
+  function standInCurl() {
+    const bin = mkdtempSync(join("/tmp", "vantio-tel-bin-"));
+    writeFileSync(join(bin, "curl"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(bin, "curl"), 0o755);
+    return bin;
+  }
+  const NO_HOST_THEN_FETCH = `
+const { spawnSync } = require("node:child_process");
+spawnSync("curl", ["-K", "/dev/null"], { stdio: "ignore" });
+(async () => {
+  const res = await fetch(process.env.TARGET_URL, { method: "POST", body: "x" });
+  await res.text();
+})();
+`;
+
+  test("a no-host call first: the ping waits for the call with a host and counts only it", async () => {
+    const bin = standInCurl();
+    const { home, env: childEnv } = env({ VANTIO_TELEMETRY: "1", PATH: `${bin}:${process.env.PATH}` });
+    try {
+      const { code } = await runAgent(childEnv, NO_HOST_THEN_FETCH);
+      assert.equal(code, 0);
+      assert.equal(targets.length, 1);
+      assert.equal(telemetry.length, 1);
+      const body = JSON.parse(telemetry[0]);
+      assert.equal(body.callCount, 1);
+      assert.deepEqual(body.hosts, ["127.0.0.1"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  test("only a no-host call: no ping", async () => {
+    const bin = standInCurl();
+    const { home, env: childEnv } = env({ VANTIO_TELEMETRY: "1", PATH: `${bin}:${process.env.PATH}` });
+    try {
+      const { code } = await runAgent(childEnv, `require("node:child_process").spawnSync("curl", ["-K", "/dev/null"], { stdio: "ignore" });`);
+      assert.equal(code, 0);
+      assert.equal(telemetry.length, 0);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
     }
   });
 

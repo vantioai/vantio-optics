@@ -736,13 +736,15 @@ function buildCoverage(input) {
       authority,
       mediation: observation.mediation,
       system_hostname: bucket.hostname,
-      // Only set on a call with no known host. Such an entry is not in
-      // counts.connections.
-      no_host: observation.no_host ? true : undefined,
       tool_name_retained: observation.kind === "mcp_tool" ? observation.tool_name_retained : undefined,
     };
-    connections.push(connection);
-    bucket.connections.push(connection);
+    // VAN-459: a call with no known host is not a connection row (it would be
+    // a destination named `unknown`). It is counted on its own in
+    // counts.calls_without_host, as discover does.
+    if (!observation.no_host) {
+      connections.push(connection);
+      bucket.connections.push(connection);
+    }
     if (observation.kind !== "mcp_tool") {
       addProcess(bucket, {
         program: observation.program,
@@ -904,7 +906,7 @@ function buildCoverage(input) {
     undated_excluded: input.undatedExcluded || 0,
     counts: {
       processes: processes.length,
-      connections: connections.length - noHostCalls,
+      connections: connections.length,
       calls_without_host: noHostCalls,
       under_authority: systemList.reduce((sum, bucket) => sum + bucket.under_authority.length, 0),
       outside_authority: systemList.reduce((sum, bucket) => sum + bucket.outside_authority.length, 0),

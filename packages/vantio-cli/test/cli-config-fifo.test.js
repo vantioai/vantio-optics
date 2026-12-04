@@ -618,7 +618,8 @@ test("vantio coverage: a no-host call gets no destination row and its own count"
   assert.deepEqual(mine.map((r) => [r.calls, r.bytes]), [[1, 300]]);
   assert.ok(!rows.some((r) => r.destination === "unknown"), JSON.stringify(rows));
   assert.equal(json.counts.calls_without_host, 1);
-  assert.equal(json.connections.filter((c) => c.trace_id === "van394cov").length, 2, "both connections are listed");
+  // VAN-459: only the call with a host is a connection row.
+  assert.deepEqual(json.connections.filter((c) => c.trace_id === "van394cov").map((c) => c.destination), ["llm.example.test"]);
   assert.match(cli(["coverage"]), /\nCalls with no known host: 1 \(not counted above\)\n/);
 });
 
@@ -742,7 +743,10 @@ test("a log from after option A, with the same calls: the readers count one call
   assert.equal(JSON.parse(cli(["prove", "--run=van394newall", "--json"])).summary.total_calls, 1);
   assert.equal(JSON.parse(cli(["tail", "--run=van394newall", "--json", "--all"])).total_calls, 1);
   const coverage = JSON.parse(cli(["coverage", "--json"]));
-  assert.equal(coverage.counts.connections, coverage.connections.length - 1, "the no-host call is not counted");
+  // VAN-459: the no-host call is not listed, so every listed connection is counted.
+  assert.equal(coverage.counts.connections, coverage.connections.length, "the no-host call is not counted");
+  assert.equal(coverage.connections.filter((c) => c.trace_id === "van394newall").length, 1);
+  assert.equal(coverage.counts.calls_without_host, 1);
   assert.equal(JSON.parse(cli(["discover", "--local", "--json"])).hosts.length, 1);
 });
 
@@ -773,17 +777,30 @@ test("vantio tail: the text says what the JSON says for a no-host-only run", { t
   assert.match(known(["tail", "--run=van394known"]), /showing 1 of 1 call\(s\)\n/);
 });
 
-// coverage: counts.connections leaves the no-host call out.
-test("vantio coverage: counts.connections and the text leave the no-host call out", { timeout: 40000 }, () => {
+// coverage: the no-host call is not a connection row and not in counts.connections (VAN-459).
+test("vantio coverage: connections, counts.connections and the text leave the no-host call out", { timeout: 40000 }, () => {
   const cli = cliWithLogs([{ trace_id: "van394covn", program: "agent.js", calls: [NO_HOST_CALL, KNOWN_HOST_CALL], summary: { total_calls: 1, calls_without_host: 1, hosts: ["llm.example.test"] } }]);
   const json = JSON.parse(cli(["coverage", "--json"]));
   const mine = json.connections.filter((c) => c.trace_id === "van394covn");
-  assert.equal(mine.length, 2);
-  assert.equal(mine.filter((c) => c.no_host === true).length, 1);
-  // Other connections of this machine may be listed too. The no-host call is the only one not counted.
-  assert.equal(json.counts.connections, json.connections.length - 1);
+  assert.deepEqual(mine.map((c) => c.destination), ["llm.example.test"]);
+  assert.ok(!json.connections.some((c) => c.destination === "unknown" || "no_host" in c));
+  // Other connections of this machine may be listed too. Every listed connection is counted.
+  assert.equal(json.counts.connections, json.connections.length);
+  // The program that made the no-host call is still listed as a process.
+  assert.ok(json.processes.some((p) => p.trace_id === "van394covn" && p.program === "agent.js"));
   assert.equal(json.counts.calls_without_host, 1);
   assert.match(cli(["coverage"]), new RegExp(`Connections seen: ${json.counts.connections}\n`));
+});
+
+// VAN-459: a run with only a no-host call has no connection row in coverage,
+// and the call is counted on its own.
+test("vantio coverage: a run with only a no-host call lists no connection and counts the call apart", { timeout: 40000 }, () => {
+  const cli = cliWithLogs([{ trace_id: "van459covonly", program: "agent.js", calls: [NO_HOST_CALL], summary: { total_calls: 0, calls_without_host: 1, hosts: [] } }]);
+  const json = JSON.parse(cli(["coverage", "--json"]));
+  assert.deepEqual(json.connections.filter((c) => c.trace_id === "van459covonly"), []);
+  assert.equal(json.counts.calls_without_host, 1);
+  assert.ok(!json.systems.some((sys) => sys.connections.some((c) => c.trace_id === "van459covonly")));
+  assert.match(cli(["coverage"]), /Calls with no known host: 1 \(not counted above\)/);
 });
 
 // OTLP: a no-host call is kept as a span and a log record, marked `vantio.no_host`

@@ -81,7 +81,7 @@ def main() -> None:
     bin_dir, files_dir, home = (os.path.join(work, x) for x in ("bin", "files", "home"))
     for d in (bin_dir, files_dir, home):
         os.makedirs(d)
-    for tool in ("curl", "wget", "aria2c", "http"):
+    for tool in ("curl", "wget", "aria2c", "http", "https"):
         path = os.path.join(bin_dir, tool)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("#!/bin/sh\nexit 0\n")
