@@ -271,7 +271,7 @@ export async function fetchPolicy(
   void apiKey;
   void opts;
   console.warn(
-    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Enforcement is provided by Phantom Engine. Optics stays observational.",
+    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Optics observes only and does not enforce. Phantom Engine enforcement is Roadmap.",
   );
   return { ...DEFAULT_POLICY, enforce: false, redact_pii: false };
 }
@@ -296,7 +296,7 @@ export function redactPII(
 ): RedactionResult {
   void piiTypes;
   console.warn(
-    "[vantio] redactPII does not rewrite request text. Enforcement is provided by Phantom Engine.",
+    "[vantio] redactPII does not rewrite request text. Optics observes only and does not enforce. Phantom Engine enforcement is Roadmap.",
   );
   return { text, redactions: [] };
 }
