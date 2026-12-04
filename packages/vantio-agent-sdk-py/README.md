@@ -106,39 +106,35 @@ get_current_trace_id()  # None — outside shield() frame
 
 ---
 
-## fetch_policy() — policy retrieval
+## fetch_policy() — does not fetch
 
 Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
 
-Fetches your tenant's governance policy from `GET /api/v1/config`. Fails open — if the
-control plane is unreachable, a permissive default policy is returned so your agent never
-stalls waiting for governance.
+`fetch_policy` does not make a request and does not send the API key. It writes a
+warning to stderr and returns a default `VantioPolicy`, with every flag off and every
+list empty. Optics does not apply the result and does not block or redact anything.
 
 ```python
-from vantio import fetch_policy, redact_pii
+from vantio import fetch_policy
 import os
 
 policy = fetch_policy(os.environ["VANTIO_API_KEY"])
-
-# Check enforcement flags
-if policy.enforce:
-    if "api.openai.com" in policy.blocked_hosts:
-        raise RuntimeError("OpenAI is blocked by policy")
-
-# redact_pii does not scrub PII. It returns the text unchanged.
+# policy.enforce is False and policy.blocked_hosts is []. Optics does not act on them.
 ```
 
 `VantioPolicy` fields:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `enforce` | `bool` | Master switch — when `False`, calls are observed but never blocked/redacted |
+| `enforce` | `bool` | Accepted for compatibility. Optics does not apply this field: nothing is blocked or redacted whether it is `True` or `False`. Roadmap: reserved for a policy layer that is not part of Optics. |
 | `pii_redact` | `bool` | Accepted for compatibility. Optics does not act on it. |
 | `pii_types` | `list[str]` | Accepted for compatibility. Optics does not act on it. |
-| `allowed_hosts` | `list[str]` | Allow-list of LLM hosts; empty = all known hosts allowed |
-| `blocked_hosts` | `list[str]` | Deny-list of LLM hosts |
-| `max_request_bytes` | `int` | Hard cap on outbound request size; `0` = no limit |
-| `spend_cap_usd` | `float` | Soft USD spend cap; `0` = no cap |
+| `allowed_hosts` | `list[str]` | Accepted for compatibility. Optics does not act on it. |
+| `blocked_hosts` | `list[str]` | Accepted for compatibility. Optics does not act on it and blocks no host. |
+| `max_request_bytes` | `int` | Accepted for compatibility. Optics does not act on it. |
+| `spend_cap_usd` | `float` | Accepted for compatibility. Optics does not act on it. |
+
+Roadmap: these fields are reserved for a policy layer that is not part of Optics.
 
 ---
 
