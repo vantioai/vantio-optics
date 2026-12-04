@@ -15,6 +15,11 @@ export interface WithVantioOptions {
 }
 
 export interface VantioEventPayload {
+  /**
+   * Byte count field kept in the event shape so existing code compiles.
+   * Optics does not sever or cut connections and does not set this field.
+   * Roadmap: reserved for a policy layer that is not part of Optics.
+   */
   bytes_severed?: number;
   pid?: number;
   timestamp_ns?: number;
@@ -161,18 +166,17 @@ export function getCurrentContext(): VantioContext | undefined {
 }
 
 /**
- * Sends an anomaly event to the Vantio ingest endpoint.
- * Call this from within a withVantio() frame after detecting a severance.
+ * Sends an event about an observed call to the Vantio ingest endpoint.
+ * Call this from within a withVantio() frame. Optics observes calls; it does
+ * not block or cut them, so report what was observed.
  *
  * @example
  * ```ts
  * await withVantio(async () => {
- *   // after ssl_write uprobe fires and logs to your ring buffer:
  *   await reportAnomaly({
- *     bytes_severed: 14382,
  *     pid: process.pid,
  *     target_host: "api.openai.com",
- *     action_taken: "SEVERED",
+ *     action_taken: "OBSERVED",
  *   }, {
  *     ingestUrl: process.env.VANTIO_INGEST_URL,  // https://vantio.ai
  *     identity: process.env.VANTIO_IDENTITY,

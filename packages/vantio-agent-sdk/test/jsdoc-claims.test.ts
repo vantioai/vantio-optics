@@ -20,6 +20,10 @@ describe("shipped JSDoc in src/index.ts", () => {
     "enforcement engine in the CLI interceptor",
     "replaced by a label token",
     "Enforcement is provided by Phantom Engine",
+    "after detecting a severance",
+    "ssl_write uprobe",
+    'action_taken: "SEVERED"',
+    "bytes_severed: 14382",
   ];
   for (const phrase of removed) {
     test(`does not say "${phrase}"`, () => {
@@ -38,6 +42,15 @@ describe("shipped JSDoc in src/index.ts", () => {
 
   test("labels the reserved action values as Roadmap", () => {
     assert.match(jsdoc, /Roadmap: the REDACTED, BLOCKED_\*, DRY_RUN_\* and ENFORCEMENT_GAP values/);
+  });
+
+  test("the reportAnomaly example reports an observed event", () => {
+    assert.match(jsdoc, /action_taken: "OBSERVED"/);
+    assert.match(jsdoc, /Optics observes calls; it does\s*\n?\s*\*?\s*not block or cut them/);
+  });
+
+  test("bytes_severed is labeled Roadmap and not set by Optics", () => {
+    assert.match(jsdoc, /Optics does not sever or cut connections and does not set this field/);
   });
 
   test("the guard is not vacuous: the file has JSDoc blocks", () => {
