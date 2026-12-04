@@ -50,7 +50,7 @@ export function createOpticsMcpServer() {
         note: runs.length
           ? "Use optics_get_run or optics_prove with a trace_id."
           : "No runs yet. Instrument an agent: vantio run <command>",
-        upgrade: "Optics does not enforce. Enforcement with Vantio Phantom Engine is Roadmap — see optics_upgrade_path.",
+        upgrade: "Optics observes only. It does not block, redact, or cap spend. Enforcement with Vantio Phantom Engine is Roadmap, not shipped — see optics_upgrade_path.",
       });
     },
   );
@@ -135,7 +135,7 @@ export function createOpticsMcpServer() {
         host_count: hosts.length,
         calls_without_host: hosts.calls_without_host || 0,
         hosts,
-        note: "Fleet-wide Shadow AI Discover with enforce status is Vantio Phantom Engine Roadmap.",
+        note: "Fleet-wide Shadow AI Discover with enforcement status is Vantio Phantom Engine Roadmap, not shipped.",
         upgrade: UPGRADE_PATH.next[0],
       });
     },
@@ -164,8 +164,8 @@ export function createOpticsMcpServer() {
         ],
         does_not: [
           "Capture prompts or completions (blind by design)",
-          "Block, redact, or cap spend (Vantio Phantom Engine Roadmap)",
-          "Provide host protection / Rogue Reconciliation (Phantom Engine Roadmap)",
+          "Block, redact, or cap spend. Optics observes only; these controls are Vantio Phantom Engine Roadmap, not shipped.",
+          "Provide host protection or Rogue Reconciliation. These are Vantio Phantom Engine Roadmap, not shipped.",
         ],
         fence: UPGRADE_PATH.fence,
         latest_run: latest

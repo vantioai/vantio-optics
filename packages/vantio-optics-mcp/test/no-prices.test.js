@@ -1,4 +1,5 @@
-// VAN-383, option A: no prices in the MCP tools or the editor extension.
+// VAN-383, option A: no prices in the MCP tools or the editor extension,
+// and no present-tense Phantom Engine claim.
 // They point to https://vantio.ai/pricing and "Contact Vantio" instead, and
 // Phantom Engine is labelled Roadmap, not described as enforcing today.
 import { test, after } from "node:test";
@@ -26,6 +27,32 @@ function forbiddenHits(text) {
 
 function assertClean(text, where) {
   assert.deepEqual(forbiddenHits(text), [], `${where} must not show a price or "talk to sales"`);
+}
+
+// Zach's rule: nothing may say Phantom Engine blocks, enforces, redacts or
+// controls anything today. Any line that mentions Phantom Engine, other than
+// the bare brand name, must label it Roadmap.
+const BRAND_ONLY = /^\s*(brand: )?"?Vantio Phantom Engine"?,?\s*$/;
+function claimHits(text) {
+  const hits = [];
+  for (const line of String(text).split("\n")) {
+    if (/Observe,?\s+Enforce,?\s+(and\s+)?Control/i.test(line)) hits.push(`observe-enforce-control: ${line.trim()}`);
+    if (/(requires|that is)\s+(Vantio\s+)?Phantom Engine/i.test(line)) hits.push(`requires/that is: ${line.trim()}`);
+    if (/Phantom Engine\b[^.\n]{0,60}\b(blocks|enforces|redacts|controls|protects)\b/i.test(line)) hits.push(`present tense: ${line.trim()}`);
+    if (/Phantom Engine/.test(line) && !BRAND_ONLY.test(line) && !/Roadmap/.test(line)) hits.push(`no Roadmap label: ${line.trim()}`);
+  }
+  return hits;
+}
+
+function strings(value, out = []) {
+  if (typeof value === "string") out.push(value);
+  else if (Array.isArray(value)) value.forEach((v) => strings(v, out));
+  else if (value && typeof value === "object") Object.values(value).forEach((v) => strings(v, out));
+  return out;
+}
+
+function assertNoClaims(text, where) {
+  assert.deepEqual(claimHits(text), [], `${where} must not say Phantom Engine works today`);
 }
 
 // One fixture run, so optics_get_run and optics_prove return a real report.
@@ -135,18 +162,54 @@ test("optics_upgrade_path keeps its shape, with sku pointing to the pricing page
   const [engine, enterprise] = body.next;
   assert.equal(engine.status, "Roadmap");
   assert.match(engine.unlocks, /^Roadmap:/);
-  assert.match(engine.unlocks, /does not block or enforce today/);
+  assert.match(engine.unlocks, /Not shipped: it does not block, enforce, redact, or control anything today/);
   assert.match(enterprise.sku, /^Contact Vantio\./);
   assert.deepEqual(body, JSON.parse(JSON.stringify(UPGRADE_PATH)));
 });
 
-test("no tool says Phantom Engine enforces today", async () => {
+test("the claim check flags the old Phantom Engine wording (mutation case)", () => {
+  for (const old of [
+    "Block, redact, or cap spend (that is Vantio Phantom Engine)",
+    "Provide host protection / Rogue Reconciliation (that is Phantom Engine)",
+    "Return the Vantio ladder from Optics (this MCP) → Phantom Engine (Observe, Enforce, and Control) → Vantio Enterprise",
+    "Enforcement requires Vantio Phantom Engine — see optics_upgrade_path.",
+    "Upgrade to **Vantio Phantom Engine** for Observe, Enforce, and Control on enrolled Linux hosts.",
+    "  → Vantio Phantom Engine — protect machines you own",
+    "Vantio Phantom Engine blocks risky calls",
+    "Observe, Enforce, and Control on enrolled Linux hosts in one purchase",
+  ]) {
+    assert.notDeepEqual(claimHits(old), [], `must flag: ${old}`);
+  }
+  assert.deepEqual(claimHits("Enforcement with Vantio Phantom Engine is Roadmap, not shipped"), []);
+  assert.deepEqual(claimHits('      brand: "Vantio Phantom Engine",'), []);
+});
+
+test("no tool says Phantom Engine blocks, enforces, redacts or controls today", async () => {
   const out = await everyToolOutput();
   for (const [name, { description, text }] of Object.entries(out)) {
-    for (const s of [description, text]) {
-      assert.doesNotMatch(s, /Observe, Enforce, and Control/, name);
-      assert.doesNotMatch(s, /requires Vantio Phantom Engine|that is (Vantio )?Phantom Engine/, name);
-    }
+    assertNoClaims(description, `${name} description`);
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { parsed = text; } // optics_prove returns markdown
+    for (const s of strings(parsed)) assertNoClaims(s, `${name} output`);
+  }
+  assertNoClaims(proveMarkdown(RUN), "optics_prove report");
+});
+
+test("Optics says it observes only and does not block, redact or cap spend", async () => {
+  const out = await everyToolOutput();
+  const explain = JSON.parse(out.optics_explain.text);
+  const line = explain.does_not.find((s) => /block.*redact.*cap spend/i.test(s));
+  assert.match(line, /^Block, redact, or cap spend\. Optics observes only;/);
+  assert.match(line, /Vantio Phantom Engine Roadmap, not shipped/);
+  assert.match(JSON.parse(out.optics_list_runs.text).upgrade, /^Optics observes only\. It does not block, redact, or cap spend\./);
+  assert.match(proveMarkdown(RUN), /Optics observes only\. It does not block, redact, or cap spend\./);
+  assert.match(UPGRADE_PATH.fence, /cannot block, redact, cap spend/);
+  assert.match(UPGRADE_PATH.next[0].unlocks, /does not block, enforce, redact, or control anything today/);
+});
+
+test("the MCP and extension source lines carry no present-tense Phantom Engine claim", () => {
+  for (const file of [join(HERE, "..", "src", "runs.js"), join(HERE, "..", "src", "server.js"), EXTENSION]) {
+    assertNoClaims(readFileSync(file, "utf8"), file);
   }
 });
 
@@ -160,5 +223,6 @@ test("the editor extension source and upgrade-path text show no price", async ()
   assert.ok(text.includes(PRICING_URL), "extension links the pricing page");
   assert.match(text, /Contact Vantio/);
   assert.match(text, /Phantom Engine \(Roadmap\)/);
-  assert.doesNotMatch(text, /Observe, Enforce, and Control/);
+  assert.match(text, /Optics observes only\. It does not block, redact, or cap spend\./);
+  assertNoClaims(text, "extension upgrade path");
 });
