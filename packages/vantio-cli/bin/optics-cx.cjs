@@ -1,5 +1,9 @@
 "use strict";
 
+// Same opt-out rule as telemetry.cjs, so the reported posture matches what
+// telemetry actually does.
+const { optOutSet } = require("./telemetry.cjs");
+
 // Free Optics display vocabulary. Paid control-plane copy does not live here.
 // JSON values are the stable tokens. Human labels are separate.
 
@@ -127,7 +131,7 @@ function rollupCalls(calls) {
 
 function telemetryPosture(env) {
   const source = env || {};
-  if (source.VANTIO_TELEMETRY_DISABLED === "1" || source.DO_NOT_TRACK === "1") return "disabled";
+  if (optOutSet(source.VANTIO_TELEMETRY_DISABLED) || optOutSet(source.DO_NOT_TRACK)) return "disabled";
   if (source.VANTIO_TELEMETRY === "1") return "opt-in";
   return "off";
 }

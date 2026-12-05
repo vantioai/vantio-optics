@@ -50,6 +50,38 @@ class TelemetryDisabledTests(unittest.TestCase):
         os.environ["DO_NOT_TRACK"] = "1"
         self.assertTrue(is_telemetry_disabled())
 
+    # VAN-388: opt-out vars accept any value other than unset, "", "0", "false"
+    # (trimmed, case-insensitive). Opt-in stays exact. Opt-out beats opt-in.
+    def test_opt_out_truthy_values_beat_opt_in(self) -> None:
+        for name in ("VANTIO_TELEMETRY_DISABLED", "DO_NOT_TRACK"):
+            for value in ("true", "TRUE", "yes", " 1 ", "on", "2"):
+                with self.subTest(name=name, value=value):
+                    for k in _TELEMETRY_ENV:
+                        os.environ.pop(k, None)
+                    os.environ["VANTIO_TELEMETRY"] = "1"
+                    os.environ[name] = value
+                    self.assertTrue(is_telemetry_disabled())
+
+    def test_opt_out_false_values_leave_telemetry_on(self) -> None:
+        for name in ("VANTIO_TELEMETRY_DISABLED", "DO_NOT_TRACK"):
+            for value in ("0", " 0 ", "false", "FALSE", "", "  "):
+                with self.subTest(name=name, value=value):
+                    for k in _TELEMETRY_ENV:
+                        os.environ.pop(k, None)
+                    os.environ["VANTIO_TELEMETRY"] = "1"
+                    os.environ[name] = value
+                    self.assertFalse(is_telemetry_disabled())
+
+    def test_opt_out_unset_leaves_telemetry_on(self) -> None:
+        os.environ["VANTIO_TELEMETRY"] = "1"
+        self.assertFalse(is_telemetry_disabled())
+
+    def test_opt_in_stays_exact(self) -> None:
+        for value in ("true", "yes", " 1 ", "0", ""):
+            with self.subTest(value=value):
+                os.environ["VANTIO_TELEMETRY"] = value
+                self.assertTrue(is_telemetry_disabled())
+
 
 class SendTelemetryTests(unittest.TestCase):
     def setUp(self) -> None:
