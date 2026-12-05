@@ -4,14 +4,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(PKG, "bin", "vantio.js");
-// Present in vantio-open-core; vantio-optics does not carry docs/prove.md.
-const PROVE_DOC = join(PKG, "..", "..", "docs", "prove.md");
 
 const OVERCLAIMS = [
   /self-contained proof/i,
@@ -47,16 +45,6 @@ test("prove help and the package README call the report unsigned and make no pro
   assert.match(readme, /It does not cover a Python child of a Node run/);
   assert.deepEqual(overclaims(proveHelp), []);
   assert.deepEqual(overclaims(readme), []);
-});
-
-test("docs/prove.md calls the report unsigned and makes no proof claim", (t) => {
-  if (!existsSync(PROVE_DOC)) {
-    t.skip("docs/prove.md is not in this repository");
-    return;
-  }
-  const doc = readFileSync(PROVE_DOC, "utf8");
-  assert.match(doc, /renders an unsigned local report\. The report is not signed and it does not use a key\./);
-  assert.deepEqual(overclaims(doc), []);
 });
 
 test("negative: the guard flags the retired wording", () => {
