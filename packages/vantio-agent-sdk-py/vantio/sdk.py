@@ -154,6 +154,8 @@ def _ingest_url_problem(raw: str) -> Optional[str]:
         return "ingest URL must be http or https"
     if has_credentials:
         return "ingest URL must not contain credentials"
+    # localhost is trusted by name. A hosts-file alias that points it at
+    # another machine is not checked. That gap stays documented.
     if scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
         return "ingest URL refuses plaintext to a remote host"
     return None

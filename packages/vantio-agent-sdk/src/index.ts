@@ -180,6 +180,8 @@ function ingestUrlProblem(raw: string): string | null {
   if (parsed.username || parsed.password) return "ingest URL must not contain credentials";
   if (parsed.protocol === "http:") {
     const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    // localhost is trusted by name. A hosts-file alias that points it at
+    // another machine is not checked. That gap stays documented.
     const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
     if (!loopback) return "ingest URL refuses plaintext to a remote host";
   }

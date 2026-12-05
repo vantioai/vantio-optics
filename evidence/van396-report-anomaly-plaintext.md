@@ -39,7 +39,7 @@ Mutation check: with both source files back on `main`, the Node test file fails 
 ## Gaps
 
 - CI did not run: the org billing lock.
-- `localhost` is trusted by name, as in `vantio export`. A hosts file that maps it elsewhere is not checked.
+- `localhost` is trusted by name, as in `vantio export`. A hosts file that maps it elsewhere is not checked. This localhost-alias gap stays. The same sentence is next to the check in `packages/vantio-agent-sdk/src/index.ts` and `packages/vantio-agent-sdk-py/vantio/sdk.py`.
 - The README part of VAN-396 is a separate draft PR (public copy).
 - Ships only at the next SDK releases, with Zach's go.
 
