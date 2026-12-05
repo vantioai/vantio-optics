@@ -50,7 +50,7 @@ export function createOpticsMcpServer() {
         note: runs.length
           ? "Use optics_get_run or optics_prove with a trace_id."
           : "No runs yet. Instrument an agent: vantio run <command>",
-        upgrade: "Enforcement requires Vantio Phantom Engine — see optics_upgrade_path.",
+        upgrade: "Phantom Engine is in development — see optics_upgrade_path.",
       });
     },
   );
@@ -135,7 +135,7 @@ export function createOpticsMcpServer() {
         host_count: hosts.length,
         calls_without_host: hosts.calls_without_host || 0,
         hosts,
-        note: "Fleet-wide Shadow AI Discover with enforce status requires Vantio Phantom Engine.",
+        note: "This command reads local logs. Phantom Engine is in development.",
         upgrade: UPGRADE_PATH.next[0],
       });
     },
@@ -163,9 +163,8 @@ export function createOpticsMcpServer() {
           "Export auditor-ready proofs with zero prompts/completions",
         ],
         does_not: [
-          "Capture prompts or completions (blind by design)",
-          "Block, redact, or cap spend (that is Vantio Phantom Engine)",
-          "Provide host protection / Rogue Reconciliation (that is Phantom Engine)",
+          "Capture prompts or completions",
+          "Phantom Engine is in development.",
         ],
         fence: UPGRADE_PATH.fence,
         latest_run: latest
@@ -186,7 +185,7 @@ export function createOpticsMcpServer() {
 
   server.tool(
     "optics_upgrade_path",
-    "Return the Vantio ladder from Optics (this MCP) → Phantom Engine (Observe, Enforce, and Control) → Vantio Enterprise (governance). Use when the user needs policy or host protection.",
+    "Name Phantom Engine, which is in development, and Enterprise, which this repository does not document.",
     {},
     async () => text(UPGRADE_PATH),
   );
