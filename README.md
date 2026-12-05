@@ -52,7 +52,10 @@ The editor extension in `extensions/vantio-optics` wraps the same CLI commands. 
 
 ## Phantom Engine
 
-Optics is the observe path. [Phantom Engine](https://vantio.ai/phantom-engine) is enforcement and runtime protection for Linux systems you enroll. Optics does not enroll a system and does not apply policy. A call Optics did not record was not observed. That absence is not a block.
+Optics records. It does not enroll a system and does not apply policy. A call Optics did not record was not observed.
+
+- [vantio-optics](https://github.com/vantioai/vantio-optics)
+- [@vantio/cli](https://www.npmjs.com/package/@vantio/cli)
 
 ## Docs
 
