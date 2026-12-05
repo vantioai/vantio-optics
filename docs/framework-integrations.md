@@ -78,7 +78,7 @@ import asyncio
 asyncio.run(run_chain())
 ```
 
-**With policy-driven PII redaction (Phantom Engine/Enterprise):**
+**With a control-plane helper.** Phantom Engine is in development.
 
 ```python
 import os
@@ -99,9 +99,8 @@ async def run_chain(user_input: str):
     return await model.ainvoke([HumanMessage(content=prompt)])
 ```
 
-> **Free note:** `@shield` provides trace context and enables `report_anomaly()` for
-> cloud ingest (Phantom Engine/Enterprise). On Free, it's a no-op wrapper that's safe to leave
-> in place — it never blocks and never captures content.
+> **Free note:** `@shield` provides trace context. Phantom Engine is in development.
+> On Free, the wrapper records trace context and does not capture content.
 
 ---
 

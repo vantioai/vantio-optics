@@ -4,7 +4,7 @@ Manual version 1. Product name: **Vantio Optics**.
 
 Optics is free, local-first observability for supported AI traffic. It records that a wrapped process called a destination, when, and how large the exchange was. Prompts and completions are absent from the record.
 
-Optics observes. Phantom Engine is the separate product that enforces. This manual stops at Optics.
+Optics observes. Phantom Engine is in development. This manual covers Optics.
 
 The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`, the same as this source tree. See [VERSION-METADATA.json](VERSION-METADATA.json).
 
@@ -12,7 +12,7 @@ The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agen
 
 **First-time developer.** Install the CLI, run `vantio demo`, then prefix the agent with `vantio run`. [QUICKSTART.md](QUICKSTART.md).
 
-**Security reviewer.** Read [PRIVACY-AND-SECURITY.md](PRIVACY-AND-SECURITY.md), [TELEMETRY.md](TELEMETRY.md), and [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) before you write a control statement. A missing row is not a block.
+**Reviewer.** Read [PRIVACY-AND-SECURITY.md](PRIVACY-AND-SECURITY.md), [TELEMETRY.md](TELEMETRY.md), and [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) before you write a control statement. A missing row was not observed.
 
 **Support.** Start with `vantio --version` and the Python version print in [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Status tokens are in [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
@@ -104,7 +104,7 @@ CLI 0.3.24 through 0.3.27 does not send the ping unless `VANTIO_TELEMETRY=1`. Pu
 
 ## Read-only MCP
 
-`@vantio/optics-mcp@0.1.2` lists and renders local logs over the Model Context Protocol. It does not block or redact. Its tools are `optics_list_runs`, `optics_get_run`, `optics_prove`, `optics_discover_local`, `optics_explain`, and `optics_upgrade_path`. The last tool points at Phantom Engine. This manual does not document Phantom Engine.
+`@vantio/optics-mcp@0.1.2` lists and renders local logs over the Model Context Protocol. Its tools are `optics_list_runs`, `optics_get_run`, `optics_prove`, `optics_discover_local`, `optics_explain`, and `optics_upgrade_path`. The last tool names Phantom Engine, which is in development. This manual does not document Phantom Engine.
 
 The MCP reader follows `VANTIO_HOME`. `vantio discover`, `search`, `tail`, `diff`, and `prove` read `~/.vantio` only. `vantio coverage`, `vantio destinations`, and `vantio export` read both, and they keep the allowlist and seen-destination file under `VANTIO_HOME` when that variable is set.
 

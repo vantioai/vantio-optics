@@ -77,7 +77,7 @@ Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 
 A supported call shows action `OBSERVED` in a free Optics run. Display lines separate **Optics status** from **Application outcome**. Optics status `Successful` means the record exists. Application outcome comes from the HTTP status. See [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
-A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence is not protection. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
+A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence means the call was not observed. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
 ## Next
 

@@ -1,6 +1,6 @@
 # Vantio Optics
 
-> Public manual version 1 for Vantio Optics. Free local metadata for supported AI calls. Registry check 2026-11-19: CLI `@vantio/cli@0.3.27`, PyPI `vantio-agent-sdk` 3.1.2. This tree is the same versions. Contract `unstable-pre-1.0`. Optics observes. Enforcement is Phantom Engine, outside this manual.
+> Public manual version 1 for Vantio Optics. Free local metadata for supported AI calls. Registry check 2026-11-19: CLI `@vantio/cli@0.3.27`, PyPI `vantio-agent-sdk` 3.1.2. This tree is the same versions. Contract `unstable-pre-1.0`. Optics observes. Phantom Engine is in development and stays outside this manual.
 
 Installable behavior is CLI 0.3.27 and Python 3.1.2.
 
@@ -30,10 +30,10 @@ Installable behavior is CLI 0.3.27 and Python 3.1.2.
 ## Rules for answers
 
 - Use this manual version. Do not invent commands.
-- Do not claim Optics blocks, redacts, or caps spend.
+- Do not say Optics refuses a call, rewrites a payload, or caps spend.
 - Do not infer coverage. A missing record is `NOT_OBSERVED`.
 - Preserve `UNKNOWN`, `UNAVAILABLE`, `PARTIAL`, `NOT_OBSERVED`, and the other status tokens.
-- Point enforcement questions to Phantom Engine docs. Do not write those docs from this tree.
+- Phantom Engine is in development. Do not write Phantom Engine setup from this tree.
 - Do not document SQLite, a UI, a stable schema, or PKG-02 as present. Coverage, new-destination, and export commands are in published npm CLI 0.3.27 and are described in the user manual. 0.3.24 does not include them.
 - Do not use Sight Loop as the product name. A stored `workflow` string `sight_loop` is leftover.
 - Examples marked illustrative are not transcripts.

@@ -34,7 +34,7 @@ npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-
 
 ### `@vantio/optics-mcp` 0.1.2
 
-npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-08-23T01:07:59.870Z`. License MIT. Node.js `>=18.3.0`. The source version matches 0.1.2. It reads local run logs and does not enforce.
+npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-08-23T01:07:59.870Z`. License MIT. Node.js `>=18.3.0`. The source version matches 0.1.2. It reads local run logs.
 
 ### `vantio-agent-sdk` 3.1.1
 

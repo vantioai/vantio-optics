@@ -124,4 +124,4 @@ Run logs written by v3 use `schema_version` 2. The CLI does not migrate old file
 
 ## Names that are not free Optics
 
-`fetch_policy`, `redact_pii`, and `report_anomaly` are exported by the package. They belong to a separately provisioned control plane. This manual does not document them. Free Optics does not require them, and Optics does not enforce policy.
+`fetch_policy`, `redact_pii`, and `report_anomaly` are exported by the package. They belong to a separately provisioned control plane. This manual does not document them. Free Optics does not require them, and Optics does not apply policy.

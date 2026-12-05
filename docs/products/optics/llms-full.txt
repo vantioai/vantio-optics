@@ -16,7 +16,7 @@ Manual version 1. Audience: public. Contract: `unstable-pre-1.0`.
 
 This folder is the public manual for **Vantio Optics**: free, local-first observability for supported AI traffic. Optics records destination, process, size, and timing metadata. Prompts and completions are absent from Optics records.
 
-Enforcement is Phantom Engine. This manual does not document Phantom Engine installation or policy.
+Phantom Engine is in development. This manual does not document Phantom Engine setup.
 
 ## Version this manual is matched to
 
@@ -134,7 +134,7 @@ No PDF is produced with this manual. This repository has no documentation render
 
 ## Public-safety notes for review
 
-- Optics records supported calls. A path with no record was not observed. It was not blocked by Optics.
+- Optics records calls it wrapped. A path with no record was not observed.
 - Published Python 3.1.1 and 3.1.2 and CLI 0.3.24 through 0.3.27 stay silent unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps the ping off. Python 3.0.14, an older pin, sends from `shield()` unless one of those two overrides is set. See [TELEMETRY.md](TELEMETRY.md).
 - Any sentence about the telemetry field `hosts` means customer LLM endpoint hostnames. See [TELEMETRY.md](TELEMETRY.md).
 - Published Python run files still contain the string `sight_loop` in `workflow`. That string is leftover storage. It is not the product name. The product name is Vantio Optics.
@@ -150,7 +150,7 @@ Manual version 1. Product name: **Vantio Optics**.
 
 Optics is free, local-first observability for supported AI traffic. It records that a wrapped process called a destination, when, and how large the exchange was. Prompts and completions are absent from the record.
 
-Optics observes. Phantom Engine is the separate product that enforces. This manual stops at Optics.
+Optics observes. Phantom Engine is in development. This manual covers Optics.
 
 The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`, the same as this source tree. See [VERSION-METADATA.json](VERSION-METADATA.json).
 
@@ -158,7 +158,7 @@ The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agen
 
 **First-time developer.** Install the CLI, run `vantio demo`, then prefix the agent with `vantio run`. [QUICKSTART.md](QUICKSTART.md).
 
-**Security reviewer.** Read [PRIVACY-AND-SECURITY.md](PRIVACY-AND-SECURITY.md), [TELEMETRY.md](TELEMETRY.md), and [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) before you write a control statement. A missing row is not a block.
+**Reviewer.** Read [PRIVACY-AND-SECURITY.md](PRIVACY-AND-SECURITY.md), [TELEMETRY.md](TELEMETRY.md), and [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) before you write a control statement. A missing row was not observed.
 
 **Support.** Start with `vantio --version` and the Python version print in [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Status tokens are in [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
@@ -250,7 +250,7 @@ CLI 0.3.24 through 0.3.27 does not send the ping unless `VANTIO_TELEMETRY=1`. Pu
 
 ## Read-only MCP
 
-`@vantio/optics-mcp@0.1.2` lists and renders local logs over the Model Context Protocol. It does not block or redact. Its tools are `optics_list_runs`, `optics_get_run`, `optics_prove`, `optics_discover_local`, `optics_explain`, and `optics_upgrade_path`. The last tool points at Phantom Engine. This manual does not document Phantom Engine.
+`@vantio/optics-mcp@0.1.2` lists and renders local logs over the Model Context Protocol. Its tools are `optics_list_runs`, `optics_get_run`, `optics_prove`, `optics_discover_local`, `optics_explain`, and `optics_upgrade_path`. The last tool names Phantom Engine, which is in development. This manual does not document Phantom Engine.
 
 The MCP reader follows `VANTIO_HOME`. `vantio discover`, `search`, `tail`, `diff`, and `prove` read `~/.vantio` only. `vantio coverage`, `vantio destinations`, and `vantio export` read both, and they keep the allowlist and seen-destination file under `VANTIO_HOME` when that variable is set.
 
@@ -360,7 +360,7 @@ Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 
 A supported call shows action `OBSERVED` in a free Optics run. Display lines separate **Optics status** from **Application outcome**. Optics status `Successful` means the record exists. Application outcome comes from the HTTP status. See [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
-A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence is not protection. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
+A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence means the call was not observed. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
 ## Next
 
@@ -440,7 +440,7 @@ This package does not write `~/.vantio/runs`. Recording for Node is the CLI inte
 | --- | --- |
 | Package | `@vantio/optics-mcp` |
 | Public version | `0.1.2` |
-| Role | Read local run logs. No enforcement tools. |
+| Role | Read local run logs. |
 
 ```bash
 # Example status: illustrative
@@ -505,7 +505,7 @@ Inside the wrapped Node process the interceptor patches:
 - bytes after `undici.upgrade` / CONNECT
 - `child_process` spawn/exec of `curl`, `wget`, `httpie`, and `aria2c`, including `env` / `timeout` / `nice` prefixes, `curl -K` `url=`, `curl -F` size from stat, `wget -i` URL lists, and stdin size when stdin is a file
 
-Browsers stay outside this wrap. A library that opens a socket from a native addon, or a child that drops `NODE_OPTIONS`, is outside the wrap. Those calls are not observed. Optics does not block them.
+Browsers stay outside this wrap. A library that opens a socket from a native addon, or a child that drops `NODE_OPTIONS`, is outside the wrap. Those calls are not observed.
 
 In-scope hosts: [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
@@ -691,7 +691,7 @@ Run logs written by v3 use `schema_version` 2. The CLI does not migrate old file
 
 ## Names that are not free Optics
 
-`fetch_policy`, `redact_pii`, and `report_anomaly` are exported by the package. They belong to a separately provisioned control plane. This manual does not document them. Free Optics does not require them, and Optics does not enforce policy.
+`fetch_policy`, `redact_pii`, and `report_anomaly` are exported by the package. They belong to a separately provisioned control plane. This manual does not document them. Free Optics does not require them, and Optics does not apply policy.
 
 ========================================================================
 FILE: SUPPORTED-PATHS.md
@@ -699,9 +699,9 @@ FILE: SUPPORTED-PATHS.md
 
 # Supported paths
 
-A path is supported when a wrapped process records it. Anything else produces no Optics row. No row means not observed. It does not mean Optics blocked the call, allowed it, or made it safe.
+A path is supported when a wrapped process records it. Anything else produces no Optics row. No row means not observed.
 
-Phantom Engine is the product that enforces on enrolled Linux systems. This page does not describe Phantom Engine coverage.
+Phantom Engine is in development. This page does not describe Phantom Engine coverage.
 
 ## When a process is wrapped
 
@@ -751,7 +751,7 @@ Also in scope:
 - Ollama on `localhost`, `127.0.0.1`, or `::1` port `11434`.
 - Hosts you add with `VANTIO_EXTRA_LLM_HOSTS` (comma-separated).
 
-`vantio status` reports whether seven Node provider packages resolve from the current working directory: `openai`, `@anthropic-ai/sdk`, `@google/genai`, `@google/generative-ai`, `cohere-ai`, `groq-sdk`, `@mistralai/mistralai`. `UNSUPPORTED` there means that package did not resolve. It does not mean the host catalog excluded the provider, and it does not mean traffic is blocked.
+`vantio status` reports whether seven Node provider packages resolve from the current working directory: `openai`, `@anthropic-ai/sdk`, `@google/genai`, `@google/generative-ai`, `cohere-ai`, `groq-sdk`, `@mistralai/mistralai`. `UNSUPPORTED` there means that package did not resolve. It does not mean the host catalog excluded the provider.
 
 ## Provider label
 
@@ -761,7 +761,7 @@ Published Python 3.0.14 writes `provider` `"other"` for the hooks in this tree. 
 
 ## Paths that stay unobserved
 
-These do not get an Optics record. Optics does not describe them as protected:
+These do not get an Optics record:
 
 - Browser pages and browser extensions
 - A process not started with `vantio run` or Python `shield()`
@@ -777,7 +777,7 @@ Redirects are recorded only when the follow-up request is itself in scope. Optic
 
 ## Checking a claim of coverage
 
-Run the agent under the wrapper, then `vantio search` or `vantio tail` for that trace id. A row with `action` `OBSERVED` is a record of that call. No row is `NOT_OBSERVED` for that call. Do not upgrade either result into an enforcement result.
+Run the agent under the wrapper, then `vantio search` or `vantio tail` for that trace id. A row with `action` `OBSERVED` is a record of that call. No row is `NOT_OBSERVED` for that call. Do not read either result as a decision about the call.
 
 ========================================================================
 FILE: RECORD-REFERENCE.md
@@ -950,7 +950,7 @@ CLI 0.3.24 through 0.3.27 prints two different ideas. `bin/optics-cx.cjs`, which
 | `APPLICATION_ERROR` | Application error | Application outcome for HTTP 400–599. |
 | `OPTICS_ERROR` | Optics error | CLI `--json` when the child dies on a signal. Also `vantio status` when local data or a run file cannot be read. |
 | `PARTIAL` | Partial | Application rollup when the calls in one run do not share one application status. |
-| `UNKNOWN` | (no separate CLI human label) | Keep this token if you already have it from an older file or a reviewer note. Do not relabel it as success or as a block. |
+| `UNKNOWN` | (no separate CLI human label) | Keep this token if you already have it from an older file or a reviewer note. Do not relabel it as success. |
 
 JSON values are the tokens. Human words are labels. Unpublished Python 3.1.0 source uses more specific customer sentences ("Provider authentication failed", and similar). CLI 0.3.24 was not updated to those sentences. On 0.3.24 the human application label stays "Application error", "Successful", "Unavailable", "Partial", or "Not observed".
 
@@ -993,11 +993,11 @@ Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the cl
 
 ## What the tokens exclude
 
-`SUCCESS` is not an allow decision. `APPLICATION_ERROR` is not an Optics block. `NOT_OBSERVED` is not proof the call was prevented. `OPTICS_ERROR` on a signal means the CLI parent saw a signal; it does not repair a missing run file.
+`SUCCESS` is not an allow decision. `APPLICATION_ERROR` is an application outcome. `NOT_OBSERVED` means there is no record of the call. `OPTICS_ERROR` on a signal means the CLI parent saw a signal; it does not repair a missing run file.
 
 There is no stored lifecycle of `COMPLETE`, `INTERRUPTED`, `ABANDONED`, or `RECOVERED`.
 
-Enforcement actions (`BLOCKED_HOST`, `REDACTED`, and similar) can appear in files produced when a control-plane key was loaded. That path is not free Optics. This manual does not document how to turn it on. If you see those actions, you are outside the free observe description, and you should treat them as control-plane records rather than as Optics protection claims.
+`BLOCKED_HOST`, `REDACTED`, and similar tokens can appear in files produced when a control-plane key was loaded. That path is not free Optics. This manual does not document how to turn it on. If you see those tokens, you are outside the free observe description. Treat them as control-plane records. Phantom Engine is in development.
 
 ========================================================================
 FILE: PRIVACY-AND-SECURITY.md
@@ -1040,7 +1040,7 @@ Exception text on the unpublished 3.1.0 transport classifier is reduced to a fix
 
 ## Redaction
 
-Free mode does not rewrite request bodies. A `redactions` count on a Node free-mode call stays zero. Body rewrite and blocking run only when a non-public control plane and API key are loaded inside the process. That mode is not free Optics, and this manual does not document it. Optics itself does not redact and does not block.
+Free mode does not rewrite request bodies. A `redactions` count on a Node free-mode call stays zero. A non-public control plane and API key loaded inside the process is not free Optics, and this manual does not document it. Optics itself does not rewrite the request.
 
 `redact_pii` in the Python and Node SDKs is a library function for a control-plane policy. It is not the free Optics recorder. This manual does not document it.
 
@@ -1079,7 +1079,7 @@ Short form: CLI 0.3.24 through 0.3.27 does not send unless `VANTIO_TELEMETRY=1`.
 
 ## Control plane
 
-If the environment already has `VANTIO_API_KEY` and `VANTIO_INGEST_URL` pointing at a host other than the public site, the process can load policy. The public host does not receive that key for configuration. This manual does not document the policy client. Do not describe those branches as free Optics features, and do not describe unobserved traffic as enforced.
+If the environment already has `VANTIO_API_KEY` and `VANTIO_INGEST_URL` pointing at a host other than the public site, the process can load policy. The public host does not receive that key for configuration. This manual does not document the policy client. Do not describe those branches as free Optics features, and do not describe unobserved traffic as a recorded call.
 
 ========================================================================
 FILE: TELEMETRY.md
@@ -1166,7 +1166,7 @@ The ping does not include prompts, completions, request or response bodies, API 
 
 ## What telemetry is not
 
-A successful ping does not prove a run log was written. A missing ping does not prove a call was blocked. `vantio status` reports posture only.
+A successful ping does not prove a run log was written. A missing ping does not prove the local log has no record. `vantio status` reports posture only.
 
 Setting `VANTIO_INGEST_URL` changes the ping's base URL when a ping is sent. On the CLI, a `VANTIO_INGEST_URL` that points at the public host does not turn on policy loading. Policy loading is outside this manual. See [PRIVACY-AND-SECURITY.md](PRIVACY-AND-SECURITY.md).
 
@@ -1204,11 +1204,11 @@ Expect CLI `0.3.27`. Expect Python `3.0.14` on a PyPI install. Python `3.1.0` me
 
 Confirm the client is in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md). Then confirm the hostname. Then confirm the process was the wrapped one (`trace_id` printed on stderr at `vantio run` start: `run trace_id=…`).
 
-Browser traffic, a second language runtime, and a subprocess that drops the wrapper will not appear. Say `NOT_OBSERVED`. Do not say the call was blocked.
+Browser traffic, a second language runtime, and a subprocess that drops the wrapper will not appear. Say `NOT_OBSERVED`.
 
 ## Commands exit 1 on a bad file
 
-`vantio search`, `vantio discover`, and `vantio prove --list` exit 1 when a `.json` file in the reader directory is unreadable or is not valid JSON. One corrupt file blocks those commands. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`. The MCP reader skips corrupt files. The same directory does not have one error policy.
+`vantio search`, `vantio discover`, and `vantio prove --list` exit 1 when a `.json` file in the reader directory is unreadable or is not valid JSON. One corrupt file makes those commands exit 1. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`. The MCP reader skips corrupt files. The same directory does not have one error policy.
 
 Move the bad file aside, or fix the JSON, and retry. Optics does not rebuild an empty store for you.
 
@@ -1374,10 +1374,10 @@ This page lists what Optics does not do, and the gaps that are easy to over-read
 
 | Item | State |
 | --- | --- |
-| Enforcement, blocking, redaction, spend caps | Phantom Engine. Free Optics records `OBSERVED` and does not apply those controls. |
+| Refusing a call, rewriting a payload, spend caps | Phantom Engine is in development. Free Optics records `OBSERVED`. |
 | SQLite or any other database | Absent. One JSON file per trace id. |
 | `vantio ui`, `vantio doctor`, a resident daemon | Absent. |
-| New-destination flag | `vantio destinations` in this source tree flags the first connection from a program to a destination that is not on the allowlist. It does not stop the call and it does not page a person. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
+| New-destination flag | `vantio destinations` in this source tree flags the first connection from a program to a destination that is not on the allowlist. It leaves the call as the program sent it and it does not page a person. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
 | OTLP export | `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary gRPC over HTTP/2. Optics does not start a collector. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
 | Stable schema | Absent. Contract is `unstable-pre-1.0`. |
 | PKG-02 and any shared record vocabulary included as a runtime | Future work. Not in the CLI or the published SDK. |
@@ -1391,7 +1391,7 @@ This page lists what Optics does not do, and the gaps that are easy to over-read
 | Windows ACL | Not set. Unix modes `0700` / `0600` only, and only when the writer creates the path. |
 | Fleet inventory | `discover` and `vantio coverage` read records on this system. They do not connect to other machines. |
 
-Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved. They are not protected by Optics.
+Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved.
 
 ## Record gaps
 
@@ -1461,11 +1461,11 @@ Do not invent `vantio ui`, `vantio doctor`, a daemon, a prune command, or an imp
 
 Optics observes supported calls and writes local metadata. Say that.
 
-Enforcement, blocking, redaction, and spend caps are Phantom Engine. Point to Phantom Engine documentation for those. Do not claim Optics blocks, redacts, or caps spend. Do not document Phantom Engine setup in this tree.
+Phantom Engine is in development. Do not say Optics refuses a call, rewrites a payload, or caps spend. Do not document Phantom Engine setup in this tree.
 
 ## Coverage
 
-A missing record means the call was not observed. It does not mean the call was blocked, allowed, or safe. Do not infer coverage for browsers, unwrapped processes, or hosts outside the catalog. Use [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
+A missing record means the call was not observed. Do not infer coverage for browsers, unwrapped processes, or hosts outside the catalog. Use [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
 Preserve these tokens when they are the product's status. Do not paraphrase them into a different outcome:
 
@@ -1544,7 +1544,7 @@ When a later manual version is cut, it should name the registry versions it was 
 
 The product name in this manual is Vantio Optics. Older package summaries contain the phrase Sight Loop. Published Python run files still store `workflow` `sight_loop`. Support should recognize the string and should not use it as the name of the product.
 
-Gate is an internal name for enforcement functions inside Phantom Engine. It is not a current standalone public SKU. This manual does not document it as something to install.
+Gate is an internal name. Phantom Engine is in development. Gate is not a current standalone public SKU. This manual does not document it as something to install.
 
 ========================================================================
 FILE: VERSION-METADATA.json

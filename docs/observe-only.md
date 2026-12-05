@@ -1,12 +1,12 @@
-# Observe only — no enforce
+# Observe only
 
-**Vantio Optics** (Free) is the **Observe** plane. It sees LLM egress metadata; it never says **no** on its own.
+**Vantio Optics** records LLM egress metadata and keeps that record on the machine.
 
-This doc is the Free-tier fence: what Optics does, what it explicitly does not do, and where Phantom Engine and Enterprise sit.
+This doc is the fence: what Optics records, and what this repository does not ship. Phantom Engine is in development.
 
 ---
 
-## What Optics does (Free)
+## What Optics does
 
 | Capability | Optics |
 |------------|:------:|
@@ -22,54 +22,29 @@ This doc is the Free-tier fence: what Optics does, what it explicitly does not d
 **Privacy posture:**
 
 - Does **not** capture prompts or completions by default
-- Does **not** block, redact, or enforce policy alone
-- Free-tier events are labelled **`OBSERVED`** — not `ALLOWED`, `BLOCKED`, or `REDACTED`
+- Records the call and leaves the call as the program sent it
+- Free-tier events are labelled **`OBSERVED`**
 - CLI display separates **Optics status** from **Application outcome**. A provider HTTP code is the application outcome. See [Optics to OpenTelemetry](./optics-otel-mapping.md).
 
 ---
 
-## What Optics does not do → Phantom Engine Enforce
+## Phantom Engine
 
-If it can **change or block** behavior in production, it is **not** Free:
+Phantom Engine is in development. This repository does not document its setup.
 
-| Out of scope for Optics | Product |
-|-------------------------|---------|
-| Block by hostname | **Vantio Phantom Engine** (Enforce) |
-| PII redaction | Phantom Engine (Enforce) |
-| Spend / size caps | Phantom Engine (Enforce) |
-| Dry-run → hard enforce | Phantom Engine (Enforce) |
-| Policy-as-code publish / rollout | Phantom Engine (Enforce) |
-| Blocking CI gates | Phantom Engine |
+Paths this repository does not record:
 
-**Fence:** if it can say **no** in production → **Vantio Phantom Engine**.
-
-Phantom Engine Enforce workflow: **Rules that stick** — author policy, dry-run, enforce, ledger. Applies where the agent is wired; does not close raw sockets or SDK omission on its own.
-
-> **Note on Gate:** Gate is the internal name for the Enforce function set inside Phantom Engine. The
-> `@vantio/gate-mcp` package provides a legacy/compat dry-run evaluation tool. Gate is not a
-> current standalone public SKU.
+| Out of scope for this repository | Note |
+|----------------------------------|------|
+| TLS observe on enrolled Linux systems | Phantom Engine is in development. |
+| A process seen on the machine with no app record | Phantom Engine is in development. |
+| Fork inheritance on enrolled Linux systems | Phantom Engine is in development. |
+| CIDR / enrolled-cgroup egress policy | Phantom Engine is in development. |
+| Append-oriented audit ledger | Not in this repository. |
 
 ---
 
-## What Optics does not cover → Vantio Phantom Engine (Contact Vantio)
-
-If you need protection on machines you own when a process skips the app wrap:
-
-| Out of scope for Optics alone | Product |
-|-------------------------------|---------|
-| TLS observe on enrolled Linux systems | **Vantio Phantom Engine** |
-| Rogue Reconciliation (seen on the Linux system, no app record) | Phantom Engine |
-| Fork inheritance on enrolled Linux systems | Phantom Engine |
-| CIDR / enrolled-cgroup egress policy | Phantom Engine |
-| Append-oriented audit ledger (Enterprise) | Vantio Enterprise |
-
-**Fence:** Phantom Engine protects Linux systems you enroll — Observe, Enforce, and Control together, one purchase. It does not claim coverage for AI that never runs on that system.
-
-Enterprise workflow: **Rogue Reconciliation** — correlate app and Linux system evidence when they diverge.
-
----
-
-## Honest gap (by design)
+## Honest gap
 
 Optics intercepts via Node `fetch`, `undici.fetch`, `undici.request`, `undici.stream` / `pipeline` / `dispatch` / `connect` / `upgrade`, and `http`/`https` (`vantio run`) or Python `shield()` (urllib; requests/httpx/aiohttp when installed). Those paths **can be skipped**:
 
@@ -78,27 +53,22 @@ Optics intercepts via Node `fetch`, `undici.fetch`, `undici.request`, `undici.st
 - Runtimes without instrumentation
 - Browser paths
 
-**This is not a bug.** Ungoverned paths stay silent:
+**This is not a bug.** Paths outside the wrap are absent from the record.
 
-```
-Vantio Optics (see)  →  Vantio Phantom Engine (rules you set + machines you own)
-```
-
-Use `vantio discover --local` to inspect what Optics actually saw. The gap between that and full org coverage is named, not hidden.
+Use `vantio discover --local` to inspect what Optics actually saw.
 
 ---
 
 ## Quick reference
 
 ```bash
-# Optics — observe only, no key required
+# Optics — local record, no key required
 vantio run node agent.js
 vantio prove
 vantio discover --local
-
-# Phantom Engine — Linux system install (not in this repo)
-# See vantio-phantom-engine
 ```
+
+Phantom Engine is in development.
 
 ---
 

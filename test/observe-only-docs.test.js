@@ -95,6 +95,31 @@ function checkDirectoryVersionSentence(readme, version) {
   return { ok: true, errors: [] };
 }
 
+function checkTagline(line) {
+  const errors = [];
+  if (line !== "**Local records of AI calls.**") {
+    errors.push("tagline is not the observe-only sentence");
+  }
+  if (/security|enforce|enforcement|protect|protection/i.test(line)) {
+    errors.push("tagline makes a security, enforcement, or protection claim");
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function checkOpeningRecord(line) {
+  const errors = [];
+  if (!line.includes("Optics records destination, process, size, and timing.")) {
+    errors.push("opening does not say what Optics records");
+  }
+  if (!line.endsWith("Phantom Engine is in development.")) {
+    errors.push("opening does not say Phantom Engine is in development");
+  }
+  if (/enforce|phantom-engine|supported calls/i.test(line)) {
+    errors.push("opening keeps enforcement wording, a phantom-engine link, or supported calls");
+  }
+  return { ok: errors.length === 0, errors };
+}
+
 function pyprojectVersion() {
   const match = read("packages/vantio-agent-sdk-py/pyproject.toml").match(
     /^version = "([^"]+)"/m,
@@ -102,6 +127,31 @@ function pyprojectVersion() {
   assert.ok(match, "pyproject version");
   return match[1];
 }
+
+test("root README line 3 tagline is observe-only", () => {
+  const line = read("README.md").split("\n")[2];
+  const result = checkTagline(line);
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+test("negative: a security tagline fails the line 3 check", () => {
+  const result = checkTagline("**Linux security for AI.**");
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /security/);
+});
+
+test("root README line 7 says Phantom Engine is in development", () => {
+  const line = read("README.md").split("\n")[6];
+  const result = checkOpeningRecord(line);
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+test("negative: enforcement wording and a phantom-engine link fail the line 7 check", () => {
+  const bad = "Optics records destination, process, size, and timing for supported calls. When you need enforcement on Linux systems you enroll, pair Optics with [Phantom Engine](https://vantio.ai/phantom-engine).";
+  const result = checkOpeningRecord(bad);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /enforcement wording|phantom-engine|supported calls/);
+});
 
 test("root README Phantom Engine block records and links only this repo and the CLI", () => {
   const result = checkPhantomBlock(phantomEngineBlock(read("README.md")));

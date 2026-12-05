@@ -6,10 +6,10 @@ This page lists what Optics does not do, and the gaps that are easy to over-read
 
 | Item | State |
 | --- | --- |
-| Enforcement, blocking, redaction, spend caps | Phantom Engine. Free Optics records `OBSERVED` and does not apply those controls. |
+| Refusing a call, rewriting a payload, spend caps | Phantom Engine is in development. Free Optics records `OBSERVED`. |
 | SQLite or any other database | Absent. One JSON file per trace id. |
 | `vantio ui`, `vantio doctor`, a resident daemon | Absent. |
-| New-destination flag | `vantio destinations` in this source tree flags the first connection from a program to a destination that is not on the allowlist. It does not stop the call and it does not page a person. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
+| New-destination flag | `vantio destinations` in this source tree flags the first connection from a program to a destination that is not on the allowlist. It leaves the call as the program sent it and it does not page a person. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
 | OTLP export | `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary gRPC over HTTP/2. Optics does not start a collector. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
 | Stable schema | Absent. Contract is `unstable-pre-1.0`. |
 | PKG-02 and any shared record vocabulary included as a runtime | Future work. Not in the CLI or the published SDK. |
@@ -23,7 +23,7 @@ This page lists what Optics does not do, and the gaps that are easy to over-read
 | Windows ACL | Not set. Unix modes `0700` / `0600` only, and only when the writer creates the path. |
 | Fleet inventory | `discover` and `vantio coverage` read records on this system. They do not connect to other machines. |
 
-Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved. They are not protected by Optics.
+Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved.
 
 ## Record gaps
 

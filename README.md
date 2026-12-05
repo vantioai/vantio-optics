@@ -1,10 +1,10 @@
 # Vantio Optics
 
-**Linux security for AI.**
+**Local records of AI calls.**
 
 See what AI is doing on your Linux systems. That includes your own AI acting on its own or in swarms, and outside AI with malicious intent coming in.
 
-Optics records destination, process, size, and timing for supported calls. Prompts and completions are not stored. Optics does not block, redact, or enforce. When you need enforcement on Linux systems you enroll, pair Optics with [Phantom Engine](https://vantio.ai/phantom-engine).
+Optics records destination, process, size, and timing. Prompts and completions are not stored. Phantom Engine is in development.
 
 Free Optics needs no account and no API key.
 
@@ -46,7 +46,7 @@ vantio run python agent.py
 
 Without `vantio-agent-sdk` on that interpreter, `vantio run python` does not intercept. You can also call `shield()` from the Python package. The Node package `@vantio/agent-sdk` provides a trace helper. It does not write `~/.vantio/runs`. Node records come from `vantio run`.
 
-`@vantio/optics-mcp` reads local run logs. It has no enforcement tools.
+`@vantio/optics-mcp` reads local run logs.
 
 The editor extension in `extensions/vantio-optics` wraps the same CLI commands. It is not an npm package.
 
@@ -69,7 +69,6 @@ Optics records. It does not enroll a system and does not apply policy. A call Op
 - [vantio.ai](https://vantio.ai)
 - [vantio.ai/optics](https://vantio.ai/optics)
 - [vantio.ai/docs](https://vantio.ai/docs)
-- [Phantom Engine](https://vantio.ai/phantom-engine)
 
 ## License
 

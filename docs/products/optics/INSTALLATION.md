@@ -66,7 +66,7 @@ This package does not write `~/.vantio/runs`. Recording for Node is the CLI inte
 | --- | --- |
 | Package | `@vantio/optics-mcp` |
 | Public version | `0.1.2` |
-| Role | Read local run logs. No enforcement tools. |
+| Role | Read local run logs. |
 
 ```bash
 # Example status: illustrative

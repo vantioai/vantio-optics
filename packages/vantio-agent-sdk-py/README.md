@@ -1,8 +1,8 @@
 # vantio-agent-sdk · Vantio Optics (Python)
 
-**Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics does not block, redact, or cap spend on its own.
+This package is **Vantio Optics** for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free.
 
-Optics helps you see. [Phantom Engine](https://vantio.ai/phantom) is runtime protection on enrolled Linux — Observe, Enforce, and Control in one purchase. Contact Vantio. [Enterprise](https://vantio.ai/enterprise) adds governance when you need proof and process on top. Contact Vantio. Continuous Assurance is how the suite stays true after install; it is not a separate product.
+Phantom Engine is in development.
 
 > **Optics** (Free) · **Phantom Engine** (Contact Vantio) · **Enterprise** (Contact Vantio)
 
@@ -38,7 +38,7 @@ Each recorded call keeps two machine fields and three customer lines:
 
 `APPLICATION_ERROR` stays the machine category for an unsuccessful provider response. The customer line is the observed outcome for that status, not a generic error label. The run log names the headings in `status_labels` and sets `schema_status` to `unstable-pre-1.0`. Mixed machine outcomes in one run are `PARTIAL`. The summary line for that run is `Partial`.
 
-When the hostname is in the supported provider catalog, the record names that provider and the destination, and transport lines say Provider. Any other host, including an extra host, is an upstream service: the response heading is Upstream response, and transport lines say Upstream service (for example `Upstream service could not be resolved`, `Connection to upstream service failed`, `Secure connection to upstream service failed`, `Upstream request timed out`). HTTP status lines still name the observed result, such as `Provider authentication failed` for HTTP 401. Optics does not block, reject, or enforce the provider result.
+When the hostname is in the supported provider catalog, the record names that provider and the destination, and transport lines say Provider. Any other host, including an extra host, is an upstream service: the response heading is Upstream response, and transport lines say Upstream service (for example `Upstream service could not be resolved`, `Connection to upstream service failed`, `Secure connection to upstream service failed`, `Upstream request timed out`). HTTP status lines still name the observed result, such as `Provider authentication failed` for HTTP 401. The record leaves the provider result as the program received it.
 
 `http.client` and `pycurl` still do not store an HTTP status on the success path. That outcome stays `UNAVAILABLE`, with the line `Provider outcome unavailable` and the response `No HTTP response`.
 
@@ -120,12 +120,10 @@ import os
 
 policy = fetch_policy(os.environ["VANTIO_API_KEY"])
 
-# Check enforcement flags
-if policy.enforce:
-    if "api.openai.com" in policy.blocked_hosts:
-        raise RuntimeError("OpenAI is blocked by policy")
+# `policy.enforce` and `policy.blocked_hosts` are field names on the object.
+# Phantom Engine is in development. This package records; it does not apply those fields.
 
-# Use with redact_pii for SDK-side PII scrubbing
+# Use with redact_pii for local text rewriting
 if policy.pii_redact:
     result = redact_pii(user_input, policy.pii_types)
     prompt = result.text   # PII scrubbed before the LLM call
@@ -135,11 +133,11 @@ if policy.pii_redact:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `enforce` | `bool` | Master switch — when `False`, calls are observed but never blocked/redacted |
+| `enforce` | `bool` | Field name on the returned object. Phantom Engine is in development. |
 | `pii_redact` | `bool` | Whether to redact PII from requests |
 | `pii_types` | `list[str]` | PII categories to redact (`"ssn"`, `"email"`, `"credit_card"`, `"phone"`) |
 | `allowed_hosts` | `list[str]` | Allow-list of LLM hosts; empty = all known hosts allowed |
-| `blocked_hosts` | `list[str]` | Deny-list of LLM hosts |
+| `blocked_hosts` | `list[str]` | Field name on the returned object. |
 | `max_request_bytes` | `int` | Hard cap on outbound request size; `0` = no limit |
 | `spend_cap_usd` | `float` | Soft USD spend cap; `0` = no cap |
 

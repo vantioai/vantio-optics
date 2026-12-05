@@ -79,6 +79,6 @@ The ping does not include prompts, completions, request or response bodies, API 
 
 ## What telemetry is not
 
-A successful ping does not prove a run log was written. A missing ping does not prove a call was blocked. `vantio status` reports posture only.
+A successful ping does not prove a run log was written. A missing ping does not prove the local log has no record. `vantio status` reports posture only.
 
 Setting `VANTIO_INGEST_URL` changes the ping's base URL when a ping is sent. On the CLI, a `VANTIO_INGEST_URL` that points at the public host does not turn on policy loading. Policy loading is outside this manual. See [PRIVACY-AND-SECURITY.md](PRIVACY-AND-SECURITY.md).
