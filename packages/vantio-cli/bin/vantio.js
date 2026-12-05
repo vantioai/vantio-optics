@@ -1697,12 +1697,11 @@ async function diffCommand(args) {
 const DEMO_DURATION_MS = 0;
 const DEMO_HOST = "optics-demo.invalid";
 
-// VAN-516: a demo run is not real history. A log written by `vantio demo`
-// carries demo: true. A demo log from an older CLI has no marker, so it is
-// known by its program name and its one demo host.
+// VAN-516: a demo run is not real history. It is known by the program name
+// `vantio demo` writes and by its one demo host. `demo: true` alone does not
+// count: a local writer can set that flag on a real run.
 function isDemoRun(log) {
   if (!log || typeof log !== "object") return false;
-  if (log.demo === true) return true;
   if (log.program !== "vantio-demo" || !Array.isArray(log.calls) || log.calls.length === 0) return false;
   return log.calls.every((c) => c && c.hostname === DEMO_HOST);
 }
