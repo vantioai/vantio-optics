@@ -425,7 +425,7 @@ function runCommand(rest) {
   // the final record is written, so it cannot end this process before that.
   // From a terminal, Ctrl+C also reaches the child directly, so the child can
   // see that signal twice.
-  const forwardedSignals = ["SIGTERM", "SIGINT", "SIGHUP"];
+  const forwardedSignals = ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"];
   const forwarders = new Map();
   for (const name of forwardedSignals) {
     const handler = () => {
