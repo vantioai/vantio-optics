@@ -125,6 +125,26 @@ describe("VAN-516 demo runs and history", () => {
     assert.equal(body.demo_runs_skipped, 0);
   }));
 
+  test("negative: demo:true on a real run does not hide it", withHome("v516-flag-", async (home) => {
+    const log = realLog("0xrealflag1", "api.openai.com");
+    log.demo = true;
+    writeLog(home, "0xrealflag1", log);
+    const body = JSON.parse((await runCli(["discover", "--json"], home)).stdout);
+    assert.deepEqual(body.hosts.map((h) => h.host), ["api.openai.com"]);
+    assert.equal(body.demo_runs_skipped, 0);
+  }));
+
+  test("mutation: demo:true hides a run only for the demo program and the demo host", withHome("v516-mut-", async (home) => {
+    const log = realLog("0xdemomut01", DEMO_HOST);
+    log.program = "vantio-demo";
+    log.demo = true;
+    log.calls[0].bytes = 0;
+    writeLog(home, "0xdemomut01", log);
+    const body = JSON.parse((await runCli(["discover", "--json"], home)).stdout);
+    assert.deepEqual(body.hosts, []);
+    assert.equal(body.demo_runs_skipped, 1);
+  }));
+
   test("negative: a program named vantio-demo that calls a real host is not treated as demo", withHome("v516-neg2-", async (home) => {
     const log = realLog("0xreal0003", "api.anthropic.com");
     log.program = "vantio-demo";
