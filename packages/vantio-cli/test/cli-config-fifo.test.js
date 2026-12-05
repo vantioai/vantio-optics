@@ -8,7 +8,11 @@ import { createServer } from "node:http";
 import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { formatCoverageText } = require("../bin/optics-features.cjs");
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const INTERCEPTOR_PATH = join(__dirname, "..", "bin", "interceptor.cjs");
@@ -727,11 +731,10 @@ test("a log from before option A: every reader gives the same total and shows no
   assert.equal(coverage.counts.connections, coverage.connections.length, "every connection is counted");
   assert.equal(coverage.counts.calls_without_host, 0);
   assert.ok(coverage.connections.every((c) => !("no_host" in c)));
-  const coverageText = cli(["coverage"]);
-  // This is a second process. Its live process table can differ from the JSON
-  // command above when another suite is running, so the count is not compared
-  // across the two invocations.
-  assert.match(coverageText, /Connections seen: \d+\n/);
+  // formatCoverageText is what `vantio coverage` writes. Apply it to this
+  // JSON snapshot so the line is checked against this count, not a second scan.
+  const coverageText = formatCoverageText(coverage);
+  assert.match(coverageText, new RegExp(`Connections seen: ${coverage.connections.length}\\n`));
   assert.ok(!coverageText.includes("no known host"));
   const events = cli(["export", "--jsonl=-"]).split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
     .filter((e) => e.kind === "observation");
