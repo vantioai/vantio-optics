@@ -2414,13 +2414,34 @@ def _stop_running_record() -> None:
         thread.join(timeout=2.0)
 
 
+def _schedule_flush(wait: float) -> None:
+    """One held-back write. The timer is started outside the write lock."""
+    global _run_flush
+    with _run_state_lock:
+        if _run_flush is not None:
+            return
+        timer = threading.Timer(wait, _flush_running)
+        timer.daemon = True
+        _run_flush = timer
+        timer.start()
+
+
 def _write_running() -> None:
     global _run_last_write
+    wait = 0.0
     with _run_write_lock:
         if _run_closed:
             return
-        _run_last_write = time.monotonic()
-        _write_run_log(running=True)
+        now = time.monotonic()
+        # The gap is checked under the same lock as the write. Two callers
+        # (a new host and a timer) cannot both pass it.
+        if _run_last_write != 0.0:
+            wait = _RUN_MIN_GAP_S - (now - _run_last_write)
+        if wait <= 0:
+            _run_last_write = now
+            _write_run_log(running=True)
+            return
+    _schedule_flush(wait)
 
 
 def _flush_running() -> None:
@@ -2432,7 +2453,6 @@ def _flush_running() -> None:
 
 def _note_running(rec: dict[str, Any]) -> None:
     """Write the running record now when a destination is new (at most 4 a second)."""
-    global _run_flush, _run_last_write
     try:
         if _run_closed:
             return
@@ -2440,17 +2460,6 @@ def _note_running(rec: dict[str, Any]) -> None:
         if not host or host in _run_hosts_seen:
             return
         _run_hosts_seen.add(host)
-        with _run_state_lock:
-            wait = _RUN_MIN_GAP_S - (time.monotonic() - _run_last_write)
-            if wait > 0:
-                # Written less than 250 ms ago: one write is held back until
-                # 250 ms have passed. More new hosts in the gap share it.
-                if _run_flush is None:
-                    _run_flush = threading.Timer(wait, _flush_running)
-                    _run_flush.daemon = True
-                    _run_flush.start()
-                return
-            _run_last_write = time.monotonic()
         _write_running()
     except Exception:
         return
