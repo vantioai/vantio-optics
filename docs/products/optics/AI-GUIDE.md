@@ -29,11 +29,11 @@ Do not invent `vantio ui`, `vantio doctor`, a daemon, a prune command, or an imp
 
 Optics observes supported calls and writes local metadata. Say that.
 
-Enforcement, blocking, redaction, and spend caps are Phantom Engine. Point to Phantom Engine documentation for those. Do not claim Optics blocks, redacts, or caps spend. Do not document Phantom Engine setup in this tree.
+Phantom Engine is in development. Do not say Optics refuses a call, rewrites a payload, or caps spend. Do not document Phantom Engine setup in this tree.
 
 ## Coverage
 
-A missing record means the call was not observed. It does not mean the call was blocked, allowed, or safe. Do not infer coverage for browsers, unwrapped processes, or hosts outside the catalog. Use [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
+A missing record means the call was not observed. Do not infer coverage for browsers, unwrapped processes, or hosts outside the catalog. Use [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
 Preserve these tokens when they are the product's status. Do not paraphrase them into a different outcome:
 

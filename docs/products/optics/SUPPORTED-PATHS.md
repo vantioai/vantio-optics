@@ -1,8 +1,8 @@
 # Supported paths
 
-A path is supported when a wrapped process records it. Anything else produces no Optics row. No row means not observed. It does not mean Optics blocked the call, allowed it, or made it safe.
+A path is supported when a wrapped process records it. Anything else produces no Optics row. No row means not observed.
 
-Phantom Engine is the product that enforces on enrolled Linux systems. This page does not describe Phantom Engine coverage.
+Phantom Engine is in development. This page does not describe Phantom Engine coverage.
 
 ## When a process is wrapped
 
@@ -52,7 +52,7 @@ Also in scope:
 - Ollama on `localhost`, `127.0.0.1`, or `::1` port `11434`.
 - Hosts you add with `VANTIO_EXTRA_LLM_HOSTS` (comma-separated).
 
-`vantio status` reports whether seven Node provider packages resolve from the current working directory: `openai`, `@anthropic-ai/sdk`, `@google/genai`, `@google/generative-ai`, `cohere-ai`, `groq-sdk`, `@mistralai/mistralai`. `UNSUPPORTED` there means that package did not resolve. It does not mean the host catalog excluded the provider, and it does not mean traffic is blocked.
+`vantio status` reports whether seven Node provider packages resolve from the current working directory: `openai`, `@anthropic-ai/sdk`, `@google/genai`, `@google/generative-ai`, `cohere-ai`, `groq-sdk`, `@mistralai/mistralai`. `UNSUPPORTED` there means that package did not resolve. It does not mean the host catalog excluded the provider.
 
 ## Provider label
 
@@ -62,7 +62,7 @@ Published Python 3.0.14 writes `provider` `"other"` for the hooks in this tree. 
 
 ## Paths that stay unobserved
 
-These do not get an Optics record. Optics does not describe them as protected:
+These do not get an Optics record:
 
 - Browser pages and browser extensions
 - A process not started with `vantio run` or Python `shield()`
@@ -78,4 +78,4 @@ Redirects are recorded only when the follow-up request is itself in scope. Optic
 
 ## Checking a claim of coverage
 
-Run the agent under the wrapper, then `vantio search` or `vantio tail` for that trace id. A row with `action` `OBSERVED` is a record of that call. No row is `NOT_OBSERVED` for that call. Do not upgrade either result into an enforcement result.
+Run the agent under the wrapper, then `vantio search` or `vantio tail` for that trace id. A row with `action` `OBSERVED` is a record of that call. No row is `NOT_OBSERVED` for that call. Do not read either result as a decision about the call.

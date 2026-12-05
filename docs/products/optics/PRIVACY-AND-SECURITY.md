@@ -35,7 +35,7 @@ Exception text on the unpublished 3.1.0 transport classifier is reduced to a fix
 
 ## Redaction
 
-Free mode does not rewrite request bodies. A `redactions` count on a Node free-mode call stays zero. Body rewrite and blocking run only when a non-public control plane and API key are loaded inside the process. That mode is not free Optics, and this manual does not document it. Optics itself does not redact and does not block.
+Free mode does not rewrite request bodies. A `redactions` count on a Node free-mode call stays zero. A non-public control plane and API key loaded inside the process is not free Optics, and this manual does not document it. Optics itself does not rewrite the request.
 
 `redact_pii` in the Python and Node SDKs is a library function for a control-plane policy. It is not the free Optics recorder. This manual does not document it.
 
@@ -74,4 +74,4 @@ Short form: CLI 0.3.24 through 0.3.27 does not send unless `VANTIO_TELEMETRY=1`.
 
 ## Control plane
 
-If the environment already has `VANTIO_API_KEY` and `VANTIO_INGEST_URL` pointing at a host other than the public site, the process can load policy. The public host does not receive that key for configuration. This manual does not document the policy client. Do not describe those branches as free Optics features, and do not describe unobserved traffic as enforced.
+If the environment already has `VANTIO_API_KEY` and `VANTIO_INGEST_URL` pointing at a host other than the public site, the process can load policy. The public host does not receive that key for configuration. This manual does not document the policy client. Do not describe those branches as free Optics features, and do not describe unobserved traffic as a recorded call.

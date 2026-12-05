@@ -2,7 +2,7 @@
 
 Observe-only **Vantio Optics** commands for VS Code. Thin wrappers over the Vantio CLI — prove what Optics saw, discover local LLM hosts, and surface the residual upgrade path.
 
-**Blind by design:** this extension does not block, redact, or enforce policy.
+This extension runs the same local CLI commands. Phantom Engine is in development.
 
 ## Commands
 
@@ -10,7 +10,7 @@ Observe-only **Vantio Optics** commands for VS Code. Thin wrappers over the Vant
 |---------|----------------|
 | **Vantio: Export Optics proof** | Runs `vantio prove --format=md` |
 | **Vantio: Discover local LLM hosts** | Runs `vantio discover --local` |
-| **Vantio: Show upgrade path** | Residual ladder beyond observe (honest cue, not enforce) |
+| **Vantio: Show upgrade path** | Prints that Phantom Engine is in development |
 
 ## Requirements
 

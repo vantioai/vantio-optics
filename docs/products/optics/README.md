@@ -4,20 +4,20 @@ Manual version 1. Audience: public. Contract: `unstable-pre-1.0`.
 
 This folder is the public manual for **Vantio Optics**: free, local-first observability for supported AI traffic. Optics records destination, process, size, and timing metadata. Prompts and completions are absent from Optics records.
 
-Enforcement is Phantom Engine. This manual does not document Phantom Engine installation or policy.
+Phantom Engine is in development. This manual does not document Phantom Engine setup.
 
-## Version this manual is matched to
+## Published releases these pages describe
 
-Checked against the public registries on 2026-10-21.
+Checked against the public registries. These pages do not claim this git tree matches those releases.
 
-| Package | What a fresh install returns | What this source tree contains |
-| --- | --- | --- |
-| `@vantio/cli` (npm) | **0.3.27** | **0.3.27**. `npm install -g @vantio/cli` installs 0.3.27 (npm latest on 2026-11-19). |
-| `vantio-agent-sdk` (PyPI) | **3.1.1** | **3.1.2**. `pip install vantio-agent-sdk` installs 3.1.1. |
-| `@vantio/agent-sdk` (npm) | **0.2.4** | **0.2.4**. This package does not write `~/.vantio/runs`. |
-| `@vantio/optics-mcp` (npm) | **0.1.2** | **0.1.2**. Read-only local log reader. |
+| Package | Published release these pages describe |
+| --- | --- |
+| `@vantio/cli` (npm) | **0.3.27**. `npm install -g @vantio/cli` installs 0.3.27 (npm latest on 2026-11-19). |
+| `vantio-agent-sdk` (PyPI) | **3.1.2**. `pip install vantio-agent-sdk` installs 3.1.2. |
+| `@vantio/agent-sdk` (npm) | **0.2.4**. This package does not write `~/.vantio/runs`. |
+| `@vantio/optics-mcp` (npm) | **0.1.2**. Read-only local log reader. |
 
-Published CLI behavior below was written against 0.3.24 unless a sentence names this source tree. The current npm release is 0.3.27, which adds `vantio coverage`, `vantio destinations`, and `vantio export`, and records HTTP status for Node `http`/`https`/`http2` calls. Published Python behavior for an unpinned install is 3.1.1. Pages that name Python 3.0.14 describe that older release, which is still on PyPI if you pin it. They are not what `pip install vantio-agent-sdk` returns. The 3.1.1 wheel's telemetry module matches this tree. `vantio/_http_observe.py` in this tree does not match that wheel.
+Published CLI behavior below was written against 0.3.24 unless a sentence names a later release. The npm release these pages describe is 0.3.27, which adds `vantio coverage`, `vantio destinations`, and `vantio export`, and records HTTP status for Node `http`/`https`/`http2` calls. Published Python behavior for an unpinned install is 3.1.2. Pages that name Python 3.0.14 describe that older release, which is still on PyPI if you pin it. They are not what `pip install vantio-agent-sdk` returns. These pages do not claim a wheel's files match this git tree.
 
 An earlier pass of this manual, dated 2026-09-27, recorded Python 3.0.14 as the PyPI release. That is no longer the latest release.
 
@@ -94,7 +94,7 @@ Full narrative: [USER-MANUAL.md](USER-MANUAL.md).
 
 Command blocks in the other pages are marked **illustrative** when they are the documented shape of a command, including `npm install -g` and calls to customer LLM providers. This pass did not send a prompt to a customer LLM endpoint.
 
-The following were executed locally on 2026-09-27 against `node packages/vantio-cli/bin/vantio.js` (package version 0.3.24) and, where noted, the PyPI wheel `vantio-agent-sdk==3.0.14`. That date is not the 2026-10-21 registry check. PyPI latest on 2026-10-21 is 3.1.1. These rows are a transcript of that older check:
+The following were executed locally on 2026-09-27 against `node packages/vantio-cli/bin/vantio.js` (package version 0.3.24) and, where noted, the PyPI wheel `vantio-agent-sdk==3.0.14`. That date is not the current registry check. The published Python release these pages describe is 3.1.2. These rows are a transcript of that older check:
 
 | Check | Result |
 | --- | --- |
@@ -122,8 +122,8 @@ No PDF is produced with this manual. This repository has no documentation render
 
 ## Public-safety notes for review
 
-- Optics records supported calls. A path with no record was not observed. It was not blocked by Optics.
-- Published Python 3.1.1 and 3.1.2 and CLI 0.3.24 through 0.3.27 stay silent unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps the ping off. Python 3.0.14, an older pin, sends from `shield()` unless one of those two overrides is set. See [TELEMETRY.md](TELEMETRY.md).
+- Optics records calls it wrapped. A path with no record was not observed.
+- Published Python 3.1.2 and CLI 0.3.24 through 0.3.27 stay silent unless `VANTIO_TELEMETRY=1`. 3.1.1 remains on PyPI if you pin it and uses the same opt-in gate. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps the ping off. Python 3.0.14, an older pin, sends from `shield()` unless one of those two overrides is set. See [TELEMETRY.md](TELEMETRY.md).
 - Any sentence about the telemetry field `hosts` means customer LLM endpoint hostnames. See [TELEMETRY.md](TELEMETRY.md).
 - Published Python run files still contain the string `sight_loop` in `workflow`. That string is leftover storage. It is not the product name. The product name is Vantio Optics.
 - SQLite, a `vantio ui` interface, a stable schema, and PKG-02 are absent. `vantio coverage`, `vantio destinations`, and `vantio export` are in published npm CLI 0.3.27 and absent from 0.3.24. See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).

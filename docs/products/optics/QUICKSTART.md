@@ -52,7 +52,7 @@ vantio run python agent.py
 
 `vantio run python` without that package prints a warning and does not intercept. Python 3.10 or newer is required by the published package.
 
-`shield()` inside the process is the other entry point. On published 3.1.1, the usage ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. See [TELEMETRY.md](TELEMETRY.md).
+`shield()` inside the process is the other entry point. On the published 3.1.2 release these pages describe, the usage ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. See [TELEMETRY.md](TELEMETRY.md).
 
 A Python run log is written only when at least one in-scope call was recorded. A silent Python process can leave no file.
 
@@ -77,7 +77,7 @@ Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 
 A supported call shows action `OBSERVED` in a free Optics run. Display lines separate **Optics status** from **Application outcome**. Optics status `Successful` means the record exists. Application outcome comes from the HTTP status. See [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
-A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence is not protection. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
+A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence means the call was not observed. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
 ## Next
 

@@ -15,9 +15,8 @@ A **read-only** MCP server so editors can:
 
 ## What it is not
 
-- Not Vantio Phantom Engine Enforce — cannot block, redact, or turn policy on
-- Not Phantom Engine protection for Linux systems — no kernel-level tools
-- Not a content store — blind by design
+- Not a content store. It reads local logs.
+- Phantom Engine is in development. This server does not document it.
 
 Agents that outgrow observe call `optics_upgrade_path` and move to Phantom Engine or Enterprise.
 
