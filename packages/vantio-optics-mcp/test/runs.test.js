@@ -117,3 +117,57 @@ test("a log from before option A is read as main read it, in every MCP reader", 
   assert.equal(hosts.calls_without_host, 0);
   rmSync(root, { recursive: true, force: true });
 });
+
+test("run list marks running and unfinished runs; finished runs are unmarked", () => {
+  const root = mkdtempSync(join(tmpdir(), "vantio-optics-mcp-"));
+  const dir = join(root, "runs");
+  mkdirSync(dir, { recursive: true });
+  const base = (trace, extra) => ({
+    vantio_run_log: "1",
+    trace_id: trace,
+    started_at: new Date(Date.now() - 600000).toISOString(),
+    generated_at: new Date().toISOString(),
+    calls: [{ hostname: "api.openai.com", action: "OBSERVED", bytes: 1 }],
+    summary: { total_calls: 1, total_bytes: 1, hosts: ["api.openai.com"] },
+    ...extra,
+  });
+  const old = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  writeFileSync(join(dir, "fin.json"), JSON.stringify(base("fin", {})));
+  writeFileSync(join(dir, "run.json"), JSON.stringify(base("run", { run_state: "running", update_interval_ms: 5000 })));
+  writeFileSync(join(dir, "stale.json"), JSON.stringify(base("stale", { run_state: "running", update_interval_ms: 5000, generated_at: old })));
+  // A leftover temp file from a writer that was killed is not a run.
+  writeFileSync(join(dir, "run.json.123.1.tmp"), "{");
+
+  const states = Object.fromEntries(listRunLogs(dir).map((e) => [e.trace_id, e.run_state]));
+  assert.deepEqual(states, { fin: "finished", run: "running", stale: "unfinished" });
+  assert.match(proveMarkdown(loadRun("run", dir).log), /Run state \| running/);
+  assert.match(proveMarkdown(loadRun("stale", dir).log), /Run state \| unfinished/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("negative: a run_state the reader does not know is never listed as finished", () => {
+  const root = mkdtempSync(join(tmpdir(), "vantio-optics-mcp-"));
+  const dir = join(root, "runs");
+  mkdirSync(dir, { recursive: true });
+  const record = (trace, extra) => ({
+    vantio_run_log: "1",
+    trace_id: trace,
+    generated_at: new Date().toISOString(),
+    update_interval_ms: 5000,
+    calls: [],
+    ...extra,
+  });
+  const old = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  try {
+    writeFileSync(join(dir, "upper.json"), JSON.stringify(record("upper", { run_state: "RUNNING" })));
+    writeFileSync(join(dir, "other.json"), JSON.stringify(record("other", { run_state: "paused", generated_at: old })));
+    writeFileSync(join(dir, "empty.json"), JSON.stringify(record("empty", { run_state: "" })));
+    writeFileSync(join(dir, "word.json"), JSON.stringify(record("word", { run_state: "finished" })));
+    writeFileSync(join(dir, "none.json"), JSON.stringify(record("none", { run_state: null })));
+    const states = Object.fromEntries(listRunLogs(dir).map((e) => [e.trace_id, e.run_state]));
+    assert.deepEqual(states, { upper: "running", other: "unfinished", empty: "running", word: "finished", none: "finished" });
+    assert.match(proveMarkdown(loadRun("upper", dir).log), /Run state \| running/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
