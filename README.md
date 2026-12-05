@@ -2,9 +2,9 @@
 
 **Local records of AI calls.**
 
-See what AI is doing on your Linux systems. That includes your own AI acting on its own or in swarms, and outside AI with malicious intent coming in.
+Optics records in-scope calls on the machine where the CLI runs. That machine can be Linux, macOS, or Windows through WSL.
 
-Optics records destination, process, size, and timing. Prompts and completions are not stored. Phantom Engine is in development.
+Optics records destination, process, size, and timing for in-scope calls. An in-scope call is a catalog hostname or a DNS suffix of a listed name, a regional Bedrock, Mantle, agents, Vertex, or Hugging Face Inference Endpoints pattern, Ollama on port 11434 at localhost, 127.0.0.1, ::1, or [::1], or a host added with VANTIO_EXTRA_LLM_HOSTS. Prompts and completions are not stored. Phantom Engine is in development.
 
 Free Optics needs no account and no API key.
 
@@ -25,7 +25,7 @@ These versions are what the public registries returned on 2026-11-19. Pin them. 
 
 PyPI marks `vantio-agent-sdk` **3.1.2** as latest. 3.1.1 also works with CLI 0.3.27.
 
-This tree's packages match the registry versions above. Build from this tree only when you mean to run this source.
+These pages describe the published releases in the table, including PyPI `vantio-agent-sdk` 3.1.2. They do not claim this git tree matches those registry versions. Build from this tree only when you mean to run this source.
 
 ## Quick start
 
@@ -66,9 +66,11 @@ Optics records. It does not enroll a system and does not apply policy. A call Op
 
 ## Links
 
-- [vantio.ai](https://vantio.ai)
-- [vantio.ai/optics](https://vantio.ai/optics)
-- [vantio.ai/docs](https://vantio.ai/docs)
+Read the manual in this repository. The pages on vantio.ai are a separate site and are not this copy.
+
+- [Public manual](docs/products/optics/README.md)
+- [vantio-optics](https://github.com/vantioai/vantio-optics)
+- [@vantio/cli](https://www.npmjs.com/package/@vantio/cli)
 
 ## License
 

@@ -52,7 +52,7 @@ vantio run python agent.py
 
 `vantio run python` without that package prints a warning and does not intercept. Python 3.10 or newer is required by the published package.
 
-`shield()` inside the process is the other entry point. On published 3.1.1, the usage ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. See [TELEMETRY.md](TELEMETRY.md).
+`shield()` inside the process is the other entry point. On the published 3.1.2 release these pages describe, the usage ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. See [TELEMETRY.md](TELEMETRY.md).
 
 A Python run log is written only when at least one in-scope call was recorded. A silent Python process can leave no file.
 

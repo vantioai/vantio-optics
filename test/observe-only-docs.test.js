@@ -54,13 +54,13 @@ function checkPhantomBlock(block) {
   return { ok: errors.length === 0, errors };
 }
 
-function checkPublishedPython(installation, telemetry, sourceVersion) {
+function checkPublishedPython(installation, telemetry) {
   const errors = [];
   if (!installation.includes("| Public version | `3.1.2` (current PyPI release) |")) {
     errors.push("INSTALLATION public version is not 3.1.2");
   }
-  if (!installation.includes(`| Source in this commit | \`${sourceVersion}\` |`)) {
-    errors.push("INSTALLATION source version does not match pyproject");
+  if (!installation.includes("published `3.1.2`. These pages do not claim this git tree matches that release.")) {
+    errors.push("INSTALLATION does not say the pages describe published 3.1.2 without a tree match");
   }
   if (!installation.includes("| Interpreter | Python `>=3.10` |")) {
     errors.push("INSTALLATION dropped Python >=3.10");
@@ -68,8 +68,11 @@ function checkPublishedPython(installation, telemetry, sourceVersion) {
   if (!installation.includes("The printed version on a fresh PyPI install is `3.1.2`.")) {
     errors.push("INSTALLATION printed PyPI version is not 3.1.2");
   }
-  if (!installation.includes(`\`vantio.__version__\` is \`${sourceVersion}\``)) {
-    errors.push("INSTALLATION git-tree version does not match pyproject");
+  if (installation.includes("`3.1.3`") || telemetry.includes("`3.1.3`") || telemetry.includes("3.1.3")) {
+    errors.push("docs print unpublished 3.1.3");
+  }
+  if (/matches this tree/i.test(installation) || /matches this tree/i.test(telemetry)) {
+    errors.push("docs claim this tree matches a published wheel");
   }
   if (!telemetry.includes("| `vantio-agent-sdk==3.1.2` (PyPI latest) |")) {
     errors.push("TELEMETRY row is not 3.1.2");
@@ -108,24 +111,88 @@ function checkTagline(line) {
 
 function checkOpeningRecord(line) {
   const errors = [];
-  if (!line.includes("Optics records destination, process, size, and timing.")) {
+  if (!line.includes("Optics records destination, process, size, and timing for in-scope calls.")) {
     errors.push("opening does not say what Optics records");
+  }
+  if (!line.includes("catalog hostname")) {
+    errors.push("opening omits catalog hostnames");
+  }
+  if (!line.includes("VANTIO_EXTRA_LLM_HOSTS")) {
+    errors.push("opening omits VANTIO_EXTRA_LLM_HOSTS");
+  }
+  if (!line.includes("11434") || !line.includes("localhost") || !line.includes("[::1]")) {
+    errors.push("opening omits Ollama on port 11434 at the loopbacks");
   }
   if (!line.endsWith("Phantom Engine is in development.")) {
     errors.push("opening does not say Phantom Engine is in development");
   }
-  if (/enforce|phantom-engine|supported calls/i.test(line)) {
-    errors.push("opening keeps enforcement wording, a phantom-engine link, or supported calls");
+  if (/enforce|phantom-engine/i.test(line)) {
+    errors.push("opening keeps enforcement wording or a phantom-engine link");
+  }
+  if (/catalog does not list|only calls in the catalog/i.test(line)) {
+    errors.push("opening says only catalog calls are recorded");
   }
   return { ok: errors.length === 0, errors };
 }
 
-function pyprojectVersion() {
-  const match = read("packages/vantio-agent-sdk-py/pyproject.toml").match(
-    /^version = "([^"]+)"/m,
-  );
-  assert.ok(match, "pyproject version");
-  return match[1];
+function checkScopeLine(line) {
+  const errors = [];
+  if (!line.includes("in-scope calls")) {
+    errors.push("line does not say Optics records in-scope calls");
+  }
+  if (!/Linux/.test(line) || !line.includes("macOS") || !line.includes("WSL")) {
+    errors.push("line does not name Linux, macOS, and Windows through WSL");
+  }
+  if (/malicious|swarm|security|enforce|protect/i.test(line)) {
+    errors.push("line makes a threat, security, or protection claim");
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function checkRegistryLine(line) {
+  const errors = [];
+  if (!line.includes("3.1.2")) {
+    errors.push("line does not name published 3.1.2");
+  }
+  if (!/do not claim this git tree matches/i.test(line)) {
+    errors.push("line does not refuse a tree-to-registry match");
+  }
+  if (/match the registry|matches the registry|packages match/i.test(line)) {
+    errors.push("line claims this tree matches the registry");
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function linksBlock(readme) {
+  const marker = "## Links\n";
+  const start = readme.indexOf(marker);
+  if (start < 0) return null;
+  const rest = readme.slice(start);
+  const next = rest.indexOf("\n## ", marker.length);
+  return next < 0 ? rest : rest.slice(0, next);
+}
+
+function checkLinks(block) {
+  const errors = [];
+  if (block == null) return { ok: false, errors: ["missing Links section"] };
+  if (/https:\/\/vantio\.ai\b/.test(block)) {
+    errors.push("Links section points at vantio.ai");
+  }
+  if (!block.includes("docs/products/optics/README.md")) {
+    errors.push("Links section does not point at the manual in this repository");
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function checkRootDescription(description) {
+  const errors = [];
+  if (description !== "Vantio Optics — local records of in-scope AI calls.") {
+    errors.push("root description is not the observe-only sentence");
+  }
+  if (/security|linux systems|malicious|swarm|enforce|protect/i.test(description)) {
+    errors.push("root description makes a security, platform, or threat claim");
+  }
+  return { ok: errors.length === 0, errors };
 }
 
 test("root README line 3 tagline is observe-only", () => {
@@ -140,7 +207,20 @@ test("negative: a security tagline fails the line 3 check", () => {
   assert.match(result.errors.join("\n"), /security/);
 });
 
-test("root README line 7 says Phantom Engine is in development", () => {
+test("root README line 5 records in-scope calls and names the CLI platforms", () => {
+  const line = read("README.md").split("\n")[4];
+  const result = checkScopeLine(line);
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+test("negative: a swarm and malicious-intent sentence fails the line 5 check", () => {
+  const bad = "See what AI is doing on your Linux systems. That includes your own AI acting on its own or in swarms, and outside AI with malicious intent coming in.";
+  const result = checkScopeLine(bad);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /malicious|swarm|in-scope/);
+});
+
+test("root README line 7 names the in-scope set and says Phantom Engine is in development", () => {
   const line = read("README.md").split("\n")[6];
   const result = checkOpeningRecord(line);
   assert.equal(result.ok, true, result.errors.join("\n"));
@@ -150,7 +230,48 @@ test("negative: enforcement wording and a phantom-engine link fail the line 7 ch
   const bad = "Optics records destination, process, size, and timing for supported calls. When you need enforcement on Linux systems you enroll, pair Optics with [Phantom Engine](https://vantio.ai/phantom-engine).";
   const result = checkOpeningRecord(bad);
   assert.equal(result.ok, false);
-  assert.match(result.errors.join("\n"), /enforcement wording|phantom-engine|supported calls/);
+  assert.match(result.errors.join("\n"), /enforcement wording|phantom-engine|catalog hostname/);
+});
+
+test("negative: a catalog-only limit fails the line 7 check", () => {
+  const bad = "Optics records destination, process, size, and timing for in-scope calls. Only calls in the catalog are recorded. Phantom Engine is in development.";
+  const result = checkOpeningRecord(bad);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /only catalog calls|VANTIO_EXTRA_LLM_HOSTS|11434/);
+});
+
+test("root README line 28 describes published 3.1.2 and does not claim a tree match", () => {
+  const line = read("README.md").split("\n")[27];
+  const result = checkRegistryLine(line);
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+test("negative: a tree-matches-the-registry sentence fails the line 28 check", () => {
+  const result = checkRegistryLine("This tree's packages match the registry versions above.");
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /match the registry|3\.1\.2|tree-to-registry/);
+});
+
+test("root README Links section stays inside this repository", () => {
+  const result = checkLinks(linksBlock(read("README.md")));
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+test("negative: a vantio.ai link fails the Links check", () => {
+  const result = checkLinks("## Links\n\n- [vantio.ai](https://vantio.ai)\n");
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /vantio\.ai/);
+});
+
+test("root package.json description is observe-only", () => {
+  const result = checkRootDescription(JSON.parse(read("package.json")).description);
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+test("negative: a Linux-security description fails the root description check", () => {
+  const result = checkRootDescription("Vantio Optics: See what Artificial Intelligence is doing on your Linux systems. Linux security for AI.");
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /security|observe-only sentence/);
 });
 
 test("root README Phantom Engine block records and links only this repo and the CLI", () => {
@@ -173,11 +294,10 @@ test("negative: an enforcement claim and a vantio.ai link fail the observe-only 
   assert.match(joined, /links must be only/);
 });
 
-test("installation and telemetry name PyPI 3.1.2 and this commit's source version", () => {
+test("installation and telemetry describe published PyPI 3.1.2 and do not claim a tree match", () => {
   const result = checkPublishedPython(
     read("docs/products/optics/INSTALLATION.md"),
     read("docs/products/optics/TELEMETRY.md"),
-    pyprojectVersion(),
   );
   assert.equal(result.ok, true, result.errors.join("\n"));
 });
@@ -194,7 +314,7 @@ test("negative: a 3.1.1 current-release pin fails the published-version check", 
     "The current release is 3.1.1, described above.",
     "## Published Python 3.1.1 and this tree",
   ].join("\n");
-  const result = checkPublishedPython(installation, telemetry, "3.1.3");
+  const result = checkPublishedPython(installation, telemetry);
   assert.equal(result.ok, false);
   assert.match(result.errors.join("\n"), /stale 3\.1\.1|is not 3\.1\.2/);
 });

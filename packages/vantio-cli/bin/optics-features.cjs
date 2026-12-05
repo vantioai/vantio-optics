@@ -74,7 +74,7 @@ const NOT_COVERED = Object.freeze([
 const COVERAGE_HELP = `\
 vantio coverage — processes and connections recorded on this system
 
-Prints the processes and connections stored in the local Optics records, and
+Prints every AI process and connection in the local Optics records, and
 whether each path is on the allowlist a person wrote. Paths on that list
 are under authority. Paths that were seen and are not on the list are
 outside authority. On Linux, the local process table and sockets are read

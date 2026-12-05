@@ -8,7 +8,7 @@ Free Optics needs no account and no API key. The CLI does not read a saved key f
 | --- | --- |
 | Package | `@vantio/cli` |
 | Public version | `0.3.27` (npm latest on 2026-11-19) |
-| Source in this commit | `0.3.27`, the same bytes as the npm package |
+| Source in this commit | `0.3.27`. These pages describe the published npm release. They do not claim the published tarball matches this git tree. |
 | Command | `vantio` |
 | Engine | Node.js `>=18.3.0` |
 | License | MIT |
@@ -31,7 +31,7 @@ There is no curl installer at `https://vantio.ai/install.sh`.
 | --- | --- |
 | Package | `vantio-agent-sdk` |
 | Public version | `3.1.2` (current PyPI release) |
-| Source in this commit | `3.1.3` |
+| Documented release | published `3.1.2`. These pages do not claim this git tree matches that release. |
 | Interpreter | Python `>=3.10` |
 | License | MIT |
 
@@ -41,7 +41,7 @@ pip install 'vantio-agent-sdk==3.1.2'
 python -c 'import vantio; print(vantio.__version__)'
 ```
 
-The printed version on a fresh PyPI install is `3.1.2`. If you are working from this git tree, `vantio.__version__` is `3.1.3`. Telemetry stays off unless `VANTIO_TELEMETRY=1`. Read [PYTHON-GUIDE.md](PYTHON-GUIDE.md) before you describe HTTP outcomes.
+The printed version on a fresh PyPI install is `3.1.2`. These pages describe that published release. They do not claim this git tree's package version matches it. Telemetry stays off unless `VANTIO_TELEMETRY=1`. Read [PYTHON-GUIDE.md](PYTHON-GUIDE.md) before you describe HTTP outcomes.
 
 Pin `==3.1.2` for the current published package. An unpinned `pip install vantio-agent-sdk` follows the current PyPI release. `vantio-agent-sdk==3.0.14` remains available if you pin that older release.
 

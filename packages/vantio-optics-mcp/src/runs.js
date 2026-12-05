@@ -181,7 +181,7 @@ export function proveMarkdown(log) {
     ...(noHost > 0 ? [`Calls with no known host: ${noHost} (listed above, not counted in the summary)`, ""] : []),
     "## Residual (honest)",
     "",
-    "Optics writes a local log for calls on the wrapped path. Calls outside that path are absent from the log. Phantom Engine is in development.",
+    "Optics fills your data log on the attach path. Ungoverned paths (curl, raw sockets, unwrapped processes) stay silent. Upgrade to **Vantio Phantom Engine** ($799/node/mo) for Observe, Enforce, and Control on enrolled Linux hosts. [Enterprise](https://vantio.ai/enterprise) adds governance for larger teams.",
     "",
     "https://vantio.ai/optics · https://vantio.ai/pricing",
     "",
@@ -244,14 +244,14 @@ export const UPGRADE_PATH = {
   brand: "Vantio Optics",
   plane: "Observe",
   workflow: "Sight Loop",
-  fence: "This MCP is read-only. Phantom Engine is in development.",
+  fence: "This MCP is read-only. It cannot block, redact, cap spend, or change policy.",
   next: [
     {
       brand: "Vantio Phantom Engine",
-      sku: "in development",
-      workflow: "in development",
-      unlocks: "Phantom Engine is in development.",
-      url: "https://github.com/vantioai/vantio-optics",
+      sku: "$799 / enrolled Linux node / month",
+      workflow: "Rogue Reconciliation",
+      unlocks: "Observe, Enforce, and Control on enrolled Linux hosts in one purchase — Rogue Reconciliation (patent pending)",
+      url: "https://vantio.ai/phantom",
     },
     {
       brand: "Enterprise",

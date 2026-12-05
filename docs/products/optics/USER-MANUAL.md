@@ -6,7 +6,7 @@ Optics is free, local-first observability for supported AI traffic. It records t
 
 Optics observes. Phantom Engine is in development. This manual covers Optics.
 
-The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`, the same as this source tree. See [VERSION-METADATA.json](VERSION-METADATA.json).
+The installable versions these pages describe are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`. They do not claim this git tree matches those releases. See [VERSION-METADATA.json](VERSION-METADATA.json).
 
 ## Who this is for
 
