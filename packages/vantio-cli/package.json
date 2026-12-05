@@ -45,6 +45,6 @@
     "node": ">=18.3.0"
   },
   "devDependencies": {
-    "undici": "^6.21.3"
+    "undici": "^8.14.0"
   }
 }
