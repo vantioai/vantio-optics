@@ -97,6 +97,7 @@ Options:
   --host=<hostname>   Filter to a specific target host
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   --local             Same local history (accepted; this command is always local)
+  --include-demo      Also list runs written by vantio demo, marked (demo)
   -h, --help          Show this help
 
 Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
@@ -157,6 +158,7 @@ Options:
   --run=<trace-id>    Limit to one run (trace ID or prefix)
   --since=24h|7d|30d  Only runs newer than this window (default: all)
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
+  --include-demo      Also search runs written by vantio demo (left out by default)
   -h, --help          Show this help
 
 Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
@@ -993,7 +995,7 @@ async function proveCommand(args) {
 // discover reads ~/.vantio/runs only. It does not contact the
 // network and it does not read stored account config or environment secrets.
 
-function discoverLocalCommand(since, hostFilter, asJson) {
+function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
   const cutoff = Date.now() - parseSincePeriod(since);
 
   let files = [];
@@ -1001,6 +1003,7 @@ function discoverLocalCommand(since, hostFilter, asJson) {
 
   const hostMap = new Map();
   let scannedRuns = 0;
+  let skippedDemoRuns = 0;
   // VAN-394: a call with no known host is left out of the host rows and the
   // totals. It is counted on its own line.
   let noHostCalls = 0;
@@ -1014,6 +1017,8 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       if (loaded.unreadable || loaded.corrupt) failUnreadable("discover", filePath, loaded.error);
       const log = loaded.json;
       if (log?.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
+      const demoRun = isDemoRun(log);
+      if (demoRun && !includeDemo) { skippedDemoRuns++; continue; }
       scannedRuns++;
       const ts = log.generated_at ? new Date(log.generated_at).getTime() : 0;
       // A log from before option A is read as main read it: a call with no
@@ -1026,11 +1031,13 @@ function discoverLocalCommand(since, hostFilter, asJson) {
         }
         const h = call.hostname || "unknown";
         if (hostNeedle && !h.toLowerCase().includes(hostNeedle)) continue;
-        const rec = hostMap.get(h) || { host: h, total: 0, bytes: 0, last_seen: null };
+        // A demo row is kept apart from a real row for the same host name.
+        const key = demoRun ? `demo\0${h}` : h;
+        const rec = hostMap.get(key) || { host: h, demo: demoRun, total: 0, bytes: 0, last_seen: null };
         rec.total++;
         rec.bytes += call.bytes || 0;
         if (!rec.last_seen || ts > rec.last_seen) rec.last_seen = ts;
-        hostMap.set(h, rec);
+        hostMap.set(key, rec);
       }
     } catch { /* skip corrupt files */ }
   }
@@ -1041,12 +1048,14 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       command: "discover",
       since,
       scanned_runs: scannedRuns,
+      demo_runs_skipped: skippedDemoRuns,
       opticsStatus: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
       applicationStatus: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
       // With --host the list is one host's rows, so this count is left out.
       ...(hostNeedle ? {} : { calls_without_host: noHostCalls }),
       hosts: hosts.map((h) => ({
         host: h.host,
+        demo: h.demo,
         total: h.total,
         bytes: h.bytes,
         last_seen: h.last_seen ? new Date(h.last_seen).toISOString() : null,
@@ -1057,6 +1066,9 @@ function discoverLocalCommand(since, hostFilter, asJson) {
 
   process.stdout.write(`\nVantio Optics — local run history (last ${since})\n`);
   process.stdout.write(`  Scanned ${scannedRuns} run log(s) from ~/.vantio/runs\n`);
+  if (skippedDemoRuns > 0) {
+    process.stdout.write(`  Left out ${skippedDemoRuns} demo run(s) from vantio demo. Show them with --include-demo.\n`);
+  }
 
   if (hosts.length === 0) {
     if (scannedRuns === 0) {
@@ -1081,7 +1093,7 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       ? new Date(h.last_seen).toISOString().replace("T", " ").slice(0, 19) + " UTC"
       : "—";
     process.stdout.write(
-      col(h.host, W.host) + "  " +
+      col(h.demo ? `${h.host} (demo)` : h.host, W.host) + "  " +
       col(h.total, W.calls) + "  " +
       col(h.bytes > 0 ? h.bytes.toLocaleString() : "—", W.bytes) + "  " +
       col(lastRun, W.last) + "\n"
@@ -1102,6 +1114,7 @@ async function discoverCommand(args) {
       host:  { type: "string" },
       json:  { type: "boolean", default: false },
       local: { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
       help:  { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1118,7 +1131,7 @@ async function discoverCommand(args) {
     process.exit(1);
   }
 
-  discoverLocalCommand(values.since, values.host, values.json);
+  discoverLocalCommand(values.since, values.host, values.json, values["include-demo"]);
 }
 
 // ── inspect helpers (search / tail / diff) ───────────────────────────────────────────────────
@@ -1224,6 +1237,7 @@ async function searchCommand(args) {
       run:      { type: "string" },
       since:    { type: "string" },
       json:     { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
       help:     { type: "boolean", short: "h", default: false },
     },
     allowPositionals: true,
@@ -1255,6 +1269,9 @@ async function searchCommand(args) {
   } else {
     const sinceMs = values.since ? parseSincePeriod(values.since) : null;
     entries = listValidRunEntries(dir, sinceMs);
+    // VAN-516: a search across history leaves demo runs out unless asked.
+    // --run=<id> still finds a demo run by its trace id.
+    if (!values["include-demo"]) entries = entries.filter(({ log }) => !isDemoRun(log));
   }
 
   if (entries.length === 0) {
@@ -1589,6 +1606,16 @@ async function diffCommand(args) {
 }
 
 const DEMO_DURATION_MS = 0;
+const DEMO_HOST = "optics-demo.invalid";
+
+// VAN-516: a demo run is not real history. It is known by the program name
+// `vantio demo` writes and by its one demo host. `demo: true` alone does not
+// count: a local writer can set that flag on a real run.
+function isDemoRun(log) {
+  if (!log || typeof log !== "object") return false;
+  if (log.program !== "vantio-demo" || !Array.isArray(log.calls) || log.calls.length === 0) return false;
+  return log.calls.every((c) => c && c.hostname === DEMO_HOST);
+}
 
 function demoCommand(args) {
   const { values } = parseArgsSafe("demo", {
@@ -1604,7 +1631,7 @@ function demoCommand(args) {
   const traceId = `0x${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const stamp = new Date().toISOString();
   const call = {
-    hostname: "optics-demo.invalid",
+    hostname: DEMO_HOST,
     provider: "openai",
     method: "POST",
     path: "/v1/chat/completions",
@@ -1619,6 +1646,8 @@ function demoCommand(args) {
     plane: "optics",
     trace_id: traceId,
     program: "vantio-demo",
+    // VAN-516: discover and search leave demo runs out of history by default.
+    demo: true,
     system_hostname: hostname(),
     started_at: stamp,
     generated_at: stamp,
