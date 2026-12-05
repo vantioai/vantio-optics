@@ -159,6 +159,45 @@ test("a missing library does not change the child exit", async () => {
   }
 });
 
+test("--mcp-withhold selects the same mode as the deprecated --mcp-enforce alias", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vantio-mcp-withhold-"));
+  try {
+    const withheld = await runCli(
+      ["run", "--mcp-withhold", "node", "-e", "process.stdout.write(process.env.VANTIO_MCP_MODE || '')"],
+      { HOME: home },
+    );
+    assert.equal(withheld.code, 0, withheld.stderr);
+    assert.equal(withheld.stdout, "enforce");
+    const aliased = await runCli(
+      ["run", "--mcp-enforce", "node", "-e", "process.stdout.write(process.env.VANTIO_MCP_MODE || '')"],
+      { HOME: home },
+    );
+    assert.equal(aliased.code, 0, aliased.stderr);
+    assert.equal(aliased.stdout, withheld.stdout);
+    const observe = await runCli(
+      ["run", "node", "-e", "process.stdout.write(process.env.VANTIO_MCP_MODE || '')"],
+      { HOME: home },
+    );
+    assert.equal(observe.code, 0, observe.stderr);
+    assert.equal(observe.stdout, "observe");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("negative: an unknown withhold flag does not select the withhold mode", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vantio-mcp-withhold-neg-"));
+  try {
+    const result = await runCli(
+      ["run", "--mcp-withold", "node", "-e", "process.stdout.write(process.env.VANTIO_MCP_MODE || '')"],
+      { HOME: home },
+    );
+    assert.notEqual(result.stdout, "enforce");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("--mcp-enforce selects enforce and off skips the register", async () => {
   const home = mkdtempSync(join(tmpdir(), "vantio-mcp-flag-"));
   try {

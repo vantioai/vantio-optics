@@ -56,7 +56,8 @@ Usage:
 Flags (run):
   --summary, -s   Print a run summary on exit.
   --json          Unstable JSON on stdout when the program exits.
-  --mcp-enforce   Opt in to in-process MCP withhold. Default is observe and log.
+  --mcp-withhold  Opt in to in-process MCP withhold. Default is observe and log.
+  --mcp-enforce   Deprecated alias of --mcp-withhold. Same behavior.
 
 --json output includes "schema_status": "unstable-pre-1.0" and may change without notice.
 
@@ -313,6 +314,7 @@ function runCommand(rest) {
       audit:   { type: "boolean", short: "a", default: false },
       summary: { type: "boolean", short: "s", default: false },
       json:    { type: "boolean", default: false },
+      "mcp-withhold": { type: "boolean", default: false },
       "mcp-enforce": { type: "boolean", default: false },
     },
     allowPositionals: false,
@@ -320,7 +322,7 @@ function runCommand(rest) {
 
   if (progArgs.length === 0) {
     process.stderr.write(
-      "vantio run: no program specified\n\nUsage: vantio run [--summary] [--json] [--mcp-enforce] <program> [...args]\n",
+      "vantio run: no program specified\n\nUsage: vantio run [--summary] [--json] [--mcp-withhold] <program> [...args]\n",
     );
     process.exit(1);
   }
@@ -345,7 +347,7 @@ function runCommand(rest) {
   // Python runtimes get sitecustomize.py on PYTHONPATH (needs vantio-agent-sdk).
   // That sitecustomize also loads MCP awareness.
   const awarenessOff = process.env.VANTIO_MCP_AWARENESS === "off" || process.env.VANTIO_MCP_AWARENESS === "0";
-  const mcpEnforce = values["mcp-enforce"] === true || process.env.VANTIO_MCP_MODE === "enforce";
+  const mcpWithhold = values["mcp-withhold"] === true || values["mcp-enforce"] === true || process.env.VANTIO_MCP_MODE === "enforce";
   let extraNodeOptions = "";
   let extraPythonPath = "";
   const nodeRuntime = isNodeRuntime(program);
@@ -389,7 +391,7 @@ function runCommand(rest) {
     ...(values.json      ? { VANTIO_JSON:       "1" } : {}),
     ...(nodeRuntime || pythonRuntime ? {
       VANTIO_MCP_AWARENESS: awarenessOff ? "off" : "on",
-      VANTIO_MCP_MODE: !awarenessOff && mcpEnforce ? "enforce" : "observe",
+      VANTIO_MCP_MODE: !awarenessOff && mcpWithhold ? "enforce" : "observe",
       VANTIO_MCP_INJECTION: process.env.VANTIO_MCP_INJECTION === "block" ? "block" : "log",
       VANTIO_MCP_RUG_PULL: process.env.VANTIO_MCP_RUG_PULL === "block" ? "block" : "log",
     } : {}),

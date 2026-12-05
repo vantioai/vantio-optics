@@ -1,7 +1,7 @@
 {
   "name": "vantio-optics",
   "displayName": "Vantio Optics",
-  "description": "Observe-only Sight Loop for VS Code — export Optics proof, discover local LLM hosts, and surface the residual upgrade path. Blind by design; no enforce.",
+  "description": "Sight Loop for VS Code — export Optics proof, discover local LLM hosts, and show that Phantom Engine is in development.",
   "version": "0.1.0",
   "publisher": "vantioai",
   "icon": "media/icon.png",
