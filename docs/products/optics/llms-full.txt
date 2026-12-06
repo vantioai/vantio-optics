@@ -1454,6 +1454,7 @@ Next release: `vantio coverage --json` no longer lists a call with no host as a 
 ## Python child processes
 
 - Under `vantio run python`, each Python process records only its own calls. A Python child process started by the program does not add its calls to the parent's run record.
+- A Python program started with `os.exec*` does not add its calls either. The parent's exit step does not run on exec, so calls the parent made since its last record update can be missing.
 - The run file is named after the trace id, with characters other than letters, digits, `-`, and `_` changed to `_` and the name cut to 80 characters. Two trace ids that are the same after that share one file.
 
 ## Telemetry gap between published packages
