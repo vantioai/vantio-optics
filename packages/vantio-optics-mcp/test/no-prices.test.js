@@ -2,9 +2,11 @@
 // and no present-tense Phantom Engine claim.
 // They point to https://vantio.ai/pricing and "Contact Vantio" instead, and
 // Phantom Engine is labelled Roadmap, not described as enforcing today.
+// Scanned product files also reject "Sight Loop" and, in open-core, the
+// gate-mcp policy and server sources. vantio-optics has no gate-mcp package.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,20 +15,51 @@ import { createOpticsMcpServer } from "../src/server.js";
 import { proveMarkdown, UPGRADE_PATH } from "../src/runs.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const EXTENSION = join(HERE, "..", "..", "..", "extensions", "vantio-optics", "extension.js");
+const REPO_ROOT = join(HERE, "..", "..", "..");
+const EXTENSION = join(REPO_ROOT, "extensions", "vantio-optics", "extension.js");
 const PRICING_URL = "https://vantio.ai/pricing";
+const PRICING_SENTENCE = `See current pricing at ${PRICING_URL}`;
 
-// A price is "$" then a digit (spaces allowed between). "Talk to sales" is retired too.
+// A price is "$" then a digit (spaces allowed between). "Talk to sales" is retired
+// in any case. "Sight Loop" is retired in any case. The stored key sight_loop is not that phrase.
 function forbiddenHits(text) {
   const hits = [];
-  const price = /\$\s*\d[\d,.]*/g.exec(text);
+  const price = /\$\s*\d[\d,.]*/.exec(text);
   if (price) hits.push(`price ${price[0]}`);
   if (/talk\s+to\s+sales/i.test(text)) hits.push("talk to sales");
+  if (/sight\s+loop/i.test(text)) hits.push("Sight Loop");
   return hits;
 }
 
 function assertClean(text, where) {
-  assert.deepEqual(forbiddenHits(text), [], `${where} must not show a price or "talk to sales"`);
+  assert.deepEqual(
+    forbiddenHits(text),
+    [],
+    `${where} must not show a price, "talk to sales", or "Sight Loop"`,
+  );
+}
+
+function jsFilesUnder(dir, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) jsFilesUnder(path, out);
+    else if (entry.isFile() && entry.name.endsWith(".js")) out.push(path);
+  }
+  return out;
+}
+
+// Product files this guard scans. gate-mcp is open-core only; skip it when absent.
+function scannedProductFiles() {
+  const files = [
+    ...jsFilesUnder(join(REPO_ROOT, "packages", "vantio-optics-mcp", "src")),
+    EXTENSION,
+  ];
+  const gate = join(REPO_ROOT, "packages", "vantio-gate-mcp");
+  if (existsSync(gate)) {
+    files.push(join(gate, "src", "policy.js"), join(gate, "src", "server.js"));
+  }
+  return files;
 }
 
 // Zach's rule: nothing may say Phantom Engine blocks, enforces, redacts or
@@ -121,12 +154,48 @@ function extensionOutput() {
   return { handlers, shown };
 }
 
-test("the price check flags prices and 'talk to sales' (mutation case)", () => {
+test("the price check flags a dollar digit, 'talk to sales', and Sight Loop (mutation case)", () => {
   assert.deepEqual(forbiddenHits("Phantom Engine ($799/node/mo)"), ["price $799"]);
+  assert.deepEqual(forbiddenHits("$799"), ["price $799"]);
   assert.deepEqual(forbiddenHits("$ 75 / month"), ["price $ 75"]);
   assert.deepEqual(forbiddenHits("Enterprise (Talk to sales)"), ["talk to sales"]);
-  assert.deepEqual(forbiddenHits(`See current pricing at ${PRICING_URL}`), []);
+  assert.deepEqual(forbiddenHits("TALK TO SALES"), ["talk to sales"]);
+  assert.deepEqual(forbiddenHits("Sight Loop"), ["Sight Loop"]);
+  assert.deepEqual(forbiddenHits("see the sight loop"), ["Sight Loop"]);
+  assert.deepEqual(forbiddenHits(PRICING_SENTENCE), []);
+  assert.deepEqual(forbiddenHits("Contact Vantio"), []);
   assert.deepEqual(forbiddenHits("template ${value}"), []);
+  assert.deepEqual(forbiddenHits("workflow sight_loop"), []);
+});
+
+test("scanned product files have no dollar price, talk to sales, or Sight Loop", () => {
+  const files = scannedProductFiles();
+  assert.ok(files.some((file) => file.endsWith(join("src", "runs.js"))), "runs.js is scanned");
+  assert.ok(files.some((file) => file.endsWith(join("src", "server.js"))), "optics server.js is scanned");
+  assert.ok(files.includes(EXTENSION), "extension.js is scanned");
+  const gate = join(REPO_ROOT, "packages", "vantio-gate-mcp");
+  if (existsSync(gate)) {
+    assert.ok(files.includes(join(gate, "src", "policy.js")), "gate policy.js is scanned");
+    assert.ok(files.includes(join(gate, "src", "server.js")), "gate server.js is scanned");
+  }
+  for (const file of files) assertClean(readFileSync(file, "utf8"), file);
+});
+
+test(
+  "gate-mcp copy says the pricing sentence and Contact Vantio, with no purchase bundle",
+  { skip: existsSync(join(REPO_ROOT, "packages", "vantio-gate-mcp")) ? false : "vantio-optics has no packages/vantio-gate-mcp" },
+  () => {
+  const gate = join(REPO_ROOT, "packages", "vantio-gate-mcp");
+  for (const name of ["policy.js", "server.js"]) {
+    const file = join(gate, "src", name);
+    const text = readFileSync(file, "utf8");
+    assertClean(text, file);
+    assert.match(text, /See current pricing at https:\/\/vantio\.ai\/pricing/);
+    assert.match(text, /Contact Vantio/);
+    assert.doesNotMatch(text, /Observe\s*,\s*Enforce\s*,\s*(and\s+)?Control/i);
+    assert.doesNotMatch(text, /Observe\s*\+\s*Enforce\s*\+\s*Control/);
+    assert.doesNotMatch(text, /in one purchase/i);
+  }
 });
 
 test("no MCP tool description or output shows a price or 'talk to sales'", async () => {

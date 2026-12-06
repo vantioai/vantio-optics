@@ -99,7 +99,7 @@ export function createOpticsMcpServer() {
 
   server.tool(
     "optics_prove",
-    "Generate a Markdown Sight Loop proof artifact for a local Optics run (auditor-ready; no prompts). Read-only export.",
+    "Generate a Markdown proof artifact for a local Optics run (auditor-ready; no prompts). Read-only export.",
     {
       trace_id: z
         .string()
@@ -143,7 +143,7 @@ export function createOpticsMcpServer() {
 
   server.tool(
     "optics_explain",
-    "Explain Vantio Optics (Observe / Sight Loop), privacy boundary, and what this MCP will never do. Optionally attach a short summary of the latest run.",
+    "Explain Vantio Optics (Observe), privacy boundary, and what this MCP will never do. Optionally attach a short summary of the latest run.",
     {
       include_latest_run: z
         .boolean()
@@ -156,7 +156,7 @@ export function createOpticsMcpServer() {
         brand: "Vantio Optics",
         company: "Vantio AI, Inc.",
         plane: "Observe",
-        workflow: "Sight Loop",
+        workflow: "Observe",
         does: [
           "Intercept LLM/agent egress metadata (host, process, bytes, time, trace)",
           "Write local run logs for prove/discover",

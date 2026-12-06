@@ -40,7 +40,7 @@ function activate(context) {
       show(
         "Vantio Optics · Upgrade path",
         [
-          "Vantio Optics (Free) — Sight Loop · observe only",
+          "Vantio Optics (Free) — observe only",
           "  prove · discover local · this residual cue",
           "",
           "Honest residual: Optics observes only. It does not block, redact, or cap spend.",

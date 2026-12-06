@@ -145,7 +145,7 @@ export function proveMarkdown(log) {
   return [
     "# Vantio Optics — Run Proof",
     "",
-    "**Plane:** Observe (Vantio Optics) · **Workflow:** Sight Loop",
+    "**Plane:** Observe (Vantio Optics) · **Workflow:** Observe",
     "",
     "> Developer egress data log — metadata only. No prompts or completions.",
     "",
@@ -245,7 +245,7 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
 export const UPGRADE_PATH = {
   brand: "Vantio Optics",
   plane: "Observe",
-  workflow: "Sight Loop",
+  workflow: "Observe",
   fence: "This MCP is read-only. It cannot block, redact, cap spend, or change policy.",
   next: [
     {
