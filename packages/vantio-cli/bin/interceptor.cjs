@@ -2171,9 +2171,11 @@ globalThis.fetch = function vantioFetch(input, init) {
 // and the record carries run_state "running" (see runStateOf in
 // optics-features.cjs). The write is a temp file plus rename, so a reader never
 // sees half a record. No request bodies or header values are stored.
+// Returns null when the record was written or this process does not own it,
+// otherwise { dir, detail } for the failed write (VAN-237).
 function writeRunLogFile(running) {
   // Only the owner of the run writes its record, running or final.
-  if (!ownsRunRecord) return;
+  if (!ownsRunRecord) return null;
   // Owner decision, option A (VAN-394): a call with no known host stays in
   // `calls`, but it is left out of the call count and the byte totals. It is
   // shown as its own count instead.
@@ -2184,9 +2186,10 @@ function writeRunLogFile(running) {
   const totalBytes = counted.reduce((a, x) => a + (x.bytes || 0), 0);
   // Written at exit on every vantio run, regardless of call count, tier, or
   // SUMMARY flag. Non-fatal: a log write must never crash the agent.
+  let runsDir = "the runs folder";
   try {
     const vantioHome = process.env.VANTIO_HOME || join(homedir(), ".vantio");
-    const runsDir = join(vantioHome, "runs");
+    runsDir = join(vantioHome, "runs");
     mkdirSync(runsDir, { recursive: true, mode: 0o700 });
     const providers = [...new Set(counted.map((x) => x.provider).filter(Boolean))];
     const errors = counted.filter((x) => x.error || x.ok === false).length;
@@ -2262,9 +2265,19 @@ function writeRunLogFile(running) {
     const logPath  = join(runsDir, `${safeid}.json`);
     writeRunFileAtomic(logPath, log, running ? undefined : { finalRecord: true });
     lastRunWriteMs = Date.now();
-  } catch {
-    // Non-fatal — never let log writing affect the agent.
+    return null;
+  } catch (err) {
+    // Non-fatal: never let log writing affect the agent. The exit handler
+    // reports a failed final write instead of printing a summary (VAN-237).
+    const detail = err && err.message ? String(err.message).split("\n")[0] : "write failed";
+    return { dir: runsDir, detail };
   }
+}
+
+// One line, no control characters, so a path or an error message cannot
+// move the cursor or forge a second line on the terminal.
+function oneLine(value) {
+  return String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
 }
 
 // Run record. One writer per run: the first process that loads this hook owns
@@ -2328,7 +2341,29 @@ process.on("exit", () => {
   // call is recorded. This handler only prints the local summary.
 
   // The final record replaces the running one. It has no run_state.
-  writeRunLogFile(false);
+  const runLogError = writeRunLogFile(false);
+
+  // VAN-237: the agent's exit code is left alone, but a run that was not
+  // recorded gets a warning, not a Run Summary or a `vantio prove` hint.
+  if (runLogError) {
+    if (process.env.VANTIO_JSON === "1") {
+      process.stderr.write(JSON.stringify({
+        schema_status: SCHEMA_STATUS,
+        event: "run_log_error",
+        opticsStatus: "OPTICS_ERROR",
+        runs_dir: runLogError.dir,
+        calls: counted.length,
+        calls_without_host: noHost,
+        detail: runLogError.detail,
+      }) + "\n");
+    } else {
+      process.stderr.write(
+        `[ ∅ VANTIO ] Warning: the run log was NOT written to ${oneLine(runLogError.dir)}: ${oneLine(runLogError.detail)}\n` +
+        "[ ∅ VANTIO ] This run is not recorded, so `vantio prove` will not find it.\n",
+      );
+    }
+    return;
+  }
 
   if (_calls.length === 0) {
     if (summaryRequested) {

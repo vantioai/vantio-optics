@@ -2465,6 +2465,27 @@ def _note_running(rec: dict[str, Any]) -> None:
         return
 
 
+# VAN-237: a failed run-log write or chmod is reported on stderr, once per
+# process for each kind, and never raised into the program.
+_run_log_warned: set[str] = set()
+
+
+def _warn_run_log_once(kind: str, message: str) -> None:
+    if kind in _run_log_warned:
+        return
+    _run_log_warned.add(kind)
+    try:
+        text = "".join("?" if (ord(ch) < 32 or 127 <= ord(ch) < 160) else ch for ch in message)
+        sys.stderr.write(f"[ ∅ VANTIO ] Warning: {text}\n")
+    except Exception:
+        pass
+
+
+def _first_line(exc: BaseException) -> str:
+    text = str(exc)
+    return text.splitlines()[0] if text else type(exc).__name__
+
+
 def _write_run_log(running: bool = False) -> None:
     global _run_tmp_seq
     if _run_owner_pid is not None and _run_owner_pid != os.getpid():
@@ -2472,6 +2493,7 @@ def _write_run_log(running: bool = False) -> None:
     calls_now = list(_calls)
     if not calls_now or not _trace_id:
         return
+    runs = "the runs folder"
     try:
         home = os.environ.get("VANTIO_HOME") or os.path.join(os.path.expanduser("~"), ".vantio")
         runs = os.path.join(home, "runs")
@@ -2529,6 +2551,17 @@ def _write_run_log(running: bool = False) -> None:
         tmp = f"{path}.{os.getpid()}.{_run_tmp_seq}.tmp"
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            # O_CREAT does not set the mode of a temp file that already
+            # existed. A failed chmod is reported, and the record is kept.
+            fchmod = getattr(os, "fchmod", None)
+            if fchmod is not None:
+                try:
+                    fchmod(fd, 0o600)
+                except OSError as exc:
+                    _warn_run_log_once(
+                        "chmod",
+                        f"the run log in {runs} may not be owner-only (mode 0600 not set): {_first_line(exc)}",
+                    )
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh, indent=2)
                 fh.write("\n")
@@ -2539,7 +2572,16 @@ def _write_run_log(running: bool = False) -> None:
             except OSError:
                 pass
             raise
-    except Exception:
+    except Exception as exc:
+        # The program keeps running and keeps its exit code. A failed update
+        # of the running record is retried by the next update; a failed final
+        # record is reported (VAN-237).
+        if not running:
+            _warn_run_log_once(
+                "write",
+                f"the run log was NOT written to {runs}: {_first_line(exc)}. "
+                "This run is not recorded, so `vantio prove` will not find it.",
+            )
         return
 
 
