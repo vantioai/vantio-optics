@@ -155,6 +155,28 @@ class SendTelemetryTests(unittest.TestCase):
             time.sleep(0.3)
             self.assertEqual(len(server.requests), 0)
 
+    def test_do_not_track_true_does_not_send_the_ping(self) -> None:
+        # VAN-388: "true" is an opt-out. VANTIO_TELEMETRY=1 must not post.
+        with MockServer() as server:
+            os.environ["VANTIO_INGEST_URL"] = server.url
+            os.environ["VANTIO_TELEMETRY"] = "1"
+            os.environ["DO_NOT_TRACK"] = "true"
+            send_telemetry(event="run", hosts=["api.openai.com"], call_count=1)
+            time.sleep(0.3)
+            self.assertEqual(len(server.requests), 0)
+
+    def test_do_not_track_zero_still_sends_the_ping_when_opted_in(self) -> None:
+        # Mutation: "0" is not an opt-out. Treating it as one drops this ping.
+        with MockServer() as server:
+            server.respond_with(202, {"ok": True})
+            os.environ["VANTIO_INGEST_URL"] = server.url
+            os.environ["VANTIO_TELEMETRY"] = "1"
+            os.environ["DO_NOT_TRACK"] = "0"
+            send_telemetry(event="run")
+            time.sleep(0.3)
+            self.assertEqual(len(server.requests), 1)
+            self.assertEqual(server.requests[0].path, "/api/v1/telemetry")
+
     def test_never_raises_when_the_endpoint_is_unreachable(self) -> None:
         os.environ["VANTIO_TELEMETRY"] = "1"
         os.environ["VANTIO_INGEST_URL"] = "http://127.0.0.1:1"

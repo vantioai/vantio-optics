@@ -1,5 +1,9 @@
-import { test, describe, afterEach } from "node:test";
+import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 
 // VAN-388: VANTIO_TELEMETRY_DISABLED and DO_NOT_TRACK opt out for any value
@@ -7,7 +11,7 @@ import { createRequire } from "node:module";
 // opt-in VANTIO_TELEMETRY stays exact ("1" only). Opt-out beats opt-in.
 
 const require = createRequire(import.meta.url);
-const { telemetryDisabled, optOutSet } = require("../bin/telemetry.cjs");
+const { telemetryDisabled, optOutSet, sendTelemetry } = require("../bin/telemetry.cjs");
 const { telemetryPosture } = require("../bin/optics-cx.cjs");
 
 const ENV = ["VANTIO_TELEMETRY", "VANTIO_TELEMETRY_DISABLED", "DO_NOT_TRACK"];
@@ -78,5 +82,89 @@ describe("opt-in stays exact", () => {
     setEnv({ DO_NOT_TRACK: "true" });
     assert.equal(telemetryDisabled(), true);
     assert.equal(telemetryPosture(process.env), "disabled");
+  });
+});
+
+// The helper checks above do not prove the ping stays off the wire.
+// sendTelemetry posts to VANTIO_INGEST_URL when telemetryDisabled() is false.
+describe("sendTelemetry ping and opt-out values", () => {
+  let server;
+  let received;
+  let homeDir;
+  const saved = {};
+  const keys = ["HOME", "VANTIO_INGEST_URL", "VANTIO_TELEMETRY", "VANTIO_TELEMETRY_DISABLED", "DO_NOT_TRACK"];
+
+  beforeEach(async () => {
+    received = [];
+    server = http.createServer((req, res) => {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        received.push({ url: req.url, body: Buffer.concat(chunks).toString("utf8") });
+        res.writeHead(202, { "content-type": "application/json" });
+        res.end('{"ok":true}');
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    homeDir = mkdtempSync(join(tmpdir(), "vantio-opt-out-"));
+    for (const key of keys) saved[key] = process.env[key];
+    process.env.HOME = homeDir;
+    process.env.VANTIO_INGEST_URL = `http://127.0.0.1:${server.address().port}`;
+    delete process.env.VANTIO_TELEMETRY_DISABLED;
+    delete process.env.DO_NOT_TRACK;
+    process.env.VANTIO_TELEMETRY = "1";
+  });
+
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(homeDir, { recursive: true, force: true });
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+
+  async function waitForPing() {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+
+  test("VANTIO_TELEMETRY=1 with no opt-out sends the ping", async () => {
+    sendTelemetry({ event: "run", hosts: ["api.openai.com"], callCount: 1 });
+    await waitForPing();
+    assert.equal(received.length, 1);
+    assert.equal(received[0].url, "/api/v1/telemetry");
+  });
+
+  test("VANTIO_TELEMETRY=1 with DO_NOT_TRACK=true does not send the ping", async () => {
+    process.env.DO_NOT_TRACK = "true";
+    sendTelemetry({ event: "run", hosts: ["api.openai.com"], callCount: 1 });
+    await waitForPing();
+    assert.equal(
+      received.length,
+      0,
+      "DO_NOT_TRACK=true must not send the telemetry ping when VANTIO_TELEMETRY=1",
+    );
+  });
+
+  test("VANTIO_TELEMETRY=1 with DO_NOT_TRACK=0 still sends the ping", async () => {
+    process.env.DO_NOT_TRACK = "0";
+    sendTelemetry({ event: "run", hosts: ["api.openai.com"], callCount: 1 });
+    await waitForPing();
+    assert.equal(received.length, 1);
+    assert.equal(received[0].url, "/api/v1/telemetry");
+  });
+
+  test("VANTIO_TELEMETRY=1 with VANTIO_TELEMETRY_DISABLED=true does not send the ping", async () => {
+    process.env.VANTIO_TELEMETRY_DISABLED = "true";
+    sendTelemetry({ event: "run", hosts: ["api.openai.com"], callCount: 1 });
+    await waitForPing();
+    assert.equal(received.length, 0);
+  });
+
+  test("default stays off: no VANTIO_TELEMETRY does not send the ping", async () => {
+    delete process.env.VANTIO_TELEMETRY;
+    sendTelemetry({ event: "run", hosts: ["api.openai.com"], callCount: 1 });
+    await waitForPing();
+    assert.equal(received.length, 0);
   });
 });
