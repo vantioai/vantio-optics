@@ -166,9 +166,10 @@ async function checkReaders(runtime, name) {
   // so only this trace is checked.
   const coverage = JSON.parse(vantio(home, ["coverage", "--json"]).stdout);
   const mine = coverage.connections.filter((c) => c.trace_id === trace);
-  assert.equal(mine.length, rows, say("coverage lists every connection"));
-  assert.equal(mine.filter((c) => c.no_host === true).length, noHost, say("coverage marks the no-host entry"));
-  assert.ok(mine.filter((c) => c.destination === WATCHED).every((c) => !("no_host" in c)));
+  // VAN-459: a call with no known host is not a connection row; it is only
+  // counted in counts.calls_without_host.
+  assert.equal(mine.length, known, say("coverage lists the calls with a host"));
+  assert.ok(mine.every((c) => c.destination === WATCHED && !("no_host" in c)), say("no `unknown` connection"));
   assert.equal(coverage.counts.calls_without_host, noHost, say("coverage count"));
   const destinationRows = coverage.systems.flatMap((sys) => [...sys.under_authority, ...sys.outside_authority]);
   assert.ok(!destinationRows.some((r) => r.destination === "unknown"), say("coverage has no `unknown` row"));

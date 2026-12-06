@@ -2,7 +2,8 @@
 httpie and aria2c command line, config file and list file that it can read.
 
 The only changes from main are for a -K / -i file that is not a regular file
-(FIFO, device, socket, /dev/stdin) or is over the size cap.
+(FIFO, device, socket, /dev/stdin) or is over the size cap, and the VAN-459
+changes: shapes listed in `van459_changed` and the `van459` group.
 
 The fixture van394_shapes.json is shared with the Node test
 (packages/vantio-cli/test/van394-shapes.test.js, which also says how
@@ -45,6 +46,13 @@ class ShapeTests(unittest.TestCase):
         with open(_FIXTURE, encoding="utf-8") as fh:
             cls.doc = json.load(fh)
 
+    def want(self, side: str, shape_id: str) -> list:
+        """Main's result, or the VAN-459 result for a shape that VAN-459 changed."""
+        changed = self.doc.get("van459_changed", {})
+        if shape_id in changed:
+            return changed[shape_id]["hosts"]
+        return self.doc["expected_main"][side][shape_id]
+
     def test_the_fixture_has_main_results(self) -> None:
         self.assertTrue(self.doc["expected_main"]["generated_from"])
         self.assertGreaterEqual(len(self.doc["shapes"]), 58)
@@ -56,9 +64,26 @@ class ShapeTests(unittest.TestCase):
         got = _run("shapes")
         wrong = [
             f"{s['id']} {s['tool']} {s['argv']}: got {got['hosts'][s['id']]}, "
-            f"main {self.doc['expected_main']['python'][s['id']]}"
+            f"want {self.want('python', s['id'])}"
             for s in self.doc["shapes"]
-            if got["hosts"][s["id"]] != self.doc["expected_main"]["python"][s["id"]]
+            if got["hosts"][s["id"]] != self.want("python", s["id"])
+        ]
+        self.assertEqual(wrong, [])
+        self.assertLess(got["max_spawn_ms"], 3000)
+        for shape_id, change in self.doc["van459_changed"].items():
+            main = self.doc["expected_main"]
+            self.assertFalse(
+                change["hosts"] == main["python"][shape_id] and change["hosts"] == main["node"][shape_id], shape_id
+            )
+
+    def test_van459_shapes(self) -> None:
+        # No-scheme wget and httpie URLs, a cut or skipped file next to an
+        # unwatched URL, -K - and -i - on DEVNULL, other spellings of /dev/stdin.
+        got = _run("van459")
+        wrong = [
+            f"{s['id']} {s['tool']} {s['argv']}: got {got['hosts'][s['id']]}, expected {s['hosts']} ({s['why']})"
+            for s in self.doc["van459"]
+            if got["hosts"][s["id"]] != s.get("hosts_python", s["hosts"])
         ]
         self.assertEqual(wrong, [])
         self.assertLess(got["max_spawn_ms"], 3000)
@@ -72,6 +97,37 @@ class ShapeTests(unittest.TestCase):
                 wrong.append(f"{s['id']} {s['tool']} {s['argv']}: got {got['hosts'][s['id']]}, expected {want} ({s['why']})")
         self.assertEqual(wrong, [])
         self.assertLess(got["max_spawn_ms"], 3000)
+
+    def test_van459_curl_shapes(self) -> None:
+        # Abbreviated and unknown options, option values, clusters, config
+        # lines, several URLs, globbing.
+        got = _run("van459_curl")
+        wrong = [
+            f"{s['id']} {s['argv']}: got {got['hosts'][s['id']]}, expected {s['hosts']} ({s['why']})"
+            for s in self.doc["van459_curl"]
+            if got["hosts"][s["id"]] != s["hosts"]
+        ]
+        self.assertEqual(wrong, [])
+
+    def test_curl_shapes_match_real_curl_except_where_listed(self) -> None:
+        # curl_truth: the watched hosts real curl contacts (see the Node test
+        # for how it is generated). curl_truth_differs: the shapes that differ
+        # on purpose, each one call with no host.
+        truth = self.doc["curl_truth"]["hosts"]
+        differs = self.doc["curl_truth_differs"]
+        got = {**_run("shapes")["hosts"], **_run("van459_curl")["hosts"]}
+        wrong = []
+        for shape_id, want in truth.items():
+            if want is None:
+                continue
+            mine = got[shape_id]
+            same = None not in mine and sorted(mine) == want
+            if shape_id in differs:
+                if same or mine != [None]:
+                    wrong.append(f"{shape_id}: {mine}, curl {want}, listed as differing")
+            elif not same:
+                wrong.append(f"{shape_id}: got {mine}, curl {want}")
+        self.assertEqual(wrong, [])
 
     @unittest.skipUnless(os.path.exists("/proc/self/environ"), "no /proc here")
     def test_a_regular_file_that_reports_size_zero_is_read_as_main_reads_it(self) -> None:
@@ -97,7 +153,7 @@ class ShapeTests(unittest.TestCase):
         got = _run("shapes")
         for s in self.doc["shapes"]:
             if s["id"] not in mismatch:
-                self.assertEqual(got["hosts"][s["id"]], node_main[s["id"]], s["id"])
+                self.assertEqual(got["hosts"][s["id"]], self.want("node", s["id"]), s["id"])
 
 
 if __name__ == "__main__":
