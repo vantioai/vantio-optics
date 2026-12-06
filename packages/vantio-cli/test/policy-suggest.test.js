@@ -24,9 +24,11 @@ function tmp(prefix) {
 }
 
 function runCli(args, home) {
+  const env = { ...process.env, HOME: home, VANTIO_TELEMETRY: "0", VANTIO_TELEMETRY_DISABLED: "1" };
+  delete env.VANTIO_HOME;
   const r = spawnSync(process.execPath, [CLI_PATH, ...args], {
     encoding: "utf8",
-    env: { ...process.env, HOME: home, VANTIO_TELEMETRY: "0", VANTIO_TELEMETRY_DISABLED: "1" },
+    env,
     timeout: 20000,
   });
   return { code: r.status, stdout: r.stdout, stderr: r.stderr };
