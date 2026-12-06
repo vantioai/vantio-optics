@@ -138,29 +138,85 @@ describe("hostile run files", () => {
     }
   });
 
-  test("an explicit --from symlink to a run file still works", { skip: process.platform === "win32" }, async () => {
+  // --from uses the same nofollow and regular-file check as a runs-folder path.
+  // Dropping that check follows a symlink to this JSON (exit 0, trace 0xevil)
+  // and blocks in open() on a fifo with no writer (spawnSync status null).
+  test("prove --from on a symlink is refused and the target is not read", { skip: process.platform === "win32" }, async () => {
     const { home, dir } = hostileHome();
     try {
       const link = join(home, "link.json");
       symlinkSync(join(dir, "0xevil.json"), link);
+      const started = Date.now();
       const result = await runCli(["prove", `--from=${link}`, "--json"], { HOME: home });
-      assert.equal(result.code, 0, result.stderr);
-      assert.equal(JSON.parse(result.stdout).trace_id, "0xevil");
+      assert.ok(Date.now() - started < 10000, "the command waited on the link");
+      assert.equal(result.code, 1, result.stderr);
+      assert.match(result.stderr, /could not read .*symbolic link/);
+      assert.equal(result.stdout, "");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
   });
 
-  test("an operator-named pipe is still read for --from and --allowlist", { skip: process.platform === "win32" }, () => {
-    const { home, dir } = hostileHome();
+  test("prove --from on a fifo is refused at once", { skip: !HAS_MKFIFO }, () => {
+    const home = mkdtempSync(join(tmpdir(), "vantio-from-fifo-"));
+    try {
+      const fifo = join(home, "in.fifo");
+      assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+      const mode = statSync(fifo).mode;
+      const result = spawnSync(process.execPath, [CLI_PATH, "prove", `--from=${fifo}`, "--json"], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: home, VANTIO_TELEMETRY_DISABLED: "1" },
+        timeout: 3000,
+      });
+      assert.equal(result.signal, null, "the command waited on the fifo");
+      assert.equal(result.status, 1, result.stderr || String(result.error));
+      assert.match(result.stderr, /is not a regular file/);
+      assert.equal(result.stdout || "", "");
+      assert.equal(statSync(fifo).mode, mode);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("prove --from on a symlink to a named pipe is refused at once", { skip: !HAS_MKFIFO }, () => {
+    const home = mkdtempSync(join(tmpdir(), "vantio-from-link-fifo-"));
+    try {
+      const fifo = join(home, "in.fifo");
+      assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+      const link = join(home, "link.json");
+      symlinkSync(fifo, link);
+      const result = spawnSync(process.execPath, [CLI_PATH, "prove", `--from=${link}`, "--json"], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: home, VANTIO_TELEMETRY_DISABLED: "1" },
+        timeout: 3000,
+      });
+      assert.equal(result.signal, null, "the command waited on the pipe");
+      assert.equal(result.status, 1, result.stderr || String(result.error));
+      assert.match(result.stderr, /symbolic link/);
+      assert.equal(result.stdout || "", "");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("prove --from on a device is refused", { skip: process.platform === "win32" }, async () => {
+    const home = mkdtempSync(join(tmpdir(), "vantio-from-dev-"));
+    try {
+      const result = await runCli(["prove", "--from=/dev/null", "--json"], { HOME: home });
+      assert.equal(result.code, 1, result.stderr);
+      assert.match(result.stderr, /\/dev\/null: is not a regular file/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("an operator-named pipe is still read for --allowlist", { skip: process.platform === "win32" }, () => {
+    const { home } = hostileHome();
     try {
       const allow = join(home, "allow.json");
       writeFileSync(allow, JSON.stringify({ schema: "vantio.optics.allowlist.v1", destinations: [] }));
       const env = { PATH: process.env.PATH, HOME: home, VANTIO_TELEMETRY_DISABLED: "1" };
       // `cat |` gives the CLI a real pipe on /dev/stdin.
-      const fromPipe = spawnSync("bash", ["-c", 'cat "$2" | "$0" "$1" prove --from=/dev/stdin --json', process.execPath, CLI_PATH, join(dir, "0xevil.json")], { encoding: "utf8", env, timeout: 15000 });
-      assert.equal(fromPipe.status, 0, fromPipe.stderr);
-      assert.equal(JSON.parse(fromPipe.stdout).trace_id, "0xevil");
       const allowPipe = spawnSync("bash", ["-c", 'cat "$2" | "$0" "$1" coverage --json --allowlist=/dev/stdin', process.execPath, CLI_PATH, allow], { encoding: "utf8", env, timeout: 15000 });
       assert.equal(allowPipe.status, 0, allowPipe.stderr);
     } finally {

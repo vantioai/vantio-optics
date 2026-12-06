@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join } from "node:path";
 import { homedir, hostname } from "node:os";
-import { closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync, rmSync, readdirSync, statSync, existsSync, watch, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync, rmSync, readdirSync, statSync, watch, writeSync } from "node:fs";
 import { randomUUID }    from "node:crypto";
 
 const require = createRequire(import.meta.url);
@@ -935,13 +935,14 @@ function findRunByPrefix(dir, prefix, cmd = "prove") {
   return { path: join(dir, matches[0]), empty: false };
 }
 
-// Run files are read only when they are regular files, not through a symlink.
-// An explicit --from path is the operator's choice: a symlink or a pipe is read.
-function readJsonFile(path, options) {
-  const explicit = Boolean(options && options.explicit);
+// Every path, including an explicit --from, is read only when it is a regular
+// file. A symlink is refused before open (lstat, then O_NOFOLLOW), so the
+// target is never followed and a symlink to a pipe cannot hang the command.
+// A fifo or a device named directly is refused the same way.
+function readJsonFile(path) {
   let text;
   try {
-    text = readRecordFile(path, { nofollow: !explicit, explicit });
+    text = readRecordFile(path, { nofollow: true });
   } catch (err) {
     return { unreadable: true, error: err };
   }
@@ -1063,9 +1064,16 @@ async function proveCommand(args) {
   let logPath;
   if (values.from) {
     logPath = values.from.replace(/^~/, homedir());
-    if (!existsSync(logPath)) {
-      process.stderr.write(`vantio prove: file not found: ${logPath}\n`);
-      process.exit(1);
+    // lstat does not follow. A symlink, including a dangling one or a symlink
+    // to a pipe, stays for readJsonFile to refuse without opening the target.
+    try {
+      lstatSync(logPath);
+    } catch (err) {
+      if (!err || err.code === "ENOENT") {
+        process.stderr.write(`vantio prove: file not found: ${logPath}\n`);
+        process.exit(1);
+      }
+      failUnreadable("prove", logPath, err);
     }
   } else if (values.run) {
     const found = findRunByPrefix(dir, values.run, "prove");
@@ -1088,7 +1096,7 @@ async function proveCommand(args) {
     process.stderr.write(`[ ∅ VANTIO ] Using most recent run log: ~/.vantio/runs/${logPath.split(/[\\/]/).pop()}\n`);
   }
 
-  const loaded = readJsonFile(logPath, { explicit: Boolean(values.from) });
+  const loaded = readJsonFile(logPath);
   if (loaded.unreadable || loaded.corrupt) failUnreadable("prove", logPath, loaded.error);
   const log = loaded.json;
   if (!log || typeof log !== "object" || Array.isArray(log)) {
@@ -1096,7 +1104,8 @@ async function proveCommand(args) {
     process.exit(1);
   }
   // A file picked from the runs folder must be a run log, as for tail,
-  // search and diff (VAN-415). An explicit --from file is read as before.
+  // search and diff (VAN-415). An explicit --from file may be any JSON
+  // object when that file is a regular file.
   if (!values.from && log.vantio_run_log !== "1") {
     process.stderr.write(`vantio prove: not a Vantio run log: ${logPath}\n`);
     process.exit(1);
