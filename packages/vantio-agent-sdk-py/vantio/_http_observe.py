@@ -368,6 +368,7 @@ def _append(rec: dict[str, Any]) -> None:
         if session is not None:
             session["calls"].append(rec)
     _note_live(rec, session["trace_id"] if session is not None else None)
+    _note_running(rec)
 
 
 def _clock_local(moment: datetime) -> str:
@@ -750,6 +751,11 @@ def _urllib_method(url: Any, data: Any) -> str:
     """
     try:
         if hasattr(url, "get_method"):
+            # A Request subclass can override get_method(). urllib sends what
+            # that returns, so ask it. The stock Request is handled below so
+            # that data passed to urlopen() next to a Request still counts.
+            if type(url).get_method is not urllib.request.Request.get_method:
+                return str(url.get_method()).upper()
             explicit = getattr(url, "method", None)
             if explicit:
                 return str(explicit).upper()
@@ -2313,6 +2319,190 @@ def _counted_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [c for c in calls if c and c.get("hostname")]
 
 
+
+_RUN_INTERVAL_DEFAULT_MS = 5000
+_RUN_INTERVAL_MIN_MS = 1000
+_RUN_INTERVAL_MAX_MS = 3600000
+_RUN_MIN_GAP_S = 0.25
+
+_run_write_lock = threading.Lock()
+_run_state_lock = threading.Lock()
+_run_closed = True
+_run_interval_ms = 0
+_run_last_write = 0.0
+_run_hosts_seen: set[str] = set()
+_run_flush: Optional[threading.Timer] = None
+# The pid that may write this run's record. None: no limit (shield() blocks).
+# Set by start_running_record() for the process-wide wrap.
+_run_owner_pid: Optional[int] = None
+_run_stop: Optional[threading.Event] = None
+_run_thread: Optional[threading.Thread] = None
+_run_tmp_seq = 0
+# How many of the calls in the record this process, as owner, wrote last time.
+# It moves only after the record file was replaced.
+_run_own_count = 0
+# Calls this process, when it is not the owner, already added to the record of
+# the same run (VAN-387). Keyed by id(); the value keeps the call alive so an id
+# is never reused.
+_run_sent: dict[int, Any] = {}
+
+
+def _run_after_fork_in_child() -> None:
+    """A forked child starts with new locks (VAN-492).
+
+    A lock another thread held at fork() would stay locked in the child for
+    ever: that thread does not exist there. A `with` block the forking thread
+    was inside still releases the old lock object, so replacing them is safe.
+    """
+    global _lock, _run_write_lock, _run_state_lock, _run_flush, _run_stop, _run_thread, _run_closed, _run_own_count
+    _lock = threading.Lock()
+    _run_write_lock = threading.Lock()
+    _run_state_lock = threading.Lock()
+    # The parent's timer and update thread do not exist in the child.
+    _run_flush = None
+    _run_stop = None
+    _run_thread = None
+    if _run_owner_pid is not None:
+        # Under the process-wide wrap the parent owns the run's record
+        # (VAN-458). The child never starts or replaces it, so it keeps no
+        # running record. It may add only the calls it makes from here on to
+        # the record of the same run (VAN-387): the calls it inherited are the
+        # parent's, so they count as already added.
+        _run_closed = True
+    _run_own_count = 0
+    _run_sent.clear()
+    if _run_owner_pid is not None:
+        for c in _calls:
+            _run_sent[id(c)] = c
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_run_after_fork_in_child)
+
+
+def _run_record_interval_ms(value: Optional[str] = None) -> int:
+    """Milliseconds between running-record updates, from VANTIO_RUN_RECORD_INTERVAL_MS.
+
+    Default 5000. Values below 1000 become 1000. "0" or "off" turns the
+    running record off (returns 0). An unreadable value gives the default.
+    Same rule as the CLI.
+    """
+    if value is None:
+        value = os.environ.get("VANTIO_RUN_RECORD_INTERVAL_MS", "")
+    raw = str(value).strip().lower()
+    if raw == "":
+        return _RUN_INTERVAL_DEFAULT_MS
+    if raw in ("0", "off"):
+        return 0
+    # ASCII digits only: str.isdigit() alone accepts characters int() rejects.
+    if not (raw.isascii() and raw.isdigit()):
+        return _RUN_INTERVAL_DEFAULT_MS
+    try:
+        return min(_RUN_INTERVAL_MAX_MS, max(_RUN_INTERVAL_MIN_MS, int(raw)))
+    except ValueError:
+        return _RUN_INTERVAL_DEFAULT_MS
+
+
+def start_running_record() -> None:
+    """Keep ~/.vantio/runs/<trace>.json up to date while the process runs.
+
+    The record carries run_state "running". The final record written by
+    uninstall() replaces it and has no run_state. Used by the process-wide
+    wrap (`vantio run python ...`), not by short shield() blocks. Only the
+    first process of a run writes its record, running or final: a child that
+    inherits the same trace id leaves the parent's record alone.
+    """
+    global _run_closed, _run_interval_ms, _run_stop, _run_thread, _run_last_write, _run_owner_pid
+    owner = os.environ.get("VANTIO_RUN_RECORD_OWNER_PID")
+    if owner and owner != str(os.getpid()):
+        _run_owner_pid = -1
+        return
+    os.environ["VANTIO_RUN_RECORD_OWNER_PID"] = str(os.getpid())
+    _run_owner_pid = os.getpid()
+    interval = _run_record_interval_ms()
+    if interval <= 0:
+        return
+    with _run_state_lock:
+        if _run_thread is not None:
+            return
+        _run_closed = False
+        _run_interval_ms = interval
+        _run_last_write = 0.0
+        _run_hosts_seen.clear()
+        stop = threading.Event()
+        _run_stop = stop
+
+    def loop() -> None:
+        while not stop.wait(interval / 1000.0):
+            _write_running()
+
+    thread = threading.Thread(target=loop, name="vantio-run-record", daemon=True)
+    _run_thread = thread
+    thread.start()
+
+
+def _stop_running_record() -> None:
+    global _run_closed, _run_stop, _run_thread
+    with _run_state_lock:
+        stop, thread = _run_stop, _run_thread
+        _run_stop = None
+        _run_thread = None
+    if stop is not None:
+        stop.set()
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout=2.0)
+
+
+def _schedule_flush(wait: float) -> None:
+    """One held-back write. The timer is started outside the write lock."""
+    global _run_flush
+    with _run_state_lock:
+        if _run_flush is not None:
+            return
+        timer = threading.Timer(wait, _flush_running)
+        timer.daemon = True
+        _run_flush = timer
+        timer.start()
+
+
+def _write_running() -> None:
+    global _run_last_write
+    wait = 0.0
+    with _run_write_lock:
+        if _run_closed:
+            return
+        now = time.monotonic()
+        # The gap is checked under the same lock as the write. Two callers
+        # (a new host and a timer) cannot both pass it.
+        if _run_last_write != 0.0:
+            wait = _RUN_MIN_GAP_S - (now - _run_last_write)
+        if wait <= 0:
+            _run_last_write = now
+            _write_run_log(running=True)
+            return
+    _schedule_flush(wait)
+
+
+def _flush_running() -> None:
+    global _run_flush
+    with _run_state_lock:
+        _run_flush = None
+    _write_running()
+
+
+def _note_running(rec: dict[str, Any]) -> None:
+    """Write the running record now when a destination is new (at most 4 a second)."""
+    try:
+        if _run_closed:
+            return
+        host = str(rec.get("hostname") or "")
+        if not host or host in _run_hosts_seen:
+            return
+        _run_hosts_seen.add(host)
+        _write_running()
+    except Exception:
+        return
+
 _RUN_LOG_LOCK_WAIT_S = 2.0
 _RUN_LOG_LOCK_STALE_S = 10.0
 _RUN_LOG_MAX_BYTES = 512 * 1024 * 1024
@@ -2452,10 +2642,19 @@ def _merge_run_log(existing: Optional[dict[str, Any]], mine: dict[str, Any]) -> 
     return merged
 
 
-def _write_run_log(trace_id: Optional[str] = None, calls: Optional[list[dict[str, Any]]] = None, started: Optional[float] = None) -> None:
+def _write_run_log(
+    trace_id: Optional[str] = None,
+    calls: Optional[list[dict[str, Any]]] = None,
+    started: Optional[float] = None,
+    running: bool = False,
+) -> None:
+    global _run_tmp_seq, _run_own_count
     trace_id = trace_id if trace_id is not None else _trace_id
     calls = list(calls if calls is not None else _calls)
     started = started if started is not None else _started_ms
+    # Under the process-wide wrap one process owns the run's record (VAN-458).
+    wrap_trace = _run_owner_pid is not None and trace_id == _trace_id
+    owner = wrap_trace and _run_owner_pid == os.getpid()
     if not calls or not trace_id:
         return
     try:
@@ -2493,6 +2692,7 @@ def _write_run_log(trace_id: Optional[str] = None, calls: Optional[list[dict[str
             "mediation": ",".join(mediations),
             "started_at": datetime.fromtimestamp(started, timezone.utc).isoformat() if started else now.isoformat(),
             "generated_at": now.isoformat(),
+            **({"run_state": "running", "update_interval_ms": _run_interval_ms} if running else {}),
             "calls": calls,
             "summary": {
                 "total_calls": len(counted),
@@ -2510,15 +2710,70 @@ def _write_run_log(trace_id: Optional[str] = None, calls: Optional[list[dict[str
         safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in trace_id)[:80]
         path = os.path.join(runs, f"{safe}.json")
         with _run_log_lock(path):
-            merged = _merge_run_log(_read_existing_run_log(path, trace_id, run_id), payload)
-            tmp = f"{path}.{os.getpid()}.tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(merged, fh, indent=2)
-                fh.write("\n")
-            os.replace(tmp, path)
+            existing = _read_existing_run_log(path, trace_id, run_id)
+            sent: list[dict[str, Any]] = []
+            if wrap_trace and not owner:
+                # Not the owner (VAN-458). It never starts or replaces the
+                # record. It may add its calls to the record of the same run
+                # (VAN-387); that keeps the owner's run_state.
+                if existing is None:
+                    return
+                # Only calls this process made and has not added yet. The
+                # owner alone sets run_state: the append never carries it.
+                sent = [c for c in calls if _run_sent.get(id(c)) is not c]
+                if not sent:
+                    return
+                mine = dict(payload, calls=sent)
+                mine.pop("run_state", None)
+                mine.pop("update_interval_ms", None)
+                merged = _merge_run_log(existing, mine)
+            elif owner:
+                # The owner writes its own calls, then the calls other
+                # processes of the run added after its last write.
+                others = existing["calls"][_run_own_count:] if existing is not None else []
+                if others:
+                    payload["calls"] = calls + others
+                    payload["summary"] = _merged_summary(payload, payload["summary"], payload["calls"])
+                merged = payload
+            else:
+                merged = _merge_run_log(existing, payload)
+            # Temp file in the same directory, then rename: a reader sees the
+            # old record or the new one, never half of one. The temp name does
+            # not end in .json.
+            _run_tmp_seq += 1
+            tmp = f"{path}.{os.getpid()}.{_run_tmp_seq}.tmp"
+            try:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(merged, fh, indent=2)
+                    fh.write("\n")
+                os.replace(tmp, path)
+            except Exception:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+            # Only now is the record on disk.
+            if owner:
+                _run_own_count = len(calls)
+            elif wrap_trace:
+                for c in sent:
+                    _run_sent[id(c)] = c
     except Exception:
         return
+
+
+def _finish_run_log(session: dict[str, Any]) -> None:
+    """Stop the running record, then write the final record that replaces it."""
+    global _run_closed, _run_owner_pid, _run_own_count
+    _stop_running_record()
+    with _run_write_lock:
+        _run_closed = True
+        _write_run_log(session["trace_id"], session["calls"], session["started"])
+        _run_owner_pid = None
+        _run_own_count = 0
+        _run_sent.clear()
 
 
 class _InstallToken:
@@ -2595,7 +2850,10 @@ def uninstall(token: Optional[_InstallToken] = None) -> None:
         _depth -= 1
         last = _depth == 0
     if finished is not None:
-        _write_run_log(finished["trace_id"], finished["calls"], finished["started"])
+        if finished["trace_id"] == _trace_id:
+            _finish_run_log(finished)
+        else:
+            _write_run_log(finished["trace_id"], finished["calls"], finished["started"])
     if last:
         with _lock:
             if _depth != 0:
