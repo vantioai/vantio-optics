@@ -129,8 +129,10 @@ const MD_FIELDS = {
   hostname: "CALLHOST",
   ts: "CALLTS",
 };
-const evil = (tag) => `${tag}\u001b[31m\r\nFAKE ${tag}\u009b`;
-const shown = (tag) => `${tag}?[31m??FAKE ${tag}?`;
+// No Markdown punctuation in the markers, so the expected text is the same
+// whether or not a field is also Markdown-escaped (open-core escapes it).
+const evil = (tag) => `${tag}\u001b(31m\r\nFAKE ${tag}\u009b`;
+const shown = (tag) => `${tag}?(31m??FAKE ${tag}?`;
 
 function markdownFixture() {
   const home = mkdtempSync(join(tmpdir(), "vantio-ctl-md-"));
