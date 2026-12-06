@@ -121,3 +121,31 @@ Run on the working tree of this commit:
 - Writing to `/dev/stdout` when stdout is a file opened with `>>` appends, as the shell set it up. Not tested.
 - Not tested on macOS. Windows keeps the earlier path (no `/dev/fd`).
 - Ships only at the next CLI release, with Zach's go.
+
+## Follow-up: `prove --out` refuses every symlink (Nov 28 review)
+
+Base: vantio-optics `8d4679b` (main `6387d1bd` merged in).
+
+**Finding.** After the own-descriptor check, `writeOwnerOnly()` opened what a symlink named and wrote to it when it was not a regular file. A symlink to a FIFO with no reader blocked the command on `open()`.
+
+**Change** (`packages/vantio-cli/bin/vantio.js`): after `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` and `/proc/self/fd/N`, every symlink is refused with exit 1 ("it is a symbolic link"). Its target is never opened. A pipe or device named directly is still written, and only a regular file is made 0600.
+
+**Tests** (`proof-out-target.test.js`, 9):
+- New: a symlink to `/dev/null` is refused.
+- New: a symlink to a FIFO with no reader exits 1 in under 10 s, and the pipe gets no bytes and keeps mode 0644.
+- New: a dangling symlink is refused and nothing is created at its target.
+- New negative case: a new `--out` path is created with mode 0600.
+- The earlier tests still pass: a symlink to a file is refused, a regular file is made 0600, a named pipe keeps its mode, and `/dev/stdout` and `/dev/fd/1` work.
+
+Mutation check: with `vantio.js` back on `8d4679b`, three tests fail and six pass. The symlink-to-device and symlink-to-FIFO tests fail because the old code followed the link. The dangling-symlink test fails only on its message, because the old code also exited 1 (ENOENT).
+
+| Command | rc | Result |
+| --- | --- | --- |
+| `node --check packages/vantio-cli/bin/vantio.js` | 0 | |
+| `pnpm lint` | 0 | |
+| `node --test packages/vantio-cli/test/proof-out-target.test.js` | 0 | 9 pass |
+| `node --test packages/vantio-cli/test/hostile-run-files.test.js` | 0 | 10 pass |
+| `node --test packages/vantio-optics-mcp/test/hostile-runs.test.js` | 0 | 7 pass |
+| `node --test test/extension-output.test.js` | 0 | 2 pass |
+
+The full suite is for Cursor.

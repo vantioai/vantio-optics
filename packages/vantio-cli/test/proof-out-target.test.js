@@ -1,6 +1,6 @@
 // VAN-395 follow-up: --out may name a pipe or a terminal. /dev/stdout and
-// /dev/fd/N are this process's own descriptors, a symlink to a device cannot
-// replace a file, and only a regular file is made 0600.
+// /dev/fd/N are this process's own descriptors. Any other symlink is refused
+// without opening what it names, and only a regular file is made 0600.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -59,13 +59,67 @@ describe("prove --out to a pipe or a terminal", { skip: !POSIX }, () => {
     });
   }
 
-  test("a symlink to a device is followed", async () => {
+  test("a symlink to a device is refused", async () => {
     const home = homeWithRun();
     try {
       const link = join(home, "to-null.html");
       symlinkSync("/dev/null", link);
       const result = await runCli(["prove", "--run=0xout", `--out=${link}`], home);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /could not write .*symbolic link/);
+      assert.doesNotMatch(result.stdout, /Proof artifact written/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a symlink to a named pipe is refused at once, and nothing is written to the pipe", { skip: !HAS_MKFIFO }, async () => {
+    const home = homeWithRun();
+    try {
+      const fifo = join(home, "proof.fifo");
+      assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+      chmodSync(fifo, 0o644);
+      const link = join(home, "to-fifo.html");
+      symlinkSync(fifo, link);
+      // No reader is attached: opening the pipe for writing would block, and
+      // runCli kills the command after 15 s (code null).
+      const started = Date.now();
+      const result = await runCli(["prove", "--run=0xout", `--out=${link}`], home);
+      assert.equal(result.code, 1, result.stderr);
+      assert.ok(Date.now() - started < 10000, "the command did not wait on the pipe");
+      assert.match(result.stderr, /could not write .*symbolic link/);
+      // A non-blocking reader sees no bytes: the pipe was never written.
+      const peek = spawnSync("timeout", ["2", "cat", fifo], { encoding: "utf8" });
+      assert.equal(peek.stdout || "", "");
+      assert.equal(statSync(fifo).mode & 0o777, 0o644);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a dangling symlink is refused and nothing is created at its target", async () => {
+    const home = homeWithRun();
+    try {
+      const target = join(home, "made-by-link.html");
+      const link = join(home, "dangling.html");
+      symlinkSync(target, link);
+      const result = await runCli(["prove", "--run=0xout", `--out=${link}`], home);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /symbolic link/);
+      assert.throws(() => statSync(target), /ENOENT/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a new --out path is created 0600 (negative case)", async () => {
+    const home = homeWithRun();
+    try {
+      const out = join(home, "new-proof.html");
+      const result = await runCli(["prove", "--run=0xout", `--out=${out}`], home);
       assert.equal(result.code, 0, result.stderr);
+      assert.match(readFileSync(out, "utf8"), /<!DOCTYPE html>/);
+      assert.equal(statSync(out).mode & 0o777, 0o600);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

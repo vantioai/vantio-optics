@@ -976,11 +976,12 @@ function writeAllSync(fd, text) {
   }
 }
 
-// The proof is written for the owner only and never through a symlink onto a
-// file. /dev/stdout, /dev/stderr and /dev/fd/N write to that descriptor. A
-// symlink to a pipe, a terminal or another device is followed, because
-// writing there cannot replace a file. Only a regular file is made 0600, so
-// --out=/dev/null does not change /dev/null.
+// The proof is written for the owner only and never through a symlink.
+// /dev/stdout, /dev/stderr and /dev/fd/N write to that descriptor. After that
+// check every symlink is refused, whatever it names (a file, a pipe, a device
+// or nothing): its target is never opened, so a symlink to a pipe cannot hang
+// the command. A pipe or device named directly is still written. Only a
+// regular file is made 0600, so --out=/dev/null does not change /dev/null.
 function writeOwnerOnly(path, text) {
   const own = process.platform === "win32" ? null : ownDescriptor(path);
   if (own != null) {
@@ -992,17 +993,10 @@ function writeOwnerOnly(path, text) {
   try {
     fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | nofollow, 0o600);
   } catch (err) {
-    if (!err || err.code !== "ELOOP" || !nofollow) throw err;
-    // A symlink. Open what it names without O_CREAT or O_TRUNC, so nothing is
-    // created or cut, and write only when it is not a regular file.
-    const linked = openSync(path, fsConstants.O_WRONLY);
-    try {
-      if (fstatSync(linked).isFile()) throw err;
-      writeAllSync(linked, text);
-    } finally {
-      closeSync(linked);
+    if (err && err.code === "ELOOP" && nofollow) {
+      throw new Error("it is a symbolic link; name the file, pipe or device itself");
     }
-    return;
+    throw err;
   }
   try {
     if (fstatSync(fd).isFile()) fchmodSync(fd, 0o600);
