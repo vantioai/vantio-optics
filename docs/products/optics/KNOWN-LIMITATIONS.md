@@ -48,8 +48,8 @@ Next release. Not in the published CLI yet.
 
 - `vantio demo` marks its run file as a demo run.
 - `vantio discover` and `vantio search` leave demo runs out by default. `discover` says how many it left out.
-- `--include-demo` on either command shows them, marked `(demo)`.
-- A demo file written by an older CLI is also left out. It is known by the program name `vantio-demo` and the demo host `optics-demo.invalid`.
+- `--include-demo` on either command shows them. `discover` marks those rows `(demo)`.
+- A demo run is known by the program name `vantio-demo` and the demo host `optics-demo.invalid`, so a demo file written by an older CLI is also left out. A `demo` field alone does not leave a run out.
 - `vantio search --run=<trace id>` still finds a demo run by its trace id.
 - `tail`, `diff`, `prove`, `status`, and the MCP reader do not change. They read a demo file like any other run.
 
