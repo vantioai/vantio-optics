@@ -196,6 +196,10 @@ test(
     assert.doesNotMatch(text, /Observe\s*\+\s*Enforce\s*\+\s*Control/);
     assert.doesNotMatch(text, /in one purchase/i);
   }
+  const readme = readFileSync(join(gate, "README.md"), "utf8");
+  assertClean(readme, "gate-mcp README.md");
+  assert.doesNotMatch(readme, /in one purchase/i);
+  assert.doesNotMatch(readme, /Observe\s*,\s*Enforce\s*,\s*(and\s+)?Control/i);
 });
 
 test("no MCP tool description or output shows a price or 'talk to sales'", async () => {
