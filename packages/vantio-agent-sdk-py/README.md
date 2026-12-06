@@ -2,7 +2,7 @@
 
 **Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics does not block, redact, or cap spend on its own.
 
-Optics helps you see. [Phantom Engine](https://vantio.ai/phantom) is runtime protection on enrolled Linux — Observe, Enforce, and Control in one purchase. Contact Vantio. [Enterprise](https://vantio.ai/enterprise) adds governance when you need proof and process on top. Contact Vantio. Continuous Assurance is how the suite stays true after install; it is not a separate product.
+Optics helps you see. It does not block, redact or enforce. Roadmap: [Phantom Engine](https://vantio.ai/phantom), runtime protection on enrolled Linux. Contact Vantio. [Enterprise](https://vantio.ai/enterprise) adds governance when you need proof and process on top. Contact Vantio. Continuous Assurance is how the suite stays true after install; it is not a separate product.
 
 > **Optics** (Free) · **Phantom Engine** (Contact Vantio) · **Enterprise** (Contact Vantio)
 
@@ -44,7 +44,7 @@ When the hostname is in the supported provider catalog, the record names that pr
 
 A trace with no supported call does not write a run log. The empty view is Optics status `Not observed` and observed outcome `No supported AI call observed`.
 
-Telemetry is unchanged: it stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` still override that opt-in. Phantom Engine and Enterprise APIs stay separately provisioned. Free Optics still needs no account and no API key.
+Telemetry is unchanged: it stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` still override that opt-in. Free Optics still needs no account and no API key.
 
 ## 3.0.15 — telemetry wording
 
@@ -106,88 +106,74 @@ get_current_trace_id()  # None — outside shield() frame
 
 ---
 
-## fetch_policy() — policy retrieval
+## fetch_policy() — does not fetch
 
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
+Scope: makes no request and needs no key. Free Vantio Optics runs local-first with no account and no API key. Roadmap: a Phantom Engine / Enterprise control plane serving this policy.
 
-Fetches your tenant's governance policy from `GET /api/v1/config`. Fails open — if the
-control plane is unreachable, a permissive default policy is returned so your agent never
-stalls waiting for governance.
+`fetch_policy` does not make a request and does not send the API key. It writes a
+warning to stderr and returns a default `VantioPolicy`, with every flag off and every
+list empty. Optics does not apply the result and does not block or redact anything.
 
 ```python
-from vantio import fetch_policy, redact_pii
+from vantio import fetch_policy
 import os
 
 policy = fetch_policy(os.environ["VANTIO_API_KEY"])
-
-# Check enforcement flags
-if policy.enforce:
-    if "api.openai.com" in policy.blocked_hosts:
-        raise RuntimeError("OpenAI is blocked by policy")
-
-# Use with redact_pii for SDK-side PII scrubbing
-if policy.pii_redact:
-    result = redact_pii(user_input, policy.pii_types)
-    prompt = result.text   # PII scrubbed before the LLM call
+# policy.enforce is False and policy.blocked_hosts is []. Optics does not act on them.
 ```
 
 `VantioPolicy` fields:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `enforce` | `bool` | Master switch — when `False`, calls are observed but never blocked/redacted |
-| `pii_redact` | `bool` | Whether to redact PII from requests |
-| `pii_types` | `list[str]` | PII categories to redact (`"ssn"`, `"email"`, `"credit_card"`, `"phone"`) |
-| `allowed_hosts` | `list[str]` | Allow-list of LLM hosts; empty = all known hosts allowed |
-| `blocked_hosts` | `list[str]` | Deny-list of LLM hosts |
-| `max_request_bytes` | `int` | Hard cap on outbound request size; `0` = no limit |
-| `spend_cap_usd` | `float` | Soft USD spend cap; `0` = no cap |
+| `enforce` | `bool` | Accepted for compatibility. Optics does not apply this field: nothing is blocked or redacted whether it is `True` or `False`. Roadmap: reserved for a policy layer that is not part of Optics. |
+| `pii_redact` | `bool` | Accepted for compatibility. Optics does not act on it. |
+| `pii_types` | `list[str]` | Accepted for compatibility. Optics does not act on it. |
+| `allowed_hosts` | `list[str]` | Accepted for compatibility. Optics does not act on it. |
+| `blocked_hosts` | `list[str]` | Accepted for compatibility. Optics does not act on it and blocks no host. |
+| `max_request_bytes` | `int` | Accepted for compatibility. Optics does not act on it. |
+| `spend_cap_usd` | `float` | Accepted for compatibility. Optics does not act on it. |
+
+Roadmap: these fields are reserved for a policy layer that is not part of Optics.
 
 ---
 
-## redact_pii() — local PII scrubbing
+## redact_pii() — does not redact
 
-Pure, side-effect-free local PII redaction using the same patterns as the CLI interceptor
-and `@vantio/agent-sdk`. No content leaves the process.
+`redact_pii` does not remove PII. It returns the text unchanged with an empty
+`redactions` list and writes a warning to stderr. It stays in the SDK so existing
+code keeps working. Optics stores no prompts or completions, so it has nothing to
+scrub. Do not rely on this function to remove PII before a call.
 
 ```python
 from vantio import redact_pii
 
 result = redact_pii("Contact bob@example.com or call 555-123-4567")
-# result.text       → "Contact [VANTIO_REDACTED:EMAIL] or call [VANTIO_REDACTED:PHONE]"
-# result.redactions → ["email", "phone"]
+# result.text       → "Contact bob@example.com or call 555-123-4567"   (unchanged)
+# result.redactions → []
 ```
 
-Pass a custom `pii_types` list to control which categories are scanned (values are
-case-insensitive):
-
-```python
-result = redact_pii(text, pii_types=["email", "ssn"])
-```
-
-Built-in categories: `ssn`, `email`, `credit_card`, `phone`.
+The `pii_types` argument is accepted and ignored.
 
 `RedactionResult` fields:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `text` | `str` | Input string with PII replaced by `[VANTIO_REDACTED:LABEL]` tokens |
-| `redactions` | `list[str]` | Category name per matched span (one entry per replacement) |
+| `text` | `str` | The input string, unchanged |
+| `redactions` | `list[str]` | Always empty |
 
 ---
 
 ## report_anomaly() — cloud ingest
 
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
+Scope: optional. It sends event metadata only when `VANTIO_CLOUD_INGEST=true` and an API key are set. Free Vantio Optics does not need it; it runs local-first with no account and no API key.
 
 ```python
 async with shield():
     await run_agent()
     await report_anomaly(
         target_host="api.openai.com",
-        bytes_severed=14382,
-        # Valid values: "OBSERVED" | "ALLOWED" | "REDACTED" | "BLOCKED_HOST" | "BLOCKED_SIZE" | "BLOCKED_SPEND"
-        action_taken="BLOCKED_HOST",
+        action_taken="OBSERVED",
     )
 ```
 
@@ -206,7 +192,9 @@ Free Optics runs on this machine with no account and no API key. These three var
 | `VANTIO_TELEMETRY_DISABLED` | Set to `1` to keep the ping off even when `VANTIO_TELEMETRY=1`. |
 | `DO_NOT_TRACK` | Set to `1` to keep the ping off even when `VANTIO_TELEMETRY=1`. |
 
-The variables below are for a separately provisioned Phantom Engine or Enterprise control plane. They are not required for free Optics.
+Released versions accept only `1`. From the next release, any value other than empty, `0` or `false` (trimmed, any case) also works, so `DO_NOT_TRACK=true` turns the ping off. `VANTIO_TELEMETRY` still opts in only with `1`.
+
+The variables below only affect `report_anomaly()`. They are not required for free Optics.
 
 | Variable | Description |
 |---|---|

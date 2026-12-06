@@ -250,6 +250,11 @@ class CustomerSurfaceTests(unittest.TestCase):
         self.assertIn("VANTIO_TELEMETRY=1", readme)
         self.assertIn("VANTIO_TELEMETRY_DISABLED=1", readme)
         self.assertIn("DO_NOT_TRACK=1", readme)
-        self.assertIn("separately provisioned", readme)
+        # VAN-388: nothing says Phantom Engine enforces or protects today.
+        self.assertIn("It does not block, redact or enforce.", readme)
+        self.assertIn("Roadmap: [Phantom Engine]", readme)
+        self.assertIn("no account and no API key", readme)
+        for claim in ("is runtime protection", "enforces rules", "Enforcement is provided by Phantom Engine"):
+            self.assertNotIn(claim, readme)
         for stale in ("stripe", "trial key", "vantio login", "dashboard", "whoami"):
             self.assertNotIn(stale, lowered)

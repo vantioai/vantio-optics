@@ -308,6 +308,8 @@ VANTIO_TELEMETRY_DISABLED=1 vantio run node agent.js
 DO_NOT_TRACK=1 vantio run node agent.js
 ```
 
+Released versions accept only `1`. From the next release, any value other than empty, `0` or `false` (trimmed, any case) also works, so `DO_NOT_TRACK=true` turns the ping off. `no` and `off` opt out the same way: `optOutSet` in `packages/vantio-cli/bin/telemetry.cjs` treats them as set, because they are not empty, `0`, or `false`. `VANTIO_TELEMETRY` still opts in only with `1`.
+
 **What is sent (only when opted in):**
 
 | Field | Value |
