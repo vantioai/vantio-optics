@@ -394,13 +394,9 @@ test("a `{` line of 256 KiB minus 1 to plus 3 bytes never costs the next line", 
     const got = enforce.out[size];
     assert.equal(got.before, true, `enforce ${size}: the line before`);
     assert.equal(got.after, true, `enforce ${size}: the next lines survive`);
-    if (size <= 262144) {
-      // Negative case: at or under the bound, plain JSON is not withheld.
-      assert.equal(got.same, true, `enforce ${size}: unchanged`);
-    } else {
-      assert.equal(got.blocked, true, `enforce ${size}: fixed error`);
-      assert.ok(got.len < 1024, `enforce ${size}: line withheld, child output ${got.len} bytes`);
-    }
+    // Plain JSON is not a JSON-RPC frame, under the bound and past it.
+    assert.equal(got.same, true, `enforce ${size}: unchanged`);
+    assert.equal(got.blocked, false, `enforce ${size}: not withheld`);
   }
 });
 
@@ -429,14 +425,18 @@ p.stdin.close(); p.wait()
 out["plain_200_s"] = time.time() - t0
 `;
 
-test("--mcp-enforce checks an escaped jsonrpc key, a batch, a frame after a BOM or form feed, and a line that does not parse", { skip: !HAS_PY, timeout: 120000 }, async () => {
-  const names = ["escaped_key", "batch", "bom", "form_feed", "no_break_space", "does_not_parse"];
+test("--mcp-enforce checks an escaped jsonrpc key, a batch, and a frame after a BOM or form feed; a line that does not parse is forwarded", { skip: !HAS_PY, timeout: 120000 }, async () => {
+  const names = ["escaped_key", "batch", "bom", "form_feed", "no_break_space"];
   const enforce = await runAgent(SHAPES_AGENT, true, { CANARY });
   for (const name of names) {
     assert.equal(enforce.out[name].canary, false, `${name} reached the child`);
     assert.equal(enforce.out[name].blocked, true, name);
     assert.equal(enforce.out[name].after, true, `${name}: next line`);
   }
+  // A `{` line that does not parse is not a JSON-RPC frame.
+  assert.equal(enforce.out.does_not_parse.same, true);
+  assert.equal(enforce.out.does_not_parse.blocked, false);
+  assert.equal(enforce.out.does_not_parse.canary, true);
   assert.match(enforce.log, /"reason":"batch_rejected"/);
   assert.equal(enforce.log.includes(CANARY), false);
   // Negative case: JSON that is not JSON-RPC passes, and no helper is started for it.
@@ -473,10 +473,8 @@ test("a text-mode line over the bound is not cut inside a multi-byte character",
   assert.deepEqual(observe.out.big, { same: true, replaced: 0, end: true, len: 262159 });
   assert.equal(observe.out.small_same, true);
   const enforce = await runAgent(TEXT_AGENT, true);
-  // Enforce withholds the oversize line; what does reach the child is whole.
-  assert.equal(enforce.out.big.replaced, 0);
-  assert.equal(enforce.out.big.end, true);
-  assert.ok(enforce.out.big.len < 1024);
+  // Oversize non-RPC text is forwarded whole, including the multi-byte tail.
+  assert.deepEqual(enforce.out.big, { same: true, replaced: 0, end: true, len: 262159 });
   assert.equal(enforce.out.small_same, true, "negative case: multi-byte text under the bound is unchanged");
 });
 
@@ -1349,5 +1347,54 @@ test("two threads writing to one child: a frame is checked on its own and every 
   for (const key of ["two_writers_unbuffered", "two_writers_buffered"]) {
     assert.equal(observe.out[key].frames_seen, 12, `observe ${key}: every frame reaches the child`);
     assert.equal(observe.out[key].b_in_order && observe.out[key].a_in_order && observe.out[key].nothing_else, true, `observe ${key}: ${JSON.stringify(observe.out[key])}`);
+  }
+});
+
+// VAN-393: a line that is not a parsed JSON-RPC frame is forwarded.
+// Unprotected control: the previous gate withheld `{ echo hi; }`, a
+// carriage-return progress bar, and an oversize non-RPC `{` line.
+test("--mcp-enforce forwards a line that is not a parsed JSON-RPC frame", { skip: !HAS_PY, timeout: 60000 }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "van393-nonrpc-"));
+  const agent = join(home, "agent.py");
+  writeFileSync(agent, `
+import json, subprocess, threading, time
+out = {}
+def echo(data):
+    return subprocess.run(["cat"], input=data, capture_output=True).stdout
+shell = b"{ echo hi; }\\n"
+bar = b"\\r[====>   ] 50%\\r[========>] 90%\\n"
+big = b"{" + b"a" * 300000 + b"\\n"
+for name, data in (("shell", shell), ("bar", bar), ("big", big)):
+    got = echo(data)
+    out[name] = {"same": got == data, "blocked": b"vantio_mcp_policy_block" in got, "len": len(got)}
+# At once: the shell line is not held until close or a newline.
+p = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+got = bytearray()
+def pump():
+    while True:
+        chunk = p.stdout.read1(64)
+        if not chunk:
+            break
+        got.extend(chunk)
+t = threading.Thread(target=pump, daemon=True); t.start()
+p.stdin.write(b"{ echo hi; }"); p.stdin.flush()
+deadline = time.time() + 2
+while bytes(got) != b"{ echo hi; }" and time.time() < deadline:
+    time.sleep(0.02)
+out["shell_before_close"] = bytes(got) == b"{ echo hi; }"
+p.stdin.close(); t.join(3); p.wait()
+print("RESULT " + json.dumps(out))
+`);
+  try {
+    const { code, stdout, stderr } = await runCli(["run", "--mcp-enforce", "python3", agent], { HOME: home });
+    assert.equal(code, 0, stderr);
+    const out = result(stdout);
+    for (const name of ["shell", "bar", "big"]) {
+      assert.equal(out[name].blocked, false, `${name} blocked ${JSON.stringify(out[name])}`);
+      assert.equal(out[name].same, true, `${name} ${JSON.stringify(out[name])}`);
+    }
+    assert.equal(out.shell_before_close, true, "shell line was held until close");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

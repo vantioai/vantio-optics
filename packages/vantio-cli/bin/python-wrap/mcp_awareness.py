@@ -5,9 +5,9 @@ not listen and does not replace the child process. Observe never changes
 what the child gets. It runs the Node helper for a line after the caller's
 bytes have been handed over, with one exception: when 64 lines or 1 MiB
 are waiting on a buffered pipe, the helper runs at once, and the child may
-not have received those bytes yet. Enforce forwards a checked line only
-when the helper exits 0 and its answer says allow; anything else is
-withheld. A lone CR ends a line, as a newline does.
+not have received those bytes yet. Enforce checks a parsed JSON-RPC frame and forwards that frame only
+when the helper exits 0 and its answer says allow. A line that is not a
+parsed JSON-RPC frame is forwarded. A lone CR ends a line, as a newline does.
 
 The mode, the policy file, the `node` path and the helper's environment
 are read once, when the wrapper installs. Later changes to `os.environ`
@@ -65,7 +65,9 @@ def _config() -> dict:
         # settings from this stored copy, never from the live environment.
         env["VANTIO_MCP_MODE"] = mode
         try:
-            root = env.get("VANTIO_HOME") or str(Path.home() / ".vantio")
+            # Same rule as the run-log readers: a blank VANTIO_HOME is unset.
+            raw = env.get("VANTIO_HOME")
+            root = (raw or "").strip() or str(Path.home() / ".vantio")
         except Exception:
             root = None
         _CONFIG = {"enforce": mode == "enforce", "mode": mode, "env": env, "node": shutil.which("node"), "log_root": root}
@@ -195,6 +197,49 @@ def _nowhere(_data: bytes) -> None:
     return None
 
 
+
+def _json_hold(buf: bytes) -> str:
+    """While a `{` or `[` chunk has no line end yet.
+
+    hold: it may still become a JSON-RPC frame.
+    forward_line: a byte has shown it is not JSON. Forward it and the rest
+    of the line.
+    """
+    try:
+        text = buf.decode("utf-8")
+    except UnicodeDecodeError:
+        return "hold"
+    stripped = text.lstrip(" \t\r\n\x0b\x0c")
+    if not stripped:
+        return "hold"
+    try:
+        json.loads(stripped, parse_int=_number, parse_float=_number)
+    except json.JSONDecodeError as exc:
+        msg = exc.msg.lower()
+        if "unterminated" in msg or exc.pos >= len(stripped):
+            return "hold"
+        return "forward_line"
+    except Exception:
+        return "forward_line"
+    return "hold"
+
+
+def _is_utf8(buf: bytes) -> bool:
+    try:
+        buf.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _rpc_hint(buf: bytes) -> bool:
+    """True when an unfinished line already shows a JSON-RPC key."""
+    text = buf.decode("utf-8", "replace").casefold()
+    if '"jsonrpc"' in text or '"method"' in text:
+        return True
+    return '"id"' in text and ('"result"' in text or '"error"' in text)
+
+
 class _Gate:
     """Per-child line handling (VAN-393).
 
@@ -212,20 +257,21 @@ class _Gate:
     was in what the child gets.
 
     Enforce: blanks at the start of a line are forwarded as they arrive. A
-    line whose first non-blank byte is `{` or `[` is held from that byte to
-    its line end and parsed as JSON here. So is a line where up to 4 bytes
-    of broken UTF-8 come right before the `{` or `[`; those bytes are held
-    with it. JSON that is not JSON-RPC is forwarded without starting node.
-    An object with a `jsonrpc` or `method` key (any case), a batch that
-    holds one, or a line that does not parse goes to the Node helper. The
-    line is forwarded only when the helper exits 0 and its answer says
-    allow (see _ask). A blocked line is withheld, and so is a line whose
-    check did not run or gave no usable answer (`helper_failed`). Any other
-    line is forwarded as it arrives.
+    line whose first non-blank byte is `{` or `[` is held from that byte
+    only while it can still be a JSON-RPC frame. So is a line where up to
+    4 bytes of broken UTF-8 come right before the `{` or `[`; those bytes
+    are held with it. A line that is not a parsed JSON-RPC frame is
+    forwarded at once, including `{ echo hi; }`, a carriage-return progress
+    bar, and an oversize line that is not JSON-RPC. Only a parsed JSON-RPC
+    frame goes to the Node helper. That frame is forwarded only when the
+    helper exits 0 and its answer says allow (see _ask). A blocked frame is
+    withheld, and so is a frame whose check did not run or gave no usable
+    answer (`helper_failed`).
 
     The held part is bounded at _MAX_FRAME, line end included, as in the
-    Node library. Past the bound one oversize gap is logged; enforce
-    withholds the line up to its line end and answers with the fixed error.
+    Node library. Past the bound, a line that is not JSON-RPC is forwarded.
+    A line that already contains a JSON-RPC key is withheld up to its line
+    end, and one oversize gap is logged.
 
     Enforce output: bytes the gate has decided to forward go to `outq`, in
     order, and `send()` hands them to the real write. A short count, None
@@ -372,10 +418,19 @@ class _Gate:
                 take = min(room, n - i)
                 self.held.extend(data[i : i + take])
                 i += take
+                if self.enforce and _json_hold(bytes(self.held)) == "forward_line":
+                    # Not a JSON-RPC frame. Forward what is held and the rest
+                    # of this line. `{ echo hi; }` and a `[====]` progress
+                    # bar take this path before a newline.
+                    chunk = bytes(self.held)
+                    self.held.clear()
+                    self.state = "pass"
+                    out(chunk)
+                    continue
                 if len(self.held) >= _MAX_FRAME:
                     # _MAX_FRAME bytes and no line end among them. The line end
                     # is not consumed here, so the next line is not touched.
-                    self._oversize()
+                    self._oversize(out)
             elif self.pre:  # start, after bytes that are not yet a whole character
                 ch = data[i : i + 1]
                 if ch == b"{" or ch == b"[":
@@ -436,16 +491,19 @@ class _Gate:
     def _line(self, line: bytes, out) -> bool:
         """Handle one held line. True when the line went to `out`."""
         kind = _classify(line)
-        if kind == "plain":
+        # Broken UTF-8 directly before a `{` or `[` can hide a frame. That
+        # line is not text, so it still goes to the helper. Text that is
+        # not a parsed JSON-RPC frame is forwarded.
+        hidden = kind == "bad" and not _is_utf8(line)
+        if kind != "rpc" and not hidden:
             out(line)
             return True
         if not self.enforce:
             # Observe: the child already has the line; the check only logs.
-            if kind == "rpc" or b'"jsonrpc"' in line:
-                self._observe(line)
+            self._observe(line)
             return True
-        # Enforce: the helper decides. A line that does not parse goes to it too.
-        # Fail closed: the line goes on only when the answer says allow.
+        # Enforce: only a parsed JSON-RPC frame is checked. Withhold only
+        # when the answer says to withhold.
         try:
             answer = _ask(line, self.server_id, self.original)
         except Exception:
@@ -457,7 +515,7 @@ class _Gate:
         self.blocked(answer["error"] or _helper_error())
         return False
 
-    def _oversize(self) -> None:
+    def _oversize(self, out) -> None:
         """The held line reached _MAX_FRAME before its newline."""
         head = bytes(self.held)
         self.held.clear()
@@ -465,13 +523,19 @@ class _Gate:
             self.state = "pass"
             self._observe(head)
             return
+        if not _rpc_hint(head):
+            # Oversize and not a JSON-RPC frame. Forward the held bytes and
+            # the rest of the line.
+            self.state = "pass"
+            out(head)
+            return
         self.state = "drop"
         try:
             answer = _ask(head, self.server_id, self.original)
             _log(answer["records"])
         except Exception:
             answer = _failed()
-        # Fail closed: an oversize line is withheld whatever the helper said.
+        # An oversize line that already shows a JSON-RPC key is withheld.
         self.blocked(answer["error"] or _fixed_error())
 
     def _observe(self, line: bytes) -> None:
@@ -811,7 +875,8 @@ def _ask(line: bytes, server_id: str, original) -> dict:
 
 
 def _log(records: list) -> None:
-    root = _config()["log_root"]  # fixed when the wrapper installed
+    # Fixed when the wrapper installed. A blank VANTIO_HOME was unset then.
+    root = _config()["log_root"]
     if not root:
         return
     path = Path(root) / "mcp-observations.jsonl"
