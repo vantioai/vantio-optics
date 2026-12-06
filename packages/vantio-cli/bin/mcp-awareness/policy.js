@@ -90,8 +90,10 @@ function normalizeServer(raw) {
   }
   let def = "deny";
   if (src.default === "allow" || src.default === "deny") def = src.default;
+  const server_requests = normalizeServerRequests(src, invalid);
   return {
     default: def,
+    server_requests,
     class_defaults,
     tools,
     argument_rules: seenKeys.size > MAX_RETAIN_KEYS ? [] : rules,
@@ -101,6 +103,50 @@ function normalizeServer(raw) {
     policy_incomplete: invalid.length > 0 || seenKeys.size > MAX_RETAIN_KEYS,
     retain_keys: seenKeys.size > MAX_RETAIN_KEYS ? [] : [...seenKeys],
   };
+}
+
+// Requests the server sends to the client (roots/list, sampling/createMessage,
+// elicitation/create, and any other). Absent: null, and such a request keeps
+// the server `default`. Present: only this section decides them, its own
+// `default` is deny, and a malformed section makes the policy incomplete.
+const SECTION_KEYS = new Set(["default", "methods"]);
+const METHOD_RE = /^[A-Za-z0-9_./-]{1,128}$/;
+
+function normalizeServerRequests(src, invalid) {
+  if (!Object.prototype.hasOwnProperty.call(src, "server_requests")) return null;
+  const raw = src.server_requests;
+  const section = { default: "deny", methods: blank() };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    invalid.push({ reason: "bad_server_requests" });
+    return section;
+  }
+  for (const key of Object.keys(raw)) {
+    if (!SECTION_KEYS.has(key)) invalid.push({ reason: "bad_server_requests" });
+  }
+  if (raw.default === "allow" || raw.default === "deny") section.default = raw.default;
+  else if (raw.default !== undefined) invalid.push({ reason: "bad_effect" });
+  if (raw.methods === undefined) return section;
+  if (!raw.methods || typeof raw.methods !== "object" || Array.isArray(raw.methods)) {
+    invalid.push({ reason: "bad_server_requests" });
+    return section;
+  }
+  for (const name of Object.keys(raw.methods)) {
+    if (!METHOD_RE.test(name) || name.startsWith("notifications/")) {
+      invalid.push({ reason: "bad_method" });
+      continue;
+    }
+    const effect = raw.methods[name];
+    if (effect === "allow" || effect === "deny") section.methods[name] = effect;
+    else invalid.push({ id: name, reason: "bad_effect" });
+  }
+  return section;
+}
+
+function serverRequestEffect(section, method) {
+  if (typeof method === "string" && Object.prototype.hasOwnProperty.call(section.methods, method)) {
+    return { effect: section.methods[method], reason: "server_request_rule" };
+  }
+  return { effect: section.default, reason: "server_request_default" };
 }
 
 function hexOrNull(value) {
@@ -305,6 +351,18 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
       labeled,
       idHmac,
       reason: "unmatched_result",
+    });
+  }
+
+  if (envelope.kind === "request" && direction === "server_to_client" && server.server_requests && !PASSTHROUGH_REQUESTS.has(labeled.method)) {
+    // Tool rules and the server `default` do not decide these.
+    const chosen = serverRequestEffect(server.server_requests, envelope.method);
+    const deny = chosen.effect !== "allow";
+    const informational = findings.length > 0 && !deny;
+    return finish(mode, posture(mode, deny, informational), findings, next, envelope, hmacHex, {
+      labeled,
+      idHmac,
+      reason: informational ? findings[0].kind : chosen.reason,
     });
   }
 

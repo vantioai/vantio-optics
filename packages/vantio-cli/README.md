@@ -96,6 +96,27 @@ vantio run --mcp-enforce node agent.js
 
 `vantio run` loads in-process MCP awareness for Node, and the same library for Python child-process stdio. The default is observe, and injection and rug-pull stay on log. `--mcp-enforce` withholds inside that process. `VANTIO_MCP_AWARENESS=off` does not load it. The path does not add a proxy process. Payload text is not stored. This is not Phantom Engine. Host attachment remains a later step.
 
+Two `--mcp-enforce` behaviors to know about. Live enforcement is not proven, and this list is not complete.
+
+- **Changed tool list.** After the server sends `notifications/tools/list_changed`, a `tools/call` is withheld with the finding `stale_catalog` until the client sends a fresh `tools/list` and gets the result. A client should list tools again before it calls one.
+- **Requests from the server.** A request the server sends to the client, such as `roots/list`, `sampling/createMessage`, or `elicitation/create`, is decided by the `server_requests` section of that server's entry in `VANTIO_MCP_POLICY`. Tool entries and the server `default` do not decide these requests. `ping` is not affected. A section that is not shaped as below makes that server's policy incomplete, and every frame for that server is withheld.
+
+```json
+{
+  "servers": {
+    "my-server": {
+      "tools": { "echo": { "effect": "allow" } },
+      "server_requests": {
+        "default": "deny",
+        "methods": { "roots/list": "allow" }
+      }
+    }
+  }
+}
+```
+
+`server_requests.default` is `allow` or `deny`, and it is `deny` when left out. `methods` maps a request method to `allow` or `deny`. When a server entry has no `server_requests` section, the server `default` decides these requests, as in earlier versions. The record reason is `server_request_rule` for a `methods` entry and `server_request_default` for the section default.
+
 **`--json`** on `run`, `demo`, `status`, `discover`, `prove`, `search`, `tail`, `diff`, `coverage`, `destinations`, and `export` prints `"schema_status": "unstable-pre-1.0"`. That shape may change without notice. Field mapping to OpenTelemetry GenAI terms is documented in [docs/optics-otel-mapping.md](../../docs/optics-otel-mapping.md). `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary OTLP/gRPC over HTTP/2. Optics does not start a collector.
 
 **`--summary`** — prints a summary when the process exits:
