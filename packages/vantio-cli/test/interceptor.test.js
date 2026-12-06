@@ -375,7 +375,8 @@ describe("interceptor.cjs (integration)", { timeout: 60000 }, () => {
     assert.equal(requests.target.length, 1);
     assert.match(requests.target[0].body, /shouldnotleak@example\.com/);
     assert.doesNotMatch(requests.target[0].body, /VANTIO_REDACTED/);
-    assert.match(stderr, /Enforcement is provided by Phantom Engine/);
+    assert.match(stderr, /Optics observes only and does not enforce/);
+    assert.doesNotMatch(stderr, /Enforcement is provided by Phantom Engine/);
   });
 
   test("PAID_MODE, enforce=false: call allowed through, ingest records action ALLOWED", async () => {
@@ -529,7 +530,8 @@ describe("interceptor.cjs (integration)", { timeout: 60000 }, () => {
     assert.equal(result.status, 200, "dry_run must not block the call");
     assert.equal(requests.target.length, 1, "target must receive the call in dry_run mode");
 
-    assert.match(stderr, /Enforcement is provided by Phantom Engine/);
+    assert.match(stderr, /Optics observes only and does not enforce/);
+    assert.doesNotMatch(stderr, /Enforcement is provided by Phantom Engine/);
 
     // Ingest must carry a DRY_RUN_BLOCKED_HOST event
     assert.equal(requests.ingest.length, 0);
@@ -622,7 +624,8 @@ else go();
     const result = JSON.parse(stdout.trim().split("\n").pop());
     assert.equal(result.status, 200);
     assert.equal(requests.target.length, 1);
-    assert.match(stderr, /Enforcement is provided by Phantom Engine/);
+    assert.match(stderr, /Optics observes only and does not enforce/);
+    assert.doesNotMatch(stderr, /Enforcement is provided by Phantom Engine/);
     assert.equal(requests.ingest.length, 0);
   });
 

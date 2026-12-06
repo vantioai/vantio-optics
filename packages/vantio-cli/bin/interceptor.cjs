@@ -13,8 +13,8 @@
 //
 // Supported outbound calls are recorded locally: destination, process, size,
 // timing, and status. Optics does not block, delay, rewrite, or wait on policy.
-// Enforcement is provided by Phantom Engine. A VANTIO_API_KEY does not fetch
-// policy and is not sent for enforcement.
+// Optics does not enforce; Phantom Engine enforcement is Roadmap. A
+// VANTIO_API_KEY does not fetch policy and is not sent for enforcement.
 
 "use strict";
 
@@ -69,7 +69,7 @@ const PUBLIC_CLOUD_HOST = isPublicCloudHost(INGEST_URL);
 // Optics is observational. A key in the environment is not an enforcement credential.
 if (process.env.VANTIO_API_KEY) {
   process.stderr.write(
-    "[ ∅ VANTIO ] VANTIO_API_KEY is set. Enforcement is provided by Phantom Engine. Optics is observational and this call is not blocked.\n"
+    "[ ∅ VANTIO ] VANTIO_API_KEY is set. Optics observes only and does not enforce, so this call is not blocked. Phantom Engine enforcement is Roadmap.\n"
   );
 }
 // Stable for the life of this process (set by `vantio run` into child env).

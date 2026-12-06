@@ -321,7 +321,8 @@ describe("local observe does not use the public cloud routes", () => {
       });
       assert.equal(code, 0);
       assert.doesNotMatch(stdout, /\/api\/v1\/config/);
-      assert.match(stderr, /Enforcement is provided by Phantom Engine/);
+      assert.match(stderr, /Optics observes only and does not enforce/);
+      assert.doesNotMatch(stderr, /Enforcement is provided by Phantom Engine/);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

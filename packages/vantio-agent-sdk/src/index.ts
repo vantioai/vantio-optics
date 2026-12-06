@@ -15,6 +15,11 @@ export interface WithVantioOptions {
 }
 
 export interface VantioEventPayload {
+  /**
+   * Byte count field kept in the event shape so existing code compiles.
+   * Optics does not sever or cut connections and does not set this field.
+   * Roadmap: reserved for a policy layer that is not part of Optics.
+   */
   bytes_severed?: number;
   pid?: number;
   timestamp_ns?: number;
@@ -23,17 +28,15 @@ export interface VantioEventPayload {
 }
 
 /**
- * The action Vantio took for a single intercepted outbound LLM call.
- * Mirrors the `action_taken` field in the /api/v1/ingest contract and the
- * enforcement engine in the CLI interceptor.
+ * Values for the `action_taken` field in the /api/v1/ingest event shape.
  *
- * DRY_RUN_* variants are emitted when dry_run=true in the policy — the
- * enforcement decision was made but the call was allowed through. Use these
- * to validate a policy before enabling hard enforcement.
+ * Optics observes calls. It does not block, redact or enforce anything, so
+ * the Optics SDK and CLI do not produce the REDACTED, BLOCKED_*, DRY_RUN_* or
+ * ENFORCEMENT_GAP values today. Those names are kept in the type so code that
+ * already references them keeps compiling.
  *
- * ENFORCEMENT_GAP is emitted when the interceptor could not apply a policy
- * (e.g. streaming body that cannot be scanned for PII). These events feed
- * the /api/v1/residual-risk endpoint and surface the Pro→Enterprise upgrade path.
+ * Roadmap: the REDACTED, BLOCKED_*, DRY_RUN_* and ENFORCEMENT_GAP values are
+ * reserved for a policy layer that is not part of Optics.
  */
 export type VantioActionTaken =
   | "OBSERVED"
@@ -48,36 +51,35 @@ export type VantioActionTaken =
   | "DRY_RUN_BLOCKED_SPEND";
 
 /**
- * Cloud-managed policy returned by GET /api/v1/config (Tier 2).
- * Enforcement runs locally in the SDK/CLI — this is the policy that drives it.
+ * A policy shape. Optics does not fetch this policy and does not apply it:
+ * `fetchPolicy()` returns a copy of `DEFAULT_POLICY`, and the CLI interceptor
+ * does not read these fields. The type is kept so existing code compiles.
+ *
+ * Roadmap: a policy layer outside Optics may read this shape.
  */
 export interface VantioPolicy {
-  /** Master switch — when false, calls are observed but never blocked/redacted. */
+  /** Policy flag. Optics does not act on it; it blocks and redacts nothing. */
   enforce: boolean;
-  /** When true, request bodies are scanned and matching PII is redacted. */
+  /** Policy flag. Optics does not act on it and does not redact request text. */
   redact_pii: boolean;
-  /** Which PII categories to redact (e.g. "ssn", "email", "credit_card", "phone"). */
+  /** PII category names (e.g. "ssn", "email", "credit_card", "phone"). Optics does not act on them. */
   pii_types: string[];
-  /** Allow-list of LLM hostnames; empty means all known LLM hosts are allowed. */
+  /** List of LLM hostnames. Optics does not act on it. */
   allowed_hosts: string[];
-  /** Deny-list of LLM hostnames; always blocked when enforce is true. */
+  /** List of LLM hostnames. Optics does not act on it and blocks no host. */
   blocked_hosts: string[];
-  /** Hard cap on outbound request size in bytes; 0 means no limit. */
+  /** Request size in bytes; 0 means none set. Optics does not act on it. */
   max_request_bytes: number;
-  /** Soft USD spend cap for the run; 0 means no cap. */
+  /** USD amount for the run; 0 means none set. Optics does not act on it. */
   spend_cap_usd: number;
-  /**
-   * When true, enforcement decisions are logged and reported as DRY_RUN_* events
-   * but requests are NOT blocked. Use this to validate a policy against live traffic
-   * before enabling hard enforcement. Has no effect when enforce=false.
-   */
+  /** Policy flag. Optics does not act on it and emits no DRY_RUN_* events. */
   dry_run: boolean;
 }
 
 /**
- * Permissive, fail-open default policy. Used until a cloud policy loads and
- * returned by fetchPolicy() on any error so an unreachable control plane can
- * never block the agent.
+ * The policy object `fetchPolicy()` returns a copy of. Every flag is off and
+ * every list is empty. Optics does not load any other policy and does not
+ * apply this one.
  */
 export const DEFAULT_POLICY: VantioPolicy = {
   enforce: false,
@@ -108,11 +110,10 @@ function asNonNegativeNumber(value: unknown, dflt: number): number {
 }
 
 /**
- * Validate and normalize an untrusted policy object into a well-typed
- * VantioPolicy. A malformed cloud policy (null fields, wrong types) is coerced
- * to safe defaults instead of being trusted verbatim — this is what keeps
- * downstream enforcement (`.includes`, `for..of`, numeric comparisons) from
- * throwing on bad input.
+ * Validate and normalize an untrusted object into a well-typed VantioPolicy.
+ * Null fields and wrong types are replaced with the DEFAULT_POLICY values, so
+ * code that reads the result (`.includes`, `for..of`, numeric comparisons)
+ * does not throw on bad input. Optics does not apply the result.
  */
 export function normalizePolicy(raw: unknown): VantioPolicy {
   const p = (raw && typeof raw === "object" ? raw : {}) as Partial<VantioPolicy>;
@@ -165,18 +166,17 @@ export function getCurrentContext(): VantioContext | undefined {
 }
 
 /**
- * Sends an anomaly event to the Vantio ingest endpoint.
- * Call this from within a withVantio() frame after detecting a severance.
+ * Sends an event about an observed call to the Vantio ingest endpoint.
+ * Call this from within a withVantio() frame. Optics observes calls; it does
+ * not block or cut them, so report what was observed.
  *
  * @example
  * ```ts
  * await withVantio(async () => {
- *   // after ssl_write uprobe fires and logs to your ring buffer:
  *   await reportAnomaly({
- *     bytes_severed: 14382,
  *     pid: process.pid,
  *     target_host: "api.openai.com",
- *     action_taken: "SEVERED",
+ *     action_taken: "OBSERVED",
  *   }, {
  *     ingestUrl: process.env.VANTIO_INGEST_URL,  // https://vantio.ai
  *     identity: process.env.VANTIO_IDENTITY,
@@ -260,9 +260,9 @@ export interface FetchPolicyOptions {
 /**
  * Optics does not fetch a policy and does not send VANTIO_API_KEY.
  *
- * This function warns and returns a permissive copy of DEFAULT_POLICY with
- * enforce and redact_pii false. Enforcement is provided by Phantom Engine.
- * The returned object is a fresh copy and safe to mutate.
+ * This function warns and returns a copy of DEFAULT_POLICY with enforce and
+ * redact_pii false. Optics does not apply it. The returned object is a fresh
+ * copy and safe to mutate.
  */
 export async function fetchPolicy(
   apiKey: string,
@@ -271,23 +271,24 @@ export async function fetchPolicy(
   void apiKey;
   void opts;
   console.warn(
-    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Enforcement is provided by Phantom Engine. Optics stays observational.",
+    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Optics observes only and does not enforce. Phantom Engine enforcement is Roadmap.",
   );
   return { ...DEFAULT_POLICY, enforce: false, redact_pii: false };
 }
 
 export interface RedactionResult {
-  /** The input text with every matched PII span replaced by a label token. */
+  /** The input text, unchanged. */
   text: string;
-  /** The PII categories that were matched, one entry per redacted span. */
+  /** Always empty. */
   redactions: string[];
 }
 
 /**
- * Optics does not rewrite request text.
+ * Returns the input unchanged. This function does not remove PII.
  *
- * This function warns and returns the original text with an empty redaction
- * list. Enforcement is provided by Phantom Engine.
+ * Optics stores no prompts or completions, so there is nothing for it to
+ * scrub. It warns, then returns the original text with an empty `redactions`
+ * list. `piiTypes` is accepted and ignored so existing code keeps working.
  */
 export function redactPII(
   text: string,
@@ -295,7 +296,7 @@ export function redactPII(
 ): RedactionResult {
   void piiTypes;
   console.warn(
-    "[vantio] redactPII does not rewrite request text. Enforcement is provided by Phantom Engine.",
+    "[vantio] redactPII does not rewrite request text. Optics observes only and does not enforce. Phantom Engine enforcement is Roadmap.",
   );
   return { text, redactions: [] };
 }
