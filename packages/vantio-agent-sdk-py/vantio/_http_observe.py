@@ -2311,6 +2311,10 @@ _run_flush: Optional[threading.Timer] = None
 # The pid that may write this run's record. None: no limit (shield() blocks).
 # Set by start_running_record() for the process-wide wrap.
 _run_owner_pid: Optional[int] = None
+# True once this interpreter set VANTIO_RUN_RECORD_OWNER_PID itself. After
+# os.exec*() the pid stays the same and the mark is inherited, but the new
+# image did not set it: it is not the owner.
+_run_owner_mark_set_here = False
 _run_stop: Optional[threading.Event] = None
 _run_thread: Optional[threading.Thread] = None
 _run_tmp_seq = 0
@@ -2371,14 +2375,19 @@ def start_running_record() -> None:
     uninstall() replaces it and has no run_state. Used by the process-wide
     wrap (`vantio run python ...`), not by short shield() blocks. Only the
     first process of a run writes its record, running or final: a child that
-    inherits the same trace id leaves the parent's record alone.
+    inherits the same trace id leaves the parent's record alone. So does a
+    program that a process of the run started with os.exec*(): it keeps the
+    pid, but it did not set the owner mark, and it would replace the record
+    with its own calls only.
     """
     global _run_closed, _run_interval_ms, _run_stop, _run_thread, _run_last_write, _run_owner_pid
+    global _run_owner_mark_set_here
     owner = os.environ.get("VANTIO_RUN_RECORD_OWNER_PID")
-    if owner and owner != str(os.getpid()):
+    if owner and (owner != str(os.getpid()) or not _run_owner_mark_set_here):
         _run_owner_pid = -1
         return
     os.environ["VANTIO_RUN_RECORD_OWNER_PID"] = str(os.getpid())
+    _run_owner_mark_set_here = True
     _run_owner_pid = os.getpid()
     interval = _run_record_interval_ms()
     if interval <= 0:
