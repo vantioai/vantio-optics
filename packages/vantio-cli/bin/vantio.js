@@ -381,9 +381,15 @@ function runCommand(rest) {
   const nestedRun = Boolean(inheritedTraceId) && process.env.VANTIO_RUN_ISSUED_TRACE_ID === inheritedTraceId;
   const runTraceId = (!nestedRun && inheritedTraceId) || `0x${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 
+  // Every process of this run adds its calls to the run record only when it
+  // carries this id (VAN-387). Each `vantio run` has its own, nested or not,
+  // so two runs that share a trace id never merge into one record.
+  const runId = randomUUID();
+
   const childEnv = Object.assign(Object.create(null), process.env, {
     VANTIO_TRACE_ID: runTraceId,
     VANTIO_RUN_ISSUED_TRACE_ID: runTraceId,
+    VANTIO_RUN_ID: runId,
     ...(values.audit     ? { VANTIO_AUDIT_MODE: "1" } : {}),
     ...(values.summary   ? { VANTIO_SUMMARY:    "1" } : {}),
     ...(values.json      ? { VANTIO_JSON:       "1" } : {}),
@@ -486,6 +492,7 @@ function runCommand(rest) {
   function wrappedRunInput(sampled) {
     return {
       traceId: runTraceId,
+      runId,
       program: basename(program),
       pid: child.pid || null,
       ppid: process.pid,
@@ -1523,7 +1530,15 @@ async function tailCommand(args) {
   };
 
   try {
-    const watcher = logPath ? watch(logPath, { persistent: true }, () => refresh()) : null;
+    // Watch the folder, not the file: a run log is replaced by rename when
+    // another process of the run adds its calls, and a file watch would stay
+    // on the old copy.
+    const logName = logPath ? basename(logPath) : null;
+    const watcher = logPath
+      ? watch(dirname(logPath), { persistent: true }, (_event, name) => {
+        if (!name || String(name) === logName) refresh();
+      })
+      : null;
     await new Promise((resolve) => {
       const stop = () => {
         stopLive();

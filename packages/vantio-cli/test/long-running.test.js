@@ -756,9 +756,11 @@ syncBuiltinESMExports();
 });
 
 describe("one run, one record owner", () => {
-  test("node: a hooked child process never replaces the running parent's record", async () => {
-    const h = newHome();
-    const marker = join(h.home, "parent-is-leaving");
+  // Owner decision 2026-12-05 (VAN-387): under `vantio run`, a child Node
+  // process's calls go into the parent's run record, as in Python. The child
+  // still never owns the record: it never replaces it, never drops a parent
+  // call, and never changes its run_state or identity.
+  function writeParentAndChild() {
     writeFileSync(join(work, "child.cjs"), `
 require("node:http").request({ host: "127.0.0.1", port: process.argv[2], path: "/child", method: "POST" }, (res) => res.resume()).end("{}");
 `);
@@ -785,24 +787,35 @@ for (let i = 0; i < 3; i += 1) {
 clearInterval(calls);
 writeFileSync(marker, "");
 `);
+  }
+
+  test("node: a hooked child process adds its calls but never replaces the running parent's record", async () => {
+    const h = newHome();
+    const marker = join(h.home, "parent-is-leaving");
+    writeParentAndChild();
     const run = startRun(["node", join(work, "parent.mjs"), String(standInPort), marker, join(work, "child.cjs")], h);
     const pid = await run.childPid();
     let over = false;
     const exited = run.exitedWithin(90000).finally(() => { over = true; });
     exited.catch(() => { /* reported by the await below */ });
     let reads = 0;
+    let program = null;
+    let parentCalls = 0;
     const bad = [];
     while (!over) {
       let log = null;
       try { log = JSON.parse(readFileSync(join(h.runs, runFiles(h)[0]), "utf8")); } catch { /* no file yet */ }
       // The parent makes the marker file only when its work is over. A read
-      // made before that must be the parent's running record.
+      // made before that must be the parent's running record, with every
+      // parent call of the read before it still there.
       if (log && !existsSync(marker)) {
         reads += 1;
-        const paths = [...new Set(log.calls.map((c) => c.path))].sort();
-        if (log.run_state !== "running" || log.pid !== pid || paths.includes("/child")) {
-          bad.push(`run_state=${log.run_state} pid=${log.pid} paths=${paths.join(",")}`);
+        if (program == null) program = log.program;
+        const mine = log.calls.filter((c) => String(c.path).startsWith("/parent")).length;
+        if (log.run_state !== "running" || log.pid !== pid || log.program !== program || mine < parentCalls) {
+          bad.push(`run_state=${log.run_state} pid=${log.pid} program=${log.program} parent calls ${parentCalls} -> ${mine}`);
         }
+        parentCalls = Math.max(parentCalls, mine);
       }
       await new Promise((resolve) => setImmediate(resolve));
     }
@@ -811,10 +824,38 @@ writeFileSync(marker, "");
     assert.ok(reads > 100, `${reads} reads`);
     const log = readOnlyRun(h);
     assert.equal(log.run_state, undefined);
-    assert.equal(log.pid, pid);
+    assert.equal(log.pid, pid, "the child never became the owner");
+    assert.equal(log.program, program, "the final record is still the parent's");
+    assert.equal(typeof log.run_id, "string");
     const paths = log.calls.map((c) => c.path).filter(Boolean);
-    assert.deepEqual([...new Set(paths)].sort(), ["/parent-first", "/parent-more"]);
-    assert.ok(paths.length > 20, "the parent's calls are in the final record");
+    assert.deepEqual([...new Set(paths)].sort(), ["/child", "/parent-first", "/parent-more"]);
+    assert.equal(paths.filter((p) => p === "/child").length, 3, "each child's call is in the record once");
+    const parentPaths = paths.filter((p) => p.startsWith("/parent"));
+    assert.ok(parentPaths.length >= parentCalls, `final ${parentPaths.length} parent calls, a running record had ${parentCalls}`);
+    assert.ok(parentPaths.length > 20, "the parent's calls are in the final record");
+    assert.equal(log.summary.total_calls, paths.length);
+    rmSync(h.home, { recursive: true, force: true });
+  });
+
+  test("node: without VANTIO_RUN_ID a hooked child process writes nothing", async () => {
+    const h = newHome();
+    const marker = join(h.home, "parent-is-leaving");
+    writeParentAndChild();
+    // NODE_OPTIONS, as `vantio run` sets it, so the child loads the hook too.
+    const env = envFor(h, {
+      VANTIO_TRACE_ID: "0xnorunid",
+      NODE_OPTIONS: `--require ${join(__dirname, "..", "bin", "interceptor.cjs")}`,
+    });
+    delete env.VANTIO_RUN_ID;
+    const proc = spawn(process.execPath, [join(work, "parent.mjs"), String(standInPort), marker, join(work, "child.cjs")], { env, stdio: ["ignore", "pipe", "pipe"] });
+    started.procs.add(proc);
+    const code = await new Promise((resolve) => proc.on("exit", resolve));
+    assert.equal(code, 0);
+    const log = readOnlyRun(h);
+    assert.equal(log.run_id, undefined);
+    assert.equal(log.run_state, undefined);
+    const paths = [...new Set(log.calls.map((c) => c.path).filter(Boolean))].sort();
+    assert.deepEqual(paths, ["/parent-first", "/parent-more"]);
     rmSync(h.home, { recursive: true, force: true });
   });
 

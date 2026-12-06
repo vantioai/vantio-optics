@@ -8,7 +8,10 @@ const { homedir, hostname: osHostname, platform: osPlatform } = require("node:os
 const {
   appendFileSync,
   closeSync,
+  constants: fsConstants,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -17,6 +20,7 @@ const {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } = require("node:fs");
 const { basename, dirname, join } = require("node:path");
@@ -1163,12 +1167,109 @@ function writeRunFileAtomic(path, value, options) {
     mkdirSync(holder, { recursive: true, mode: 0o700 });
     tmp = join(holder, `${process.pid}-${runTmpSeq}-${basename(path)}`);
   }
+  // A temp file left by an earlier process with the same pid is removed. The
+  // new one is created exclusively and never through a symlink: a symlink
+  // planted at the temp path does not receive the record (VAN-387).
+  try { rmSync(tmp, { force: true }); } catch { /* none, or not ours to remove */ }
   try {
-    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: RUN_TMP_FLAGS });
     renameSync(tmp, path);
   } catch (err) {
-    try { rmSync(tmp, { force: true }); } catch { /* temp already gone */ }
+    if (!err || err.code !== "EEXIST") {
+      try { rmSync(tmp, { force: true }); } catch { /* temp already gone */ }
+    }
     throw err;
+  }
+}
+
+const RUN_TMP_FLAGS = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW || 0);
+
+// ── one run log, several processes (VAN-387) ─────────────────────────────────
+// Every process of one `vantio run` writes the same <trace>.json. They take
+// <trace>.json.lock around each read and write of it. The interceptor, the
+// wrapper (recordWrappedRun) and the Python SDK take the same lock.
+const RUN_LOG_LOCK_WAIT_MS = 2000;
+const RUN_LOG_LOCK_STALE_MS = 10000;
+const RUN_LOG_MAX_BYTES = 512 * 1024 * 1024;
+
+// Hold <path>.lock while fn runs. Every path through the wait ends by the
+// deadline. After it, fn runs without the lock: a run log write must never
+// hold up the program's exit for long. The lock is a regular file that this
+// code creates. A symlink at the lock path is never a lock, so it is removed
+// at once. A lock older than 10 s was left by a process that died and is
+// removed too. Anything that cannot be removed (a directory, a path in a
+// folder that is not writable) is waited out (VAN-387).
+function withRunLogLock(path, fn) {
+  const lock = `${path}.lock`;
+  const deadline = Date.now() + RUN_LOG_LOCK_WAIT_MS;
+  let fd = null;
+  for (;;) {
+    try {
+      fd = openSync(lock, RUN_TMP_FLAGS, 0o600);
+      break;
+    } catch (err) {
+      if (!err || err.code !== "EEXIST") break;
+    }
+    if (Date.now() >= deadline) break;
+    if (takeOverRunLogLock(lock)) continue;
+    pauseSync(10);
+  }
+  try {
+    return fn();
+  } finally {
+    if (fd != null) {
+      try { closeSync(fd); } catch { /* closed */ }
+      try { unlinkSync(lock); } catch { /* gone */ }
+    }
+  }
+}
+
+// True when the lock path was cleared and the open can be tried again now.
+function takeOverRunLogLock(lock) {
+  let info;
+  try {
+    info = lstatSync(lock);
+  } catch (err) {
+    return Boolean(err && err.code === "ENOENT");
+  }
+  const stale = info.isSymbolicLink() || Date.now() - info.mtimeMs > RUN_LOG_LOCK_STALE_MS;
+  if (!stale || info.isDirectory()) return false;
+  try {
+    unlinkSync(lock);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === "ENOENT");
+  }
+}
+
+// The run log already at path, only when it is a regular file of this trace
+// and this run. Anything else is null, and the caller treats it as absent.
+function readRunLogOfRun(path, traceId, runId) {
+  if (!runId) return null;
+  let fd;
+  try {
+    fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0) | (fsConstants.O_NOFOLLOW || 0));
+  } catch {
+    return null;
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > RUN_LOG_MAX_BYTES) return null;
+    const chunks = [];
+    for (;;) {
+      const chunk = Buffer.alloc(1 << 20);
+      const n = readSync(fd, chunk, 0, chunk.length, null);
+      if (n <= 0) break;
+      chunks.push(chunk.subarray(0, n));
+    }
+    const json = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!json || typeof json !== "object" || json.vantio_run_log !== "1") return null;
+    if (json.trace_id !== traceId || json.run_id !== runId || !Array.isArray(json.calls)) return null;
+    return json;
+  } catch {
+    return null;
+  } finally {
+    try { closeSync(fd); } catch { /* closed */ }
   }
 }
 
@@ -1937,16 +2038,28 @@ function runLogFile(traceId) {
   return join(primaryHome(), "runs", `${safe}.json`);
 }
 
+// The wrapper's write takes the run log lock, so a process of the run that
+// adds its calls at the same moment does not lose them, and the wrapper does
+// not lose its socket rows (VAN-387).
 function recordWrappedRun(input) {
-  const traceId = input.traceId;
-  const path = runLogFile(traceId);
+  const path = runLogFile(input.traceId);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  return withRunLogLock(path, () => recordWrappedRunLocked(input, path));
+}
+
+function recordWrappedRunLocked(input, path) {
+  const traceId = input.traceId;
+  const runId = typeof input.runId === "string" && input.runId ? input.runId.slice(0, 128) : null;
   let existing = null;
   if (existsSync(path)) {
     const loaded = readJsonObject(path);
     if (loaded.error) throw new Error(`could not read ${path}: ${detailOf(loaded.error)}`);
     if (loaded.json && loaded.json.vantio_run_log === "1") existing = loaded.json;
   }
+  // A log that carries another run's id belongs to another `vantio run` with
+  // the same trace id. It is replaced, never merged. A log with no run id was
+  // written by a runtime that does not set one; it is kept, as on main.
+  if (existing && runId && existing.run_id != null && existing.run_id !== runId) existing = null;
   const calls = existing && Array.isArray(existing.calls) ? existing.calls.map((call) => ({ ...call })) : [];
   const seenDest = new Set(calls.map((call) => normalizeHost(call.hostname)).filter(Boolean));
   const byPid = new Map();
@@ -2009,6 +2122,7 @@ function recordWrappedRun(input) {
     plane: "optics",
     data_note: "Metadata only. Prompts and completions are never stored.",
     trace_id: traceId,
+    ...(runId ? { run_id: runId } : {}),
     program: (existing && existing.program) || root.program,
     pid: (existing && existing.pid) || root.pid,
     ppid: existing && existing.ppid != null ? existing.ppid : root.ppid,
@@ -2511,12 +2625,14 @@ module.exports = {
   programLabelFromArgv,
   publicExportEvent,
   procGapsForCoverage,
+  readRunLogOfRun,
   recordWrappedRun,
   RUN_RECORD_INTERVAL_DEFAULT_MS,
   describeRunState,
   runRecordIntervalMs,
   runStateOf,
   stepFollowExport,
+  withRunLogLock,
   writeRunFileAtomic,
   validateWebhookToken,
   watchLiveJournal,

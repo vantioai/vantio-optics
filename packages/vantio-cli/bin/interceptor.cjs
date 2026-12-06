@@ -40,7 +40,9 @@ const {
   formatLiveAlert,
   noteLiveCall,
   programLabelFromArgv,
+  readRunLogOfRun,
   runRecordIntervalMs,
+  withRunLogLock,
   writeRunFileAtomic,
 } = require("./optics-features.cjs");
 
@@ -2171,108 +2173,157 @@ globalThis.fetch = function vantioFetch(input, init) {
 // and the record carries run_state "running" (see runStateOf in
 // optics-features.cjs). The write is a temp file plus rename, so a reader never
 // sees half a record. No request bodies or header values are stored.
+//
+// One run, one record (VAN-458), and every process's calls in it (VAN-387,
+// owner decision 2026-12-05), by the same rule as the Python SDK:
+// - The owner (the first process of the run) alone starts, replaces and
+//   finishes the record, and alone sets run_state. Each owner write keeps the
+//   calls that other processes of the same run added since its last write.
+// - A process that is not the owner never starts or replaces the record. When
+//   it carries the same VANTIO_RUN_ID, it adds only its own new calls to a
+//   record the owner already wrote. Without a run id it writes nothing.
+// - A Node child process or worker starts with no calls of its parent, so it
+//   has no inherited calls to leave out.
+// Every read and write of the file is under <trace>.json.lock.
 function writeRunLogFile(running) {
-  // Only the owner of the run writes its record, running or final.
-  if (!ownsRunRecord) return;
-  // Owner decision, option A (VAN-394): a call with no known host stays in
-  // `calls`, but it is left out of the call count and the byte totals. It is
-  // shown as its own count instead.
-  const counted    = countedCalls(_calls);
-  const noHost     = _calls.length - counted.length;
-  const hosts      = [...new Set(counted.map((x) => x.hostname))];
-  const now        = Date.now();
-  const totalBytes = counted.reduce((a, x) => a + (x.bytes || 0), 0);
+  if (!ownsRunRecord && !RUN_ID) return;
   // Written at exit on every vantio run, regardless of call count, tier, or
   // SUMMARY flag. Non-fatal: a log write must never crash the agent.
   try {
+    const mine = _calls.map(runLogCall);
+    if (!ownsRunRecord && mine.length <= runSentCount) return;
+    const now        = Date.now();
     const vantioHome = process.env.VANTIO_HOME || join(homedir(), ".vantio");
     const runsDir = join(vantioHome, "runs");
     mkdirSync(runsDir, { recursive: true, mode: 0o700 });
-    const providers = [...new Set(counted.map((x) => x.provider).filter(Boolean))];
-    const errors = counted.filter((x) => x.error || x.ok === false).length;
-    const by_host = {};
-    const by_provider = {};
-    for (const call of counted) {
-      const h = call.hostname;
-      const p = call.provider || "unknown";
-      by_host[h] = by_host[h] || { calls: 0, bytes: 0, errors: 0 };
-      by_host[h].calls += 1;
-      by_host[h].bytes += call.bytes || 0;
-      if (call.error || call.ok === false) by_host[h].errors += 1;
-      by_provider[p] = by_provider[p] || { calls: 0, bytes: 0 };
-      by_provider[p].calls += 1;
-      by_provider[p].bytes += call.bytes || 0;
-    }
-    const log = {
-      vantio_run_log: "1",
-      schema_version: 2,
-      plane: "optics",
-      data_note: "Developer egress data log — metadata only; never prompts or completions.",
-      trace_id:    RUN_TRACE_ID,
-      program:     programLabelFromArgv(process.argv),
-      system_hostname: hostname(),
-      pid:         process.pid,
-      ppid:        typeof process.ppid === "number" ? process.ppid : null,
-      node_version: process.version,
-      platform:    process.platform,
-      arch:        process.arch,
-      started_at:  new Date(_startMs).toISOString(),
-      generated_at: new Date(now).toISOString(),
-      duration_ms: now - _startMs,
-      cli_version: CLI_VERSION,
-      free_mode:   true,
-      ...(running ? { run_state: "running", update_interval_ms: RUN_INTERVAL_MS } : {}),
-      calls: _calls.map((call) => ({
-        hostname:      call.hostname,
-        provider:      call.provider || guessProvider(call.hostname),
-        method:        call.method || null,
-        path:          call.path || null,
-        scheme:        call.scheme || null,
-        request_bytes: call.request_bytes != null ? call.request_bytes : null,
-        bytes:         call.bytes || 0,
-        status:        call.status != null ? call.status : null,
-        ok:            call.ok != null ? call.ok : null,
-        content_type:  call.content_type || null,
-        duration_ms:   call.duration_ms != null ? call.duration_ms : null,
-        action:        call.action,
-        ts:            call.ts || null,
-        mediation:     call.mediation || null,
-        redactions:    call.redactions || 0,
-        error:         call.error || null,
-        error_class:   call.error_class || null,
-      })),
-      summary: {
-        total_calls:   counted.length,
-        total_bytes:   totalBytes,
-        calls_without_host: noHost,
-        hosts:         hosts,
-        providers,
-        errors,
-        by_host,
-        by_provider,
-        redacted:      0,
-        blocked:       0,
-        est_spend_usd: null,
-      },
-      residual: {
-        note: "Metadata only. Supported Node outbound calls to in-scope hosts are recorded locally. Prompts and completions are never stored. Browsers stay outside this wrap.",
-      },
-    };
     const safeid   = RUN_TRACE_ID.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
     const logPath  = join(runsDir, `${safeid}.json`);
-    writeRunFileAtomic(logPath, log, running ? undefined : { finalRecord: true });
-    lastRunWriteMs = Date.now();
+    withRunLogLock(logPath, () => {
+      const existing = readRunLogOfRun(logPath, RUN_TRACE_ID, RUN_ID);
+      if (!ownsRunRecord) {
+        // Not the owner: add this process's new calls, keep everything else
+        // the owner wrote, run_state included.
+        if (!existing) return;
+        const calls = existing.calls.concat(mine.slice(runSentCount));
+        const merged = Object.assign({}, existing, {
+          calls,
+          summary: Object.assign({}, existing.summary, runLogSummary(calls)),
+        });
+        writeRunFileAtomic(logPath, merged);
+        runSentCount = mine.length;
+        return;
+      }
+      const others = existing ? existing.calls.slice(runOwnCount) : [];
+      const calls = mine.concat(others);
+      const log = {
+        vantio_run_log: "1",
+        schema_version: 2,
+        plane: "optics",
+        data_note: "Developer egress data log — metadata only; never prompts or completions.",
+        trace_id:    RUN_TRACE_ID,
+        ...(RUN_ID ? { run_id: RUN_ID } : {}),
+        program:     programLabelFromArgv(process.argv),
+        system_hostname: hostname(),
+        pid:         process.pid,
+        ppid:        typeof process.ppid === "number" ? process.ppid : null,
+        node_version: process.version,
+        platform:    process.platform,
+        arch:        process.arch,
+        started_at:  new Date(_startMs).toISOString(),
+        generated_at: new Date(now).toISOString(),
+        duration_ms: now - _startMs,
+        cli_version: CLI_VERSION,
+        free_mode:   true,
+        ...(running ? { run_state: "running", update_interval_ms: RUN_INTERVAL_MS } : {}),
+        calls,
+        summary: runLogSummary(calls),
+        residual: {
+          note: "Metadata only. Supported Node outbound calls to in-scope hosts are recorded locally. Prompts and completions are never stored. Browsers stay outside this wrap.",
+        },
+      };
+      writeRunFileAtomic(logPath, log, running ? undefined : { finalRecord: true });
+      runOwnCount = mine.length;
+      lastRunWriteMs = Date.now();
+    });
   } catch {
     // Non-fatal — never let log writing affect the agent.
   }
 }
 
-// Run record. One writer per run: the first process that loads this hook owns
-// it and marks the environment, so a child process that inherits the hook does
-// not write over the parent's record, while the parent runs or at exit. Worker
-// threads do not write it.
+function runLogCall(call) {
+  return {
+    hostname:      call.hostname,
+    provider:      call.provider || guessProvider(call.hostname),
+    method:        call.method || null,
+    path:          call.path || null,
+    scheme:        call.scheme || null,
+    request_bytes: call.request_bytes != null ? call.request_bytes : null,
+    bytes:         call.bytes || 0,
+    status:        call.status != null ? call.status : null,
+    ok:            call.ok != null ? call.ok : null,
+    content_type:  call.content_type || null,
+    duration_ms:   call.duration_ms != null ? call.duration_ms : null,
+    action:        call.action,
+    ts:            call.ts || null,
+    mediation:     call.mediation || null,
+    redactions:    call.redactions || 0,
+    error:         call.error || null,
+    error_class:   call.error_class || null,
+  };
+}
+
+// Owner decision, option A (VAN-394): a call with no known host stays in
+// `calls`, but it is left out of the call count and the byte totals. It is
+// shown as its own count instead. The same rule holds for a merged record.
+function runLogSummary(calls) {
+  const valid = calls.filter((call) => call && typeof call === "object");
+  const counted = countedCalls(valid);
+  const by_host = {};
+  const by_provider = {};
+  for (const call of counted) {
+    const h = call.hostname;
+    const p = call.provider || "unknown";
+    const bytes = Number.isFinite(call.bytes) ? call.bytes : 0;
+    const failed = Boolean(call.error || call.ok === false);
+    by_host[h] = by_host[h] || { calls: 0, bytes: 0, errors: 0 };
+    by_host[h].calls += 1;
+    by_host[h].bytes += bytes;
+    if (failed) by_host[h].errors += 1;
+    by_provider[p] = by_provider[p] || { calls: 0, bytes: 0 };
+    by_provider[p].calls += 1;
+    by_provider[p].bytes += bytes;
+  }
+  return {
+    total_calls:   counted.length,
+    total_bytes:   counted.reduce((a, x) => a + (Number.isFinite(x.bytes) ? x.bytes : 0), 0),
+    calls_without_host: valid.length - counted.length,
+    hosts:         [...new Set(counted.map((x) => x.hostname))],
+    providers:     [...new Set(counted.map((x) => x.provider).filter(Boolean))],
+    errors:        counted.filter((x) => x.error || x.ok === false).length,
+    by_host,
+    by_provider,
+    redacted:      0,
+    blocked:       0,
+    est_spend_usd: null,
+  };
+}
+
+// Run record. One owner per run: the first process that loads this hook owns
+// it and marks the environment, so a child process that inherits the hook
+// never starts or replaces the parent's record, while the parent runs or at
+// exit. A worker thread is never the owner. Under `vantio run` a child or a
+// worker adds its own calls at exit (see writeRunLogFile).
 const RUN_INTERVAL_MS = runRecordIntervalMs();
 let lastRunWriteMs = 0;
+// `vantio run` sets VANTIO_RUN_ID for the whole process tree (VAN-387).
+const RUN_ID = typeof process.env.VANTIO_RUN_ID === "string" && process.env.VANTIO_RUN_ID
+  ? process.env.VANTIO_RUN_ID.slice(0, 128)
+  : null;
+// Owner: how many of the record's calls are its own, as of its last write.
+// It moves only after the file was replaced.
+let runOwnCount = 0;
+// Not the owner: how many of its calls it already added to the record.
+let runSentCount = 0;
 const ownsRunRecord = (() => {
   try {
     if (!require("node:worker_threads").isMainThread) return false;
