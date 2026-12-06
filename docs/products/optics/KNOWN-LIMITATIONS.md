@@ -55,15 +55,15 @@ Next release. Not in the published CLI yet.
 
 ## Calls from curl, wget, httpie, and aria2c
 
-Optics reads the command line, `curl -K` config files, and `wget -i` URL lists to find where a spawned download tool connects. These cases are not handled. The call still goes out:
+Optics reads the command line, `curl -K` config files, and `wget -i` URL lists to find where a spawned download tool connects. These cases are not handled. The call still goes out. Items marked Next release describe how the next release reads these commands (VAN-459). They are not in the current release.
 
 - aria2c URLs with no scheme are not read.
-- curl options newer than curl 8.5.0, and unknown or ambiguous options, give one call with no host. No URL on that command line is read.
-- The host of a `-x` or `--preproxy` proxy is not recorded.
-- `--proto-default` and `--globoff` apply to the whole curl command, not to each `--next` part.
+- Next release: curl options newer than curl 8.5.0, and unknown or ambiguous options, give one call with no host. No URL on that command line is read.
+- Next release: the host of a `-x` or `--preproxy` proxy is not recorded.
+- Next release: `--proto-default` and `--globoff` apply to the whole curl command, not to each `--next` part.
 - `wget -qi` clusters, and shortened long options for wget and httpie, are not read.
-- In Python, `subprocess.run(..., input=...)` with `curl -K -` gives one call with no host.
-- When the child's stdin is `/dev/null` by inheritance, the call has no host.
+- Next release: in Python, `subprocess.run(..., input=...)` with `curl -K -` gives one call with no host.
+- Next release: with `curl -K -` or `wget -i -`, when the child's stdin is `/dev/null` by inheritance, the call has no host.
 
 When Optics cannot read the whole config file or URL list, or skips it, it records one call with no host. It does not guess a host.
 
