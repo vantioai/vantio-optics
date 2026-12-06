@@ -2024,7 +2024,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       mediation: meta.mediation, plane: "optics_gate",
       redactions: 0,
     });
-    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname || "host unknown"} — ${meta.label}`);
+    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus(hostname ? "SUCCESS" : "NOT_OBSERVED")} — ${hostname || "host unknown"} — ${meta.label}`);
   }
 
   function applyCliGate(tool, argv, options) {

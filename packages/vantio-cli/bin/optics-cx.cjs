@@ -58,7 +58,10 @@ function applicationStatusFromHttp(status) {
   return "UNAVAILABLE";
 }
 
-function opticsStatusForRecordedCall() {
+// A recorded call with no known host never gets the success word. It gets the
+// token the run summary uses for a run with nothing counted (VAN-394).
+function opticsStatusForRecordedCall(call) {
+  if (call && typeof call === "object" && !call.hostname) return "NOT_OBSERVED";
   return "SUCCESS";
 }
 
@@ -73,7 +76,7 @@ function displayCall(call) {
   const src = call && typeof call === "object" ? call : {};
   const raw = rawHttpStatus(src);
   const httpStatus = normalizeHttpStatus(raw);
-  const opticsStatus = opticsStatusForRecordedCall();
+  const opticsStatus = opticsStatusForRecordedCall(src);
   const applicationStatus = applicationStatusFromHttp(raw);
   return {
     hostname: src.hostname || null,
