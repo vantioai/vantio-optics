@@ -44,3 +44,35 @@ Mutation check: with `_http_observe.py` and `sdk.py` back on `main`, 8 of the 10
 - A call from a thread started inside a `shield()` has no context, so it goes to the first session, as before.
 - The merge only happens when `VANTIO_RUN_ID` is set, which needs #40's `vantio run`. Without #40 this behaves as before.
 - Ships only at the next SDK release, with Zach's go.
+
+## Follow-up: lock wait and stale uninstall token (Nov 28 review)
+
+Base: vantio-optics `a483dc9` (main `6387d1bd` merged in).
+
+**Findings.**
+1. `_run_log_lock()` used `os.stat()` and retried at once when `stat()` or `unlink()` failed. A dangling symlink at `<trace>.json.lock` made `stat()` fail every time, so the wait spun forever and never reached its deadline. A stale directory there did the same, because `unlink()` fails on a directory.
+2. `uninstall(token)` with a token whose session was already gone fell back to another live session and ended it. A second `uninstall()` of the first of two live shields ended the second shield.
+
+**Change** (`packages/vantio-agent-sdk-py/vantio/_http_observe.py`):
+- The lock wait uses `os.lstat()`, so a dangling symlink has an age and is taken over once stale. A failed `lstat()` or `unlink()` goes on to the 2 s deadline, and the write then goes on without the lock, as before.
+- A token ends its own session once. A token that was already used, or whose session is gone, ends nothing and does not lower the install depth.
+
+**Tests** (`tests/test_van387_sessions.py`, 18):
+- New: a fresh dangling symlink at the lock path, waited on only until the deadline; a stale one, taken over at once.
+- New: a stale directory at the lock path, waited on only until the deadline and left in place.
+- New negative case: a free lock path is taken at once.
+- New: two live shields with a second `uninstall` of the first token, and an unused copy of a token whose session is gone.
+- New negative case: each token ends its own session.
+- The lock tests write from a thread with an 8 s join, so a spin fails the test instead of hanging it.
+- Mutation check: with `_http_observe.py` back on `a483dc9`, the two lock tests fail (the write never finishes) and the two stale-token tests fail. The negative cases pass.
+
+| Command (from `packages/vantio-agent-sdk-py`) | rc | Result |
+| --- | --- | --- |
+| `python3 -m unittest tests.test_van387_sessions` | 0 | 18 OK |
+| `python3 -m unittest tests.test_run_record` | 0 | 12 OK |
+| `python3 -m unittest tests.test_van492_fork_locks` | 0 | 3 OK |
+| `python3 -m unittest tests.test_http_methods` | 0 | 7 OK |
+| `python3 -m unittest tests.test_sdk` | 0 | OK |
+| `pnpm lint` (repo root) | 0 | |
+
+The full suite is for Cursor.

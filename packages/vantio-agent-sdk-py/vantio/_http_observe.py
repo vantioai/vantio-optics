@@ -2523,17 +2523,23 @@ def _run_log_lock(path: str) -> Iterator[None]:
             fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             break
         except FileExistsError:
-            try:
-                if time.time() - os.stat(lock).st_mtime > _RUN_LOG_LOCK_STALE_S:
-                    os.unlink(lock)
-                    continue
-            except OSError:
-                continue
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(0.01)
+            pass
         except OSError:
             break
+        # Something is at the lock path. lstat() looks at the path itself, so
+        # a dangling symlink has an age too and is taken over once stale. When
+        # lstat() or unlink() fails (a directory, a file we may not remove),
+        # the wait goes on to the deadline instead of retrying at once.
+        try:
+            if time.time() - os.lstat(lock).st_mtime > _RUN_LOG_LOCK_STALE_S:
+                os.unlink(lock)
+                if time.monotonic() < deadline:
+                    continue
+        except OSError:
+            pass
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.01)
     try:
         yield
     finally:
@@ -2779,11 +2785,12 @@ def _finish_run_log(session: dict[str, Any]) -> None:
 class _InstallToken:
     """What install() hands back so uninstall() ends the same session."""
 
-    __slots__ = ("trace_id", "context_token")
+    __slots__ = ("trace_id", "context_token", "ended")
 
     def __init__(self, trace_id: str, context_token: Any) -> None:
         self.trace_id = trace_id
         self.context_token = context_token
+        self.ended = False
 
 
 def install(trace_id: str) -> _InstallToken:
@@ -2835,12 +2842,18 @@ def uninstall(token: Optional[_InstallToken] = None) -> None:
             return
         key: Optional[str] = None
         if isinstance(token, _InstallToken):
+            # A token ends its own session once. A token that was already used,
+            # or whose session is gone, ends nothing: it never falls back to
+            # another live session.
+            if token.ended or token.trace_id not in _sessions:
+                return
+            token.ended = True
             key = token.trace_id
             try:
                 _active_trace.reset(token.context_token)
             except (ValueError, RuntimeError):
                 pass
-        if key is None or key not in _sessions:
+        if key is None:
             key = _trace_id if _trace_id in _sessions else next(iter(_sessions), None)
         session = _sessions.get(key) if key is not None else None
         if session is not None:

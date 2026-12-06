@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import http.client
 import json
 import os
@@ -18,6 +19,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -231,6 +233,47 @@ class RunLogMergeTests(_Env):
         self.assertEqual([c["path"] for c in self.runs()["t5"]["calls"]], ["/b"])
         self.assertFalse(any(p.name.endswith((".lock", ".tmp")) for p in path.parent.iterdir()))
 
+    def _write_in_thread(self, trace: str, path: str, run_id: str) -> float:
+        """Write in a thread, so a spinning lock wait fails the test instead of hanging it."""
+        started = time.monotonic()
+        worker = threading.Thread(target=self._write, args=(trace, path, run_id), daemon=True)
+        worker.start()
+        worker.join(timeout=8)
+        self.assertFalse(worker.is_alive(), "the run log write did not finish: the lock wait spun")
+        return time.monotonic() - started
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlinks")
+    def test_a_dangling_symlink_at_the_lock_path_is_not_spun_on(self) -> None:
+        folder = Path(self.home) / "runs"
+        folder.mkdir(parents=True, exist_ok=True)
+        lock = folder / "t6.json.lock"
+        os.symlink(folder / "nowhere", lock)
+        # A fresh one: the wait stops at the deadline and the write goes on.
+        self.assertLess(self._write_in_thread("t6", "/a", "run-6"), 6)
+        self.assertEqual([c["path"] for c in self.runs()["t6"]["calls"]], ["/a"])
+        # A stale one is taken over at once and removed with the lock.
+        old = time.time() - 60
+        os.utime(lock, (old, old), follow_symlinks=False)
+        self.assertLess(self._write_in_thread("t6", "/b", "run-6"), 1.5)
+        self.assertEqual([c["path"] for c in self.runs()["t6"]["calls"]], ["/a", "/b"])
+        self.assertFalse(os.path.lexists(lock))
+
+    def test_a_directory_at_the_lock_path_is_waited_on_only_until_the_deadline(self) -> None:
+        folder = Path(self.home) / "runs"
+        folder.mkdir(parents=True, exist_ok=True)
+        lock = folder / "t7.json.lock"
+        lock.mkdir()
+        # Stale by age, but unlink() cannot remove a directory.
+        old = time.time() - 60
+        os.utime(lock, (old, old))
+        self.assertLess(self._write_in_thread("t7", "/a", "run-7"), 6)
+        self.assertEqual([c["path"] for c in self.runs()["t7"]["calls"]], ["/a"])
+        self.assertTrue(lock.is_dir(), "the directory is left alone")
+
+    def test_negative_a_free_lock_path_is_taken_at_once(self) -> None:
+        self.assertLess(self._write_in_thread("t8", "/a", "run-8"), 1.5)
+        self.assertFalse(os.path.lexists(Path(self.home) / "runs" / "t8.json.lock"))
+
     def test_parent_and_child_processes_of_one_run_keep_both_calls(self) -> None:
         os.environ["VANTIO_RUN_ID"] = "run-proc"
         child = (
@@ -288,6 +331,58 @@ class RunLogMergeTests(_Env):
         self.assertEqual(result.returncode, 0, result.stderr)
         paths = sorted(c["path"] for c in self.runs()["no-run-id"]["calls"])
         self.assertEqual(paths, ["/parent"])
+
+
+class StaleTokenTests(_Env):
+    def tearDown(self) -> None:
+        # Leave no session behind for the next test, even after a failure.
+        while _http_observe._depth > 0:
+            _http_observe.uninstall()
+        super().tearDown()
+
+    def _install_in_own_context(self, trace: str):
+        return contextvars.copy_context().run(_http_observe.install, trace)
+
+    def _post(self, path: str, trace: str) -> None:
+        def call() -> None:
+            _http_observe._active_trace.set(trace)
+            urllib.request.urlopen(self.url + path).read()
+        contextvars.copy_context().run(call)
+
+    def test_a_second_uninstall_of_the_first_token_does_not_end_the_other_session(self) -> None:
+        first = self._install_in_own_context("liveA")
+        second = self._install_in_own_context("liveB")
+        self.assertEqual(sorted(_http_observe._sessions), ["liveA", "liveB"])
+        _http_observe.uninstall(first)
+        _http_observe.uninstall(first)
+        self.assertEqual(sorted(_http_observe._sessions), ["liveB"], "liveB must still be live")
+        self.assertEqual(_http_observe._depth, 1)
+        self.assertIs(urllib.request.urlopen, _http_observe._observe_urlopen, "the hooks stay installed")
+        self._post("/fast", "liveB")
+        _http_observe.uninstall(second)
+        self.assertEqual(_http_observe._depth, 0)
+        self.assertEqual([c["path"] for c in self.runs()["liveB"]["calls"]], ["/fast"])
+
+    def test_a_token_whose_session_is_gone_ends_nothing(self) -> None:
+        first = self._install_in_own_context("goneA")
+        second = self._install_in_own_context("goneB")
+        _http_observe.uninstall(first)
+        # The session is gone; a copy of the token that was never used is still stale.
+        stale = _http_observe._InstallToken("goneA", first.context_token)
+        _http_observe.uninstall(stale)
+        self.assertEqual(sorted(_http_observe._sessions), ["goneB"])
+        self.assertEqual(_http_observe._depth, 1)
+        _http_observe.uninstall(second)
+        self.assertEqual(_http_observe._depth, 0)
+
+    def test_negative_each_token_ends_its_own_session(self) -> None:
+        first = self._install_in_own_context("ownA")
+        second = self._install_in_own_context("ownB")
+        _http_observe.uninstall(second)
+        self.assertEqual(sorted(_http_observe._sessions), ["ownA"])
+        _http_observe.uninstall(first)
+        self.assertEqual(_http_observe._sessions, {})
+        self.assertEqual(_http_observe._depth, 0)
 
 
 if __name__ == "__main__":
