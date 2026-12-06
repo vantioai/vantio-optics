@@ -248,6 +248,47 @@ class RunLogMergeTests(_Env):
         paths = sorted(c["path"] for c in self.runs()["proc-trace"]["calls"])
         self.assertEqual(paths, ["/child", "/parent"])
 
+    @unittest.skipUnless(hasattr(os, "fork"), "needs os.fork")
+    def test_forked_child_adds_only_its_own_calls(self) -> None:
+        # A forked child starts with a copy of the parent's calls. It must add
+        # only the calls it makes after fork(), so the parent's call is not
+        # in the record twice.
+        os.environ["VANTIO_RUN_ID"] = "run-fork"
+        script = (
+            "import os, sys, urllib.request; from vantio._process_wrap import install_process_wrap; "
+            "install_process_wrap(); urllib.request.urlopen(sys.argv[1] + '/parent').read()\n"
+            "pid = os.fork()\n"
+            "if pid == 0:\n"
+            "    urllib.request.urlopen(sys.argv[1] + '/child').read()\n"
+            "    sys.exit(0)\n"
+            "_, status = os.waitpid(pid, 0)\n"
+            "sys.exit(1 if status else 0)\n"
+        )
+        env = dict(os.environ, VANTIO_TRACE_ID="fork-trace", PYTHONPATH=str(SDK_ROOT))
+        result = subprocess.run([sys.executable, "-c", script, self.url], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        paths = sorted(c["path"] for c in self.runs()["fork-trace"]["calls"])
+        self.assertEqual(paths, ["/child", "/parent"])
+
+    def test_negative_without_a_run_id_a_child_adds_nothing(self) -> None:
+        # Without VANTIO_RUN_ID the owner's record is never merged into
+        # (VAN-458): the child's call is not added.
+        child = (
+            "import urllib.request, sys; from vantio._process_wrap import install_process_wrap; "
+            "install_process_wrap(); urllib.request.urlopen(sys.argv[1]).read()"
+        )
+        parent = (
+            "import subprocess, sys, urllib.request; from vantio._process_wrap import install_process_wrap; "
+            "install_process_wrap(); urllib.request.urlopen(sys.argv[1] + '/parent').read(); "
+            "subprocess.run([sys.executable, '-c', sys.argv[2], sys.argv[1] + '/child'], check=True)"
+        )
+        env = dict(os.environ, VANTIO_TRACE_ID="no-run-id", PYTHONPATH=str(SDK_ROOT))
+        env.pop("VANTIO_RUN_ID", None)
+        result = subprocess.run([sys.executable, "-c", parent, self.url, child], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        paths = sorted(c["path"] for c in self.runs()["no-run-id"]["calls"])
+        self.assertEqual(paths, ["/parent"])
+
 
 if __name__ == "__main__":
     unittest.main()
