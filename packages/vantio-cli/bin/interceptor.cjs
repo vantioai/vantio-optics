@@ -19,7 +19,7 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
-const { mkdirSync, writeFileSync, statSync, fstatSync, readFileSync, openSync, readSync, closeSync, renameSync, unlinkSync, constants: fsConstants } = require("node:fs");
+const { mkdirSync, writeFileSync, statSync, fstatSync, readFileSync, openSync, readSync, closeSync } = require("node:fs");
 const { homedir, hostname } = require("node:os");
 const { join, basename } = require("node:path");
 const { AsyncLocalStorage } = require("node:async_hooks");
@@ -32,10 +32,19 @@ const {
 const {
   SCHEMA_STATUS,
   applicationStatusFromHttp,
+  countedCalls,
   humanStatus,
   rollupCalls,
 } = require("./optics-cx.cjs");
-const { formatLiveAlert, noteLiveCall, programLabelFromArgv } = require("./optics-features.cjs");
+const {
+  formatLiveAlert,
+  noteLiveCall,
+  programLabelFromArgv,
+  readRunLogOfRun,
+  runRecordIntervalMs,
+  withRunLogLock,
+  writeRunFileAtomic,
+} = require("./optics-features.cjs");
 
 const USE_COLOR = process.stderr.isTTY === true;
 const c = {
@@ -231,8 +240,18 @@ _calls.push = function vantioRecordCall(...items) {
   }
   const last = items.length ? items[items.length - 1] : null;
   if (last && typeof last === "object" && !last[LIVE_NOTED]) announceLiveDestination(last);
+  try {
+    const host = last && typeof last === "object" ? last.hostname : undefined;
+    if (host && !_runHostsSeen.has(host)) {
+      _runHostsSeen.add(host);
+      noteRunRecordChange();
+    }
+  } catch {
+    // The running record must never affect the agent.
+  }
   return result;
 };
+const _runHostsSeen = new Set();
 const _startMs = Date.now();
 
 if (typeof globalThis.fetch !== "function") {
@@ -974,7 +993,14 @@ globalThis.fetch = function vantioFetch(input, init) {
       log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname} — Node ${scheme}.request`);
 
       const startedMs = Date.now();
-      const req = launchHttpHandled(launch);
+      let req;
+      try {
+        req = launchHttpHandled(launch);
+      } catch (err) {
+        // The request was never sent. Record the error, not an OK call (VAN-401).
+        try { recordHttpError(record, err, startedMs); } catch { /* ignore */ }
+        throw err;
+      }
       if (req && typeof req.on === "function") {
         try {
           if (typeof req.method === "string" && req.method) record.method = req.method;
@@ -994,20 +1020,27 @@ globalThis.fetch = function vantioFetch(input, init) {
       return req;
     }
 
-    mod.request = function (...args) {
+    // Fall back to the original only when the wrapper failed before it
+    // called it; an error from the original itself goes to the caller once.
+    function guardedLaunch(args, orig) {
+      let launched = false;
       try {
-        return wrapLaunch(args, () => origRequest(...args));
-      } catch {
-        return origRequest(...args);
+        return wrapLaunch(args, () => {
+          launched = true;
+          return orig(...args);
+        });
+      } catch (err) {
+        if (launched) throw err;
+        return orig(...args);
       }
+    }
+
+    mod.request = function (...args) {
+      return guardedLaunch(args, origRequest);
     };
     if (origGet) {
       mod.get = function (...args) {
-        try {
-          return wrapLaunch(args, () => origGet(...args));
-        } catch {
-          return origGet(...args);
-        }
+        return guardedLaunch(args, origGet);
       };
     }
     const OrigCR = mod.ClientRequest;
@@ -1016,11 +1049,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         if (httpWrapOwnsConnect()) {
           return new OrigCR(...args);
         }
-        try {
-          return wrapLaunch(args, () => new OrigCR(...args));
-        } catch {
-          return new OrigCR(...args);
-        }
+        return guardedLaunch(args, (...a) => new OrigCR(...a));
       }
       Object.setPrototypeOf(VantioClientRequest, OrigCR);
       VantioClientRequest.prototype = OrigCR.prototype;
@@ -1421,6 +1450,16 @@ globalThis.fetch = function vantioFetch(input, init) {
   const origExecFile = typeof cp.execFile === "function" ? cp.execFile.bind(cp) : null;
   const origExecFileSync = typeof cp.execFileSync === "function" ? cp.execFileSync.bind(cp) : null;
   const origExec = typeof cp.exec === "function" ? cp.exec.bind(cp) : null;
+  // exec and execFile carry util.promisify.custom so that promisify() resolves
+  // to { stdout, stderr }. The bound copies above do not have it (VAN-385).
+  const PROMISIFY_CUSTOM = Symbol.for("nodejs.util.promisify.custom");
+  const execPromisified = origExec && typeof cp.exec[PROMISIFY_CUSTOM] === "function" ? cp.exec[PROMISIFY_CUSTOM] : null;
+  const execFilePromisified =
+    origExecFile && typeof cp.execFile[PROMISIFY_CUSTOM] === "function" ? cp.execFile[PROMISIFY_CUSTOM] : null;
+  // Node's exec() runs `sh -c <command>` through the exported execFile(), so
+  // while exec observes its own command the execFile wrapper stays quiet;
+  // otherwise one exec of curl is recorded twice.
+  let execDepth = 0;
   const origExecSync = typeof cp.execSync === "function" ? cp.execSync.bind(cp) : null;
 
   function cmdBase(file) {
@@ -1608,8 +1647,71 @@ globalThis.fetch = function vantioFetch(input, init) {
     return Buffer.byteLength(rhs);
   }
 
-  function urlsFromListFile(path, stdinSize, options) {
-    const cap = 65536;
+  // Limits on what is read to find a URL (VAN-394). A curl -K config is read
+  // up to 1 MiB and a wget -i list up to 64 KiB (the list cap is as on main).
+  const CLI_CONFIG_CAP = 1024 * 1024;
+  const CLI_LIST_CAP = 64 * 1024;
+
+  // /dev/stdin, /dev/fd/N and /proc/self/fd/N name the child's descriptors
+  // once it runs. Here they would name ours, so they are never opened.
+  function isPerProcessPath(path) {
+    return /^\/dev\/(stdin|stdout|stderr|fd\/\d+)$/.test(path)
+      || /^\/proc\/(self|thread-self)\/fd\/\d+$/.test(path);
+  }
+
+  function isSpecialFile(st) {
+    return st.isFIFO() || st.isSocket() || st.isCharacterDevice() || st.isBlockDevice();
+  }
+
+  // The child curl or wget reads this file after we do, so only a regular file
+  // is opened (VAN-394). Stat comes first: opening a FIFO, even non-blocking,
+  // lets a waiting writer through and the close then breaks its pipe. The
+  // open is still non-blocking and checked again with fstat, in case the path
+  // changed after the stat; then it is closed without a read.
+  // Returns the bytes, or null. A FIFO, device or socket is added to `skipped`.
+  // So is a regular file larger than the cap: the part that was not read could
+  // hold a URL. The size that stat reports is not trusted (procfs and sysfs
+  // report 0 for a file that has content), so the file is read to its end, up
+  // to cap + 1 bytes. For a file over the cap, the last line that the cap cut
+  // is dropped, so no partial URL is parsed.
+  function readRegularFile(path, cap, skipped) {
+    const p = String(path || "");
+    const skip = () => {
+      if (Array.isArray(skipped)) skipped.push(p);
+      return null;
+    };
+    if (isPerProcessPath(p)) return skip();
+    const before = statSync(p);
+    if (!before.isFile()) return isSpecialFile(before) ? skip() : null;
+    const { constants } = require("node:fs");
+    const flags = constants.O_RDONLY | (constants.O_NONBLOCK || 0) | (constants.O_NOCTTY || 0);
+    const fd = openSync(p, flags);
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile()) return isSpecialFile(st) ? skip() : null;
+      const chunks = [];
+      let got = 0;
+      while (got <= cap) {
+        const want = Math.min(65536, cap + 1 - got);
+        const chunk = Buffer.alloc(want);
+        const n = readSync(fd, chunk, 0, want, null);
+        if (n <= 0) break;
+        chunks.push(chunk.slice(0, n));
+        got += n;
+      }
+      const all = Buffer.concat(chunks);
+      if (all.length <= cap) return all;
+      if (Array.isArray(skipped)) skipped.push(p);
+      if (all[cap] === 0x0a) return all.slice(0, cap);
+      const nl = all.lastIndexOf(0x0a, cap - 1);
+      return nl < 0 ? Buffer.alloc(0) : all.slice(0, nl + 1);
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  function urlsFromListFile(path, stdinSize, options, skipped) {
+    const cap = CLI_LIST_CAP;
     const maxUrls = 32;
     let text = "";
     try {
@@ -1634,16 +1736,9 @@ globalThis.fetch = function vantioFetch(input, init) {
           text = buf.slice(0, n).toString("utf8");
         }
       } else {
-        const st = statSync(path);
-        if (!st.isFile()) return [];
-        const fd = openSync(String(path), "r");
-        try {
-          const buf = Buffer.alloc(Math.min(Number(st.size) || 0, cap));
-          const n = readSync(fd, buf, 0, buf.length, 0);
-          text = buf.slice(0, n).toString("utf8");
-        } finally {
-          closeSync(fd);
-        }
+        const raw = readRegularFile(path, cap, skipped);
+        if (raw == null) return [];
+        text = raw.toString("utf8");
       }
     } catch {
       return [];
@@ -1669,9 +1764,11 @@ globalThis.fetch = function vantioFetch(input, init) {
     "--data-raw": false,
   };
 
-  function urlFromCurlConfig(path) {
+  function urlFromCurlConfig(path, skipped) {
     try {
-      const text = readFileSync(String(path || ""), "utf8");
+      const raw = readRegularFile(path, CLI_CONFIG_CAP, skipped);
+      if (raw == null) return null;
+      const text = raw.toString("utf8");
       for (const line of text.split(/\r?\n/)) {
         const s = line.trim();
         if (!s || s.startsWith("#")) continue;
@@ -1689,6 +1786,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     let url = null;
     let dataBytes = 0;
     const configPaths = [];
+    const skipped = [];
     const args = Array.isArray(argv) ? argv : [];
     for (let i = 0; i < args.length; i++) {
       const a = String(args[i]);
@@ -1768,14 +1866,14 @@ globalThis.fetch = function vantioFetch(input, init) {
     }
     if (!url) {
       for (const p of configPaths) {
-        const fromCfg = urlFromCurlConfig(p);
+        const fromCfg = urlFromCurlConfig(p, skipped);
         if (fromCfg) {
           url = fromCfg;
           break;
         }
       }
     }
-    return { urls: url ? [url] : [], dataBytes };
+    return { urls: url ? [url] : [], dataBytes, skipped: skipped.length };
   }
 
   function takeInputFileArg(args, i, a) {
@@ -1831,13 +1929,14 @@ globalThis.fetch = function vantioFetch(input, init) {
       if (!url && /^https?:\/\//i.test(a)) url = a;
     }
     const urls = [];
+    const skipped = [];
     if (url) urls.push(url);
     for (const p of listPaths) {
-      for (const u of urlsFromListFile(p, stdinSize, options)) {
+      for (const u of urlsFromListFile(p, stdinSize, options, skipped)) {
         if (!urls.includes(u)) urls.push(u);
       }
     }
-    return { urls, dataBytes };
+    return { urls, dataBytes, skipped: skipped.length };
   }
 
   function parseUrlOnlyArgv(argv, stdinSize, options) {
@@ -1854,12 +1953,13 @@ globalThis.fetch = function vantioFetch(input, init) {
       }
       if (/^https?:\/\//i.test(a) && !urls.includes(a)) urls.push(a);
     }
+    const skipped = [];
     for (const p of listPaths) {
-      for (const u of urlsFromListFile(p, stdinSize, options)) {
+      for (const u of urlsFromListFile(p, stdinSize, options, skipped)) {
         if (!urls.includes(u)) urls.push(u);
       }
     }
-    return { urls, dataBytes: 0 };
+    return { urls, dataBytes: 0, skipped: skipped.length };
   }
 
   function parseCliArgv(tool, argv, options) {
@@ -1926,7 +2026,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       mediation: meta.mediation, plane: "optics_gate",
       redactions: 0,
     });
-    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname} — ${meta.label}`);
+    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname || "host unknown"} — ${meta.label}`);
   }
 
   function applyCliGate(tool, argv, options) {
@@ -1938,6 +2038,12 @@ globalThis.fetch = function vantioFetch(input, init) {
       recordCli(tool, dest.hostname, dest.port, parsed.dataBytes);
       spentUsd += (parsed.dataBytes || 0) * USD_PER_BYTE;
     }
+    // Main would have read a -K or -i file to find the URL, and it could not
+    // be read in full: a FIFO, device or socket that the child alone may read,
+    // or a file over the cap (VAN-394). That file could hold a watched URL, so
+    // the call is recorded with no host. It adds no spend, and the run summary
+    // leaves it out of the call count and the byte totals.
+    if (urls.length === 0 && parsed.skipped > 0) recordCli(tool, null, null, parsed.dataBytes);
   }
 
   cp.spawn = function vantioSpawn(...args) {
@@ -1966,18 +2072,54 @@ globalThis.fetch = function vantioFetch(input, init) {
     };
   }
 
+  function observeExecFile(args) {
+    if (execDepth > 0) return;
+    try {
+      const { command: file, argv, options } = splitSpawnArgs(args);
+      const cli = httpCliFromSpawn(file, argv, options);
+      if (cli) applyCliGate(cli.tool, cli.argv, options);
+    } catch {
+      /* observation must not stop the child */
+    }
+  }
+
+  function observeExec(args) {
+    try {
+      const command = args[0];
+      const cli = httpCliFromExec(command);
+      if (!cli) return;
+      const options = args[1] && typeof args[1] === "object" ? args[1] : null;
+      applyCliGate(cli.tool, cli.argv, options);
+    } catch {
+      /* observation must not stop the child */
+    }
+  }
+
+  function keepPromisify(wrapper, promisified, observe, nested) {
+    if (!promisified) return;
+    Object.defineProperty(wrapper, PROMISIFY_CUSTOM, {
+      configurable: true,
+      enumerable: false,
+      writable: false,
+      value: function vantioPromisified(...args) {
+        observe(args);
+        if (!nested) return promisified(...args);
+        execDepth += 1;
+        try {
+          return promisified(...args);
+        } finally {
+          execDepth -= 1;
+        }
+      },
+    });
+  }
+
   if (origExecFile) {
     cp.execFile = function vantioExecFile(...args) {
-      try {
-        const { command: file, argv, options } = splitSpawnArgs(args);
-        const cli = httpCliFromSpawn(file, argv, options);
-        if (!cli) return origExecFile(...args);
-        applyCliGate(cli.tool, cli.argv, options);
-        return origExecFile(...args);
-      } catch {
-        return origExecFile(...args);
-      }
+      observeExecFile(args);
+      return origExecFile(...args);
     };
+    keepPromisify(cp.execFile, execFilePromisified, observeExecFile, false);
   }
 
   if (origExecFileSync) {
@@ -1997,17 +2139,15 @@ globalThis.fetch = function vantioFetch(input, init) {
 
   if (origExec) {
     cp.exec = function vantioExec(...args) {
+      observeExec(args);
+      execDepth += 1;
       try {
-        const command = args[0];
-        const cli = httpCliFromExec(command);
-        if (!cli) return origExec(...args);
-        const options = args[1] && typeof args[1] === "object" ? args[1] : null;
-        applyCliGate(cli.tool, cli.argv, options);
         return origExec(...args);
-      } catch {
-        return origExec(...args);
+      } finally {
+        execDepth -= 1;
       }
     };
+    keepPromisify(cp.exec, execPromisified, observeExec, true);
   }
 
   if (origExecSync) {
@@ -2029,99 +2169,122 @@ globalThis.fetch = function vantioFetch(input, init) {
   cp.__vantioCurlPatched = true;
 })();
 
-// ── run log merge ───────────────────────────────────────────────────────────
-// Every Node process in one `vantio run` shares VANTIO_TRACE_ID and so writes
-// the same <trace>.json. `vantio run` also sets VANTIO_RUN_ID for the tree.
-// A writer merges its calls into a log that carries the same run id, under a
-// short lock, so a parent's exit does not erase a child's calls (VAN-387).
-// Without a run id (no `vantio run`), the file is replaced as before.
-
-const RUN_ID = typeof process.env.VANTIO_RUN_ID === "string" && process.env.VANTIO_RUN_ID
-  ? process.env.VANTIO_RUN_ID.slice(0, 128)
-  : null;
-
-const RUN_LOG_LOCK_WAIT_MS = 2000;
-const RUN_LOG_LOCK_STALE_MS = 10000;
-
-function sleepSync(ms) {
-  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no wait */ }
-}
-
-// Hold <path>.lock while fn runs. After the wait it runs fn anyway: a run log
-// write must never hold up the agent's exit for long.
-function withRunLogLock(path, fn) {
-  const lock = `${path}.lock`;
-  const deadline = Date.now() + RUN_LOG_LOCK_WAIT_MS;
-  let fd = null;
-  for (;;) {
-    try {
-      fd = openSync(lock, "wx", 0o600);
-      break;
-    } catch (err) {
-      if (!err || err.code !== "EEXIST") break;
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > RUN_LOG_LOCK_STALE_MS) {
-          unlinkSync(lock);
-          continue;
-        }
-      } catch { continue; }
-      if (Date.now() >= deadline) break;
-      sleepSync(10);
-    }
-  }
+// Writes ~/.vantio/runs/<trace>.json. While the program runs, `running` is true
+// and the record carries run_state "running" (see runStateOf in
+// optics-features.cjs). The write is a temp file plus rename, so a reader never
+// sees half a record. No request bodies or header values are stored.
+//
+// One run, one record (VAN-458), and every process's calls in it (VAN-387,
+// owner decision 2026-12-05), by the same rule as the Python SDK:
+// - The owner (the first process of the run) alone starts, replaces and
+//   finishes the record, and alone sets run_state. Each owner write keeps the
+//   calls that other processes of the same run added since its last write.
+// - A process that is not the owner never starts or replaces the record. When
+//   it carries the same VANTIO_RUN_ID, it adds only its own new calls to a
+//   record the owner already wrote. Without a run id it writes nothing.
+// - A Node child process or worker starts with no calls of its parent, so it
+//   has no inherited calls to leave out.
+// Every read and write of the file is under <trace>.json.lock.
+function writeRunLogFile(running) {
+  if (!ownsRunRecord && !RUN_ID) return;
+  // Written at exit on every vantio run, regardless of call count, tier, or
+  // SUMMARY flag. Non-fatal: a log write must never crash the agent.
   try {
-    return fn();
-  } finally {
-    if (fd != null) {
-      try { closeSync(fd); } catch { /* closed */ }
-      try { unlinkSync(lock); } catch { /* gone */ }
-    }
-  }
-}
-
-// The existing run log, read only when it is a regular file of this run.
-function readExistingRunLog(path, traceId, runId) {
-  if (!runId) return null;
-  let fd;
-  try {
-    fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0) | (fsConstants.O_NOFOLLOW || 0));
+    const mine = _calls.map(runLogCall);
+    if (!ownsRunRecord && mine.length <= runSentCount) return;
+    const now        = Date.now();
+    const vantioHome = process.env.VANTIO_HOME || join(homedir(), ".vantio");
+    const runsDir = join(vantioHome, "runs");
+    mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+    const safeid   = RUN_TRACE_ID.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+    const logPath  = join(runsDir, `${safeid}.json`);
+    withRunLogLock(logPath, () => {
+      const existing = readRunLogOfRun(logPath, RUN_TRACE_ID, RUN_ID);
+      if (!ownsRunRecord) {
+        // Not the owner: add this process's new calls, keep everything else
+        // the owner wrote, run_state included.
+        if (!existing) return;
+        const calls = existing.calls.concat(mine.slice(runSentCount));
+        const merged = Object.assign({}, existing, {
+          calls,
+          summary: Object.assign({}, existing.summary, runLogSummary(calls)),
+        });
+        writeRunFileAtomic(logPath, merged);
+        runSentCount = mine.length;
+        return;
+      }
+      const others = existing ? existing.calls.slice(runOwnCount) : [];
+      const calls = mine.concat(others);
+      const log = {
+        vantio_run_log: "1",
+        schema_version: 2,
+        plane: "optics",
+        data_note: "Developer egress data log — metadata only; never prompts or completions.",
+        trace_id:    RUN_TRACE_ID,
+        ...(RUN_ID ? { run_id: RUN_ID } : {}),
+        program:     programLabelFromArgv(process.argv),
+        system_hostname: hostname(),
+        pid:         process.pid,
+        ppid:        typeof process.ppid === "number" ? process.ppid : null,
+        node_version: process.version,
+        platform:    process.platform,
+        arch:        process.arch,
+        started_at:  new Date(_startMs).toISOString(),
+        generated_at: new Date(now).toISOString(),
+        duration_ms: now - _startMs,
+        cli_version: CLI_VERSION,
+        free_mode:   true,
+        ...(running ? { run_state: "running", update_interval_ms: RUN_INTERVAL_MS } : {}),
+        calls,
+        summary: runLogSummary(calls),
+        residual: {
+          note: "Metadata only. Supported Node outbound calls to in-scope hosts are recorded locally. Prompts and completions are never stored. Browsers stay outside this wrap.",
+        },
+      };
+      writeRunFileAtomic(logPath, log, running ? undefined : { finalRecord: true });
+      runOwnCount = mine.length;
+      lastRunWriteMs = Date.now();
+    });
   } catch {
-    return null;
-  }
-  try {
-    const info = fstatSync(fd);
-    if (!info.isFile() || info.size > 512 * 1024 * 1024) return null;
-    const buf = Buffer.alloc(info.size);
-    let off = 0;
-    while (off < buf.length) {
-      const n = readSync(fd, buf, off, buf.length - off, off);
-      if (n === 0) break;
-      off += n;
-    }
-    const json = JSON.parse(buf.subarray(0, off).toString("utf8"));
-    if (!json || typeof json !== "object" || json.vantio_run_log !== "1") return null;
-    if (json.trace_id !== traceId || json.run_id !== runId || !Array.isArray(json.calls)) return null;
-    return json;
-  } catch {
-    return null;
-  } finally {
-    try { closeSync(fd); } catch { /* closed */ }
+    // Non-fatal — never let log writing affect the agent.
   }
 }
 
-function summarizeCalls(calls) {
+function runLogCall(call) {
+  return {
+    hostname:      call.hostname,
+    provider:      call.provider || guessProvider(call.hostname),
+    method:        call.method || null,
+    path:          call.path || null,
+    scheme:        call.scheme || null,
+    request_bytes: call.request_bytes != null ? call.request_bytes : null,
+    bytes:         call.bytes || 0,
+    status:        call.status != null ? call.status : null,
+    ok:            call.ok != null ? call.ok : null,
+    content_type:  call.content_type || null,
+    duration_ms:   call.duration_ms != null ? call.duration_ms : null,
+    action:        call.action,
+    ts:            call.ts || null,
+    mediation:     call.mediation || null,
+    redactions:    call.redactions || 0,
+    error:         call.error || null,
+    error_class:   call.error_class || null,
+  };
+}
+
+// Owner decision, option A (VAN-394): a call with no known host stays in
+// `calls`, but it is left out of the call count and the byte totals. It is
+// shown as its own count instead. The same rule holds for a merged record.
+function runLogSummary(calls) {
+  const valid = calls.filter((call) => call && typeof call === "object");
+  const counted = countedCalls(valid);
   const by_host = {};
   const by_provider = {};
-  let errors = 0;
-  let totalBytes = 0;
-  for (const call of calls) {
-    if (!call || typeof call !== "object") continue;
+  for (const call of counted) {
+    const h = call.hostname;
+    const p = call.provider || "unknown";
     const bytes = Number.isFinite(call.bytes) ? call.bytes : 0;
     const failed = Boolean(call.error || call.ok === false);
-    const h = call.hostname || "unknown";
-    const p = call.provider || "unknown";
-    totalBytes += bytes;
-    if (failed) errors += 1;
     by_host[h] = by_host[h] || { calls: 0, bytes: 0, errors: 0 };
     by_host[h].calls += 1;
     by_host[h].bytes += bytes;
@@ -2130,147 +2293,93 @@ function summarizeCalls(calls) {
     by_provider[p].calls += 1;
     by_provider[p].bytes += bytes;
   }
-  const valid = calls.filter((call) => call && typeof call === "object");
   return {
-    total_calls: valid.length,
-    total_bytes: totalBytes,
-    hosts: [...new Set(valid.map((x) => x.hostname))],
-    providers: [...new Set(valid.map((x) => x.provider).filter(Boolean))],
-    errors,
+    total_calls:   counted.length,
+    total_bytes:   counted.reduce((a, x) => a + (Number.isFinite(x.bytes) ? x.bytes : 0), 0),
+    calls_without_host: valid.length - counted.length,
+    hosts:         [...new Set(counted.map((x) => x.hostname))],
+    providers:     [...new Set(counted.map((x) => x.provider).filter(Boolean))],
+    errors:        counted.filter((x) => x.error || x.ok === false).length,
     by_host,
     by_provider,
+    redacted:      0,
+    blocked:       0,
+    est_spend_usd: null,
   };
 }
 
-// Merge this process's log into the one already written for the same trace.
-// The process that started first keeps the run identity (pid, program, start).
-function mergeRunLog(existing, mine) {
-  if (!existing) return mine;
-  const started = (log) => {
-    const t = Date.parse(log && log.started_at);
-    return Number.isFinite(t) ? t : Infinity;
-  };
-  const first = started(existing) <= started(mine) ? existing : mine;
-  const calls = existing.calls.concat(mine.calls);
-  const startMs = Math.min(started(existing), started(mine));
-  const endMs = Math.max(Date.parse(existing.generated_at) || 0, Date.parse(mine.generated_at) || 0);
-  const identity = {};
-  for (const key of ["program", "system_hostname", "pid", "ppid", "node_version", "platform", "arch", "started_at", "cli_version"]) {
-    if (first[key] !== undefined) identity[key] = first[key];
+// Run record. One owner per run: the first process that loads this hook owns
+// it and marks the environment, so a child process that inherits the hook
+// never starts or replaces the parent's record, while the parent runs or at
+// exit. A worker thread is never the owner. Under `vantio run` a child or a
+// worker adds its own calls at exit (see writeRunLogFile).
+const RUN_INTERVAL_MS = runRecordIntervalMs();
+let lastRunWriteMs = 0;
+// `vantio run` sets VANTIO_RUN_ID for the whole process tree (VAN-387).
+const RUN_ID = typeof process.env.VANTIO_RUN_ID === "string" && process.env.VANTIO_RUN_ID
+  ? process.env.VANTIO_RUN_ID.slice(0, 128)
+  : null;
+// Owner: how many of the record's calls are its own, as of its last write.
+// It moves only after the file was replaced.
+let runOwnCount = 0;
+// Not the owner: how many of its calls it already added to the record.
+let runSentCount = 0;
+const ownsRunRecord = (() => {
+  try {
+    if (!require("node:worker_threads").isMainThread) return false;
+  } catch { /* no worker_threads: treat as main */ }
+  const owner = process.env.VANTIO_RUN_RECORD_OWNER_PID;
+  if (owner && owner !== String(process.pid)) return false;
+  process.env.VANTIO_RUN_RECORD_OWNER_PID = String(process.pid);
+  return true;
+})();
+
+let runFlushTimer = null;
+function noteRunRecordChange() {
+  if (!ownsRunRecord || RUN_INTERVAL_MS <= 0) return;
+  // A new destination is written at once, at most 4 times a second. When the
+  // last write was under 250 ms ago, one write is held back until 250 ms pass.
+  const wait = 250 - (Date.now() - lastRunWriteMs);
+  if (wait <= 0) {
+    writeRunLogFile(true);
+    return;
   }
-  return Object.assign({}, existing, mine, identity, {
-    generated_at: new Date(endMs || Date.now()).toISOString(),
-    duration_ms: Number.isFinite(startMs) && endMs ? Math.max(0, endMs - startMs) : mine.duration_ms,
-    calls,
-    summary: Object.assign({}, existing.summary, mine.summary, summarizeCalls(calls)),
-  });
+  if (runFlushTimer) return;
+  runFlushTimer = setTimeout(() => {
+    runFlushTimer = null;
+    writeRunLogFile(true);
+  }, wait);
+  if (runFlushTimer.unref) runFlushTimer.unref();
 }
 
-function writeRunLogMerged(logPath, log) {
-  withRunLogLock(logPath, () => {
-    const merged = mergeRunLog(readExistingRunLog(logPath, log.trace_id, log.run_id), log);
-    const tmp = `${logPath}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(merged, null, 2) + "\n", { mode: 0o600 });
-    renameSync(tmp, logPath);
-  });
+if (ownsRunRecord && RUN_INTERVAL_MS > 0) {
+  const runRecordTimer = setInterval(() => {
+    writeRunLogFile(true);
+  }, RUN_INTERVAL_MS);
+  if (runRecordTimer.unref) runRecordTimer.unref();
+  // A record exists from the start, so a service that has made no call yet is listed.
+  writeRunLogFile(true);
 }
+
 
 process.on("exit", () => {
   // `vantio run --summary` sets VANTIO_SUMMARY=1. Recorded calls already print
   // this local summary. The flag does not hide it and does not invent one
   // when the run recorded nothing.
   const summaryRequested = process.env.VANTIO_SUMMARY === "1";
-  const hosts      = [...new Set(_calls.map((x) => x.hostname))];
+  const counted    = countedCalls(_calls);
+  const noHost     = _calls.length - counted.length;
+  const hosts      = [...new Set(counted.map((x) => x.hostname))];
   const now        = Date.now();
-  const totalBytes = _calls.reduce((a, x) => a + (x.bytes || 0), 0);
+  const totalBytes = counted.reduce((a, x) => a + (x.bytes || 0), 0);
 
   // NOTE: anonymous Lane 1 usage telemetry is NOT sent here. A fetch scheduled
   // inside a process "exit" handler never flushes (the event loop is already
   // draining), so the ping is emitted once after the first completed in-scope
   // call is recorded. This handler only prints the local summary.
 
-  // ── Write a local run log for `vantio prove` / `vantio discover --local` ──
-  // Always written on every vantio run, regardless of call count, tier, or
-  // SUMMARY flag. Non-fatal — run log write must never crash the agent exit.
-  try {
-    const vantioHome = process.env.VANTIO_HOME || join(homedir(), ".vantio");
-    const runsDir = join(vantioHome, "runs");
-    mkdirSync(runsDir, { recursive: true, mode: 0o700 });
-    const providers = [...new Set(_calls.map((x) => x.provider).filter(Boolean))];
-    const errors = _calls.filter((x) => x.error || x.ok === false).length;
-    const by_host = {};
-    const by_provider = {};
-    for (const call of _calls) {
-      const h = call.hostname || "unknown";
-      const p = call.provider || "unknown";
-      by_host[h] = by_host[h] || { calls: 0, bytes: 0, errors: 0 };
-      by_host[h].calls += 1;
-      by_host[h].bytes += call.bytes || 0;
-      if (call.error || call.ok === false) by_host[h].errors += 1;
-      by_provider[p] = by_provider[p] || { calls: 0, bytes: 0 };
-      by_provider[p].calls += 1;
-      by_provider[p].bytes += call.bytes || 0;
-    }
-    const log = {
-      vantio_run_log: "1",
-      schema_version: 2,
-      plane: "optics",
-      data_note: "Developer egress data log — metadata only; never prompts or completions.",
-      trace_id:    RUN_TRACE_ID,
-      ...(RUN_ID ? { run_id: RUN_ID } : {}),
-      program:     programLabelFromArgv(process.argv),
-      system_hostname: hostname(),
-      pid:         process.pid,
-      ppid:        typeof process.ppid === "number" ? process.ppid : null,
-      node_version: process.version,
-      platform:    process.platform,
-      arch:        process.arch,
-      started_at:  new Date(_startMs).toISOString(),
-      generated_at: new Date(now).toISOString(),
-      duration_ms: now - _startMs,
-      cli_version: CLI_VERSION,
-      free_mode:   true,
-      calls: _calls.map((call) => ({
-        hostname:      call.hostname,
-        provider:      call.provider || guessProvider(call.hostname),
-        method:        call.method || null,
-        path:          call.path || null,
-        scheme:        call.scheme || null,
-        request_bytes: call.request_bytes != null ? call.request_bytes : null,
-        bytes:         call.bytes || 0,
-        status:        call.status != null ? call.status : null,
-        ok:            call.ok != null ? call.ok : null,
-        content_type:  call.content_type || null,
-        duration_ms:   call.duration_ms != null ? call.duration_ms : null,
-        action:        call.action,
-        ts:            call.ts || null,
-        mediation:     call.mediation || null,
-        redactions:    call.redactions || 0,
-        error:         call.error || null,
-        error_class:   call.error_class || null,
-      })),
-      summary: {
-        total_calls:   _calls.length,
-        total_bytes:   totalBytes,
-        hosts:         hosts,
-        providers,
-        errors,
-        by_host,
-        by_provider,
-        redacted:      0,
-        blocked:       0,
-        est_spend_usd: null,
-      },
-      residual: {
-        note: "Metadata only. Supported Node outbound calls to in-scope hosts are recorded locally. Prompts and completions are never stored. Browsers stay outside this wrap.",
-      },
-    };
-    const safeid   = RUN_TRACE_ID.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
-    const logPath  = join(runsDir, `${safeid}.json`);
-    writeRunLogMerged(logPath, log);
-  } catch {
-    // Non-fatal — never let log writing affect the exiting agent.
-  }
+  // The final record replaces the running one. It has no run_state.
+  writeRunLogFile(false);
 
   if (_calls.length === 0) {
     if (summaryRequested) {
@@ -2280,13 +2389,14 @@ process.on("exit", () => {
   }
 
   if (process.env.VANTIO_JSON === "1") {
-    const rollup = rollupCalls(_calls);
+    const rollup = rollupCalls(counted);
     process.stderr.write(JSON.stringify({
       schema_status: SCHEMA_STATUS,
       event: "run_summary",
       opticsStatus: rollup.opticsStatus,
       applicationStatus: rollup.applicationStatus,
-      calls: _calls.length,
+      calls: counted.length,
+      calls_without_host: noHost,
       hosts,
       total_bytes: totalBytes,
       duration_ms: now - _startMs,
@@ -2299,11 +2409,12 @@ process.on("exit", () => {
   const lines = [
     "",
     `${c.dim}[ ∅ VANTIO ]${c.reset} ${c.bold}Run Summary${c.reset}`,
-    `  LLM calls:    ${c.yellow}${_calls.length}${c.reset}`,
-    `  Hosts:        ${c.cyan}${hosts.join(", ")}${c.reset}`,
-    `  Total bytes:  ${totalBytes > 0 ? totalBytes.toLocaleString() : "unknown"}`,
+    `  LLM calls:    ${c.yellow}${counted.length}${c.reset}`,
+    `  Hosts:        ${c.cyan}${hosts.join(", ") || "none"}${c.reset}`,
+    `  Total bytes:  ${totalBytes > 0 ? totalBytes.toLocaleString() : (counted.length === 0 ? "0" : "unknown")}`,
     `  Duration:     ${durationS}s`,
   ];
+  if (noHost > 0) lines.push(`  Calls with no known host: ${noHost} (not counted above)`);
   lines.push(`  ${c.dim}→ Run \`vantio prove\` to export a local proof artifact from this run.${c.reset}`);
   lines.push("");
   process.stderr.write(lines.join("\n"));

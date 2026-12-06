@@ -104,7 +104,9 @@ describe("run log merge across processes", () => {
       assert.equal(typeof log.run_id, "string");
       // The parent started first, so it keeps the run identity.
       assert.equal(log.program, "serial.js");
-      assert.equal(readdirSync(join(home, ".vantio", "runs")).some((n) => n.endsWith(".lock") || n.endsWith(".tmp")), false);
+      // No lock or temp file is left. runs/.tmp is main's folder for final-record temp files.
+      const left = readdirSync(join(home, ".vantio", "runs")).filter((n) => n !== ".tmp");
+      assert.equal(left.some((n) => n.endsWith(".lock") || n.endsWith(".tmp")), false, left.join(","));
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

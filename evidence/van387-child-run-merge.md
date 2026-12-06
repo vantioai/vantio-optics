@@ -103,3 +103,26 @@ Run on the working tree of this commit:
 - CI did not run: the org billing lock (VAN-129).
 - Two processes that both find a stale lock can both take it over. This needs a lock left from a crash and a race in the same 10 ms.
 - Ships only at the next CLI release, with Zach's go.
+
+## 2026-12-05: merged with main, owner rule, review notes
+
+Base: `main` at `6387d1bd`. The branch was updated with a normal merge commit. Main's single run-record owner (VAN-458) and the fork-lock change (VAN-492) are kept. This section replaces the merge rule in the sections above where they differ.
+
+**Owner decision (Zach, 2026-12-05, on VAN-387).** Under `vantio run`, a child Node process's calls go into the parent's run record, as in Python.
+
+**Rule, the same as the Python SDK (optics #41):**
+- The owner (the first process of the run) alone starts, replaces and finishes the record, and alone sets `run_state`. Each owner write keeps the calls other processes of the same run added since its last write.
+- A process that is not the owner (a child process or a worker thread) never starts or replaces the record. With the same `VANTIO_RUN_ID` it adds only its own new calls, at exit, to a record the owner already wrote. Without a run id it writes nothing, as on main.
+- A Node child starts with none of its parent's calls, so there are no inherited calls to leave out.
+- Every read and write is under `<trace>.json.lock`. The lock, the same-run reader and the temp-file write now live once in `optics-features.cjs`.
+
+**Review notes fixed:**
+- Lock wait: every path ends by the 2 s deadline. A symlink at the lock path is removed at once (this code never makes one). A directory is never removed; it is waited out, then the write goes on without the lock.
+- Wrapper merge: `recordWrappedRun()` replaces a log that carries another run id. A log with no run id is still kept, as on main. Each `vantio run` gets a fresh run id; an inherited `VANTIO_RUN_ID` is no longer reused.
+- Run-record temp file: created with `O_EXCL | O_NOFOLLOW`, so a symlink at the temp path does not receive the record. The merged summary uses main's counted-call rule (no `unknown` host).
+
+**VAN-458 test changed** (`long-running.test.js`): the child's `/child` call must now be in the final record (once per child), every parent call must still be there, and no read made while the parent runs may show another `pid`, another `program`, a lost parent call or a state other than `running`. New negative case: without `VANTIO_RUN_ID` a hooked child writes nothing.
+
+**Before the fix:** on `88fa487` the four lock-path tests time out and the two other-run tests fail; on `6387d1b` the changed VAN-458 test and the temp-file symlink test fail. The negative cases pass on both.
+
+**Gap:** with `VANTIO_RUN_RECORD_INTERVAL_MS=off` the owner writes only at exit, so a child that exits before the parent finds no record and its calls are dropped. Python behaves the same.
