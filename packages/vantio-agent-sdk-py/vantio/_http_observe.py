@@ -344,6 +344,7 @@ def _append(rec: dict[str, Any]) -> None:
     with _lock:
         _calls.append(rec)
     _note_live(rec)
+    _note_running(rec)
 
 
 def _clock_local(moment: datetime) -> str:
@@ -726,6 +727,11 @@ def _urllib_method(url: Any, data: Any) -> str:
     """
     try:
         if hasattr(url, "get_method"):
+            # A Request subclass can override get_method(). urllib sends what
+            # that returns, so ask it. The stock Request is handled below so
+            # that data passed to urlopen() next to a Request still counts.
+            if type(url).get_method is not urllib.request.Request.get_method:
+                return str(url.get_method()).upper()
             explicit = getattr(url, "method", None)
             if explicit:
                 return str(explicit).upper()
@@ -2305,8 +2311,182 @@ def _counted_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [c for c in calls if c and c.get("hostname")]
 
 
-def _write_run_log() -> None:
-    if not _calls or not _trace_id:
+
+_RUN_INTERVAL_DEFAULT_MS = 5000
+_RUN_INTERVAL_MIN_MS = 1000
+_RUN_INTERVAL_MAX_MS = 3600000
+_RUN_MIN_GAP_S = 0.25
+
+_run_write_lock = threading.Lock()
+_run_state_lock = threading.Lock()
+_run_closed = True
+_run_interval_ms = 0
+_run_last_write = 0.0
+_run_hosts_seen: set[str] = set()
+_run_flush: Optional[threading.Timer] = None
+# The pid that may write this run's record. None: no limit (shield() blocks).
+# Set by start_running_record() for the process-wide wrap.
+_run_owner_pid: Optional[int] = None
+_run_stop: Optional[threading.Event] = None
+_run_thread: Optional[threading.Thread] = None
+_run_tmp_seq = 0
+
+
+def _run_after_fork_in_child() -> None:
+    """A forked child starts with new locks (VAN-492).
+
+    A lock another thread held at fork() would stay locked in the child for
+    ever: that thread does not exist there. A `with` block the forking thread
+    was inside still releases the old lock object, so replacing them is safe.
+    """
+    global _lock, _run_write_lock, _run_state_lock, _run_flush, _run_stop, _run_thread, _run_closed
+    _lock = threading.Lock()
+    _run_write_lock = threading.Lock()
+    _run_state_lock = threading.Lock()
+    # The parent's timer and update thread do not exist in the child.
+    _run_flush = None
+    _run_stop = None
+    _run_thread = None
+    if _run_owner_pid is not None:
+        # Under the process-wide wrap the parent owns the run's record
+        # (VAN-458). The child never writes it, so it keeps no running record.
+        _run_closed = True
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_run_after_fork_in_child)
+
+
+def _run_record_interval_ms(value: Optional[str] = None) -> int:
+    """Milliseconds between running-record updates, from VANTIO_RUN_RECORD_INTERVAL_MS.
+
+    Default 5000. Values below 1000 become 1000. "0" or "off" turns the
+    running record off (returns 0). An unreadable value gives the default.
+    Same rule as the CLI.
+    """
+    if value is None:
+        value = os.environ.get("VANTIO_RUN_RECORD_INTERVAL_MS", "")
+    raw = str(value).strip().lower()
+    if raw == "":
+        return _RUN_INTERVAL_DEFAULT_MS
+    if raw in ("0", "off"):
+        return 0
+    # ASCII digits only: str.isdigit() alone accepts characters int() rejects.
+    if not (raw.isascii() and raw.isdigit()):
+        return _RUN_INTERVAL_DEFAULT_MS
+    try:
+        return min(_RUN_INTERVAL_MAX_MS, max(_RUN_INTERVAL_MIN_MS, int(raw)))
+    except ValueError:
+        return _RUN_INTERVAL_DEFAULT_MS
+
+
+def start_running_record() -> None:
+    """Keep ~/.vantio/runs/<trace>.json up to date while the process runs.
+
+    The record carries run_state "running". The final record written by
+    uninstall() replaces it and has no run_state. Used by the process-wide
+    wrap (`vantio run python ...`), not by short shield() blocks. Only the
+    first process of a run writes its record, running or final: a child that
+    inherits the same trace id leaves the parent's record alone.
+    """
+    global _run_closed, _run_interval_ms, _run_stop, _run_thread, _run_last_write, _run_owner_pid
+    owner = os.environ.get("VANTIO_RUN_RECORD_OWNER_PID")
+    if owner and owner != str(os.getpid()):
+        _run_owner_pid = -1
+        return
+    os.environ["VANTIO_RUN_RECORD_OWNER_PID"] = str(os.getpid())
+    _run_owner_pid = os.getpid()
+    interval = _run_record_interval_ms()
+    if interval <= 0:
+        return
+    with _run_state_lock:
+        if _run_thread is not None:
+            return
+        _run_closed = False
+        _run_interval_ms = interval
+        _run_last_write = 0.0
+        _run_hosts_seen.clear()
+        stop = threading.Event()
+        _run_stop = stop
+
+    def loop() -> None:
+        while not stop.wait(interval / 1000.0):
+            _write_running()
+
+    thread = threading.Thread(target=loop, name="vantio-run-record", daemon=True)
+    _run_thread = thread
+    thread.start()
+
+
+def _stop_running_record() -> None:
+    global _run_closed, _run_stop, _run_thread
+    with _run_state_lock:
+        stop, thread = _run_stop, _run_thread
+        _run_stop = None
+        _run_thread = None
+    if stop is not None:
+        stop.set()
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout=2.0)
+
+
+def _schedule_flush(wait: float) -> None:
+    """One held-back write. The timer is started outside the write lock."""
+    global _run_flush
+    with _run_state_lock:
+        if _run_flush is not None:
+            return
+        timer = threading.Timer(wait, _flush_running)
+        timer.daemon = True
+        _run_flush = timer
+        timer.start()
+
+
+def _write_running() -> None:
+    global _run_last_write
+    wait = 0.0
+    with _run_write_lock:
+        if _run_closed:
+            return
+        now = time.monotonic()
+        # The gap is checked under the same lock as the write. Two callers
+        # (a new host and a timer) cannot both pass it.
+        if _run_last_write != 0.0:
+            wait = _RUN_MIN_GAP_S - (now - _run_last_write)
+        if wait <= 0:
+            _run_last_write = now
+            _write_run_log(running=True)
+            return
+    _schedule_flush(wait)
+
+
+def _flush_running() -> None:
+    global _run_flush
+    with _run_state_lock:
+        _run_flush = None
+    _write_running()
+
+
+def _note_running(rec: dict[str, Any]) -> None:
+    """Write the running record now when a destination is new (at most 4 a second)."""
+    try:
+        if _run_closed:
+            return
+        host = str(rec.get("hostname") or "")
+        if not host or host in _run_hosts_seen:
+            return
+        _run_hosts_seen.add(host)
+        _write_running()
+    except Exception:
+        return
+
+
+def _write_run_log(running: bool = False) -> None:
+    global _run_tmp_seq
+    if _run_owner_pid is not None and _run_owner_pid != os.getpid():
+        return
+    calls_now = list(_calls)
+    if not calls_now or not _trace_id:
         return
     try:
         home = os.environ.get("VANTIO_HOME") or os.path.join(os.path.expanduser("~"), ".vantio")
@@ -2316,9 +2496,9 @@ def _write_run_log() -> None:
         # Owner decision, option A (VAN-394): a call with no known host stays
         # in `calls`, but it is left out of the call count. It is shown as its
         # own count instead.
-        counted = _counted_calls(_calls)
+        counted = _counted_calls(calls_now)
         hosts = sorted({c["hostname"] for c in counted})
-        mediations = sorted({c.get("mediation") or "python_urllib" for c in _calls})
+        mediations = sorted({c.get("mediation") or "python_urllib" for c in calls_now})
         optics_status, application_status = _rollup_status(counted)
         customer = summarize_customer_fields(counted, application_status)
         payload = {
@@ -2341,10 +2521,11 @@ def _write_run_log() -> None:
             "mediation": ",".join(mediations),
             "started_at": datetime.fromtimestamp(_started_ms, timezone.utc).isoformat() if _started_ms else now.isoformat(),
             "generated_at": now.isoformat(),
-            "calls": list(_calls),
+            **({"run_state": "running", "update_interval_ms": _run_interval_ms} if running else {}),
+            "calls": calls_now,
             "summary": {
                 "total_calls": len(counted),
-                "calls_without_host": len(_calls) - len(counted),
+                "calls_without_host": len(calls_now) - len(counted),
                 "hosts": hosts,
                 "opticsStatus": optics_status,
                 "applicationStatus": application_status,
@@ -2357,15 +2538,35 @@ def _write_run_log() -> None:
         }
         safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in _trace_id)[:80]
         path = os.path.join(runs, f"{safe}.json")
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2)
-            fh.write("\n")
+        # Temp file in the same directory, then rename: a reader sees the old
+        # record or the new one, never half of one. The temp name does not end
+        # in .json.
+        _run_tmp_seq += 1
+        tmp = f"{path}.{os.getpid()}.{_run_tmp_seq}.tmp"
         try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, indent=2)
+                fh.write("\n")
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
     except Exception:
         return
+
+
+def _finish_run_log() -> None:
+    """Stop the running record, then write the final record that replaces it."""
+    global _run_closed, _run_owner_pid
+    _stop_running_record()
+    with _run_write_lock:
+        _run_closed = True
+        _write_run_log()
+        _run_owner_pid = None
 
 
 def install(trace_id: str) -> None:
@@ -2406,5 +2607,5 @@ def uninstall() -> None:
             _uninstall_pycurl()
             _uninstall_http_client()
             _uninstall_curl_spawn()
-            _write_run_log()
+            _finish_run_log()
             _reset_policy()
