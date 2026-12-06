@@ -114,3 +114,100 @@ test("a live New destination line has control characters replaced", () => {
   const plain = features.formatLiveAlert({ clock: "12:00:00", destination: "api.openai.com", program: "agent.js" });
   assert.equal(plain, "New destination\n  First connection: 12:00:00\n  Destination: api.openai.com\n  Program: agent.js\n");
 });
+
+// Every text field the Markdown proof prints. Each value carries an escape
+// sequence and a CRLF, so a field that skips the filter shows up as a raw
+// control character or as a line that starts with "FAKE".
+const MD_FIELDS = {
+  trace_id: "TRACE",
+  started_at: "STARTED",
+  generated_at: "GENERATED",
+  pid: "PID",
+  cli_version: "CLIVER",
+  total_calls: "TOTAL",
+  summary_host: "SUMHOST",
+  hostname: "CALLHOST",
+  ts: "CALLTS",
+};
+const evil = (tag) => `${tag}\u001b[31m\r\nFAKE ${tag}\u009b`;
+const shown = (tag) => `${tag}?[31m??FAKE ${tag}?`;
+
+function markdownFixture() {
+  const home = mkdtempSync(join(tmpdir(), "vantio-ctl-md-"));
+  const dir = join(home, ".vantio", "runs");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "0xmd.json"), JSON.stringify({
+    vantio_run_log: "1",
+    trace_id: evil(MD_FIELDS.trace_id),
+    started_at: evil(MD_FIELDS.started_at),
+    generated_at: evil(MD_FIELDS.generated_at),
+    pid: evil(MD_FIELDS.pid),
+    cli_version: evil(MD_FIELDS.cli_version),
+    summary: { total_calls: evil(MD_FIELDS.total_calls), hosts: [evil(MD_FIELDS.summary_host)] },
+    calls: [
+      { hostname: evil(MD_FIELDS.hostname), bytes: 1, ts: evil(MD_FIELDS.ts) },
+      { hostname: "api.openai.com", bytes: 2, ts: "2026-11-24T00:00:00.000Z" },
+    ],
+  }));
+  return home;
+}
+
+test("prove --format=md filters every field before the report is assembled", async () => {
+  const home = markdownFixture();
+  try {
+    const out = join(home, "proof.md");
+    const toStdout = await runCli(["prove", "--run=0xmd", "--format=md"], home);
+    const toFile = await runCli(["prove", "--run=0xmd", "--format=md", `--out=${out}`], home);
+    assert.equal(toStdout.code, 0, toStdout.stderr);
+    assert.equal(toFile.code, 0, toFile.stderr);
+    const { readFileSync } = await import("node:fs");
+    for (const [where, text] of [["stdout", toStdout.stdout], ["--out file", readFileSync(out, "utf8")]]) {
+      assert.doesNotMatch(text, CONTROL, where);
+      assert.doesNotMatch(text, /^FAKE/m, where);
+      for (const [field, tag] of Object.entries(MD_FIELDS)) {
+        assert.ok(text.includes(shown(tag)), `${where}: field ${field} was not filtered`);
+      }
+      // One physical line per call row: two calls, two rows.
+      const section = text.slice(text.indexOf("## Call log"));
+      const rows = section.split("\n").filter((line) => /^\| \d+ \|/.test(line));
+      assert.equal(rows.length, 2, `${where}: ${rows.join("\n")}`);
+      for (const row of rows) assert.equal(row.split("|").length, 9, `${where}: ${row}`);
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("prove --format=md with ordinary values is unchanged", async () => {
+  const home = fixture(false);
+  try {
+    const result = await runCli(["prove", "--run=0xfirst", "--format=md"], home);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /\| Trace ID \| `0xplainrun` \|/);
+    assert.match(result.stdout, /\| 1 \| `api\.openai\.com` \| .* \| `2026-11-24T00:00:00\.000Z` \|/);
+    assert.doesNotMatch(result.stdout, /\?/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a run file name is filtered in the 'not a Vantio run log' and 'could not read' messages", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vantio-ctl-name-"));
+  try {
+    const dir = join(home, ".vantio", "runs");
+    mkdirSync(dir, { recursive: true });
+    const notRun = "0xnotrun\u001b]0;PWNED\u0007\nFAKE LINE";
+    const corrupt = "0xcorrupt\u001b[2J\nFAKE LINE";
+    writeFileSync(join(dir, `${notRun}.json`), JSON.stringify({ hello: "world" }));
+    writeFileSync(join(dir, `${corrupt}.json`), "{not json");
+    for (const args of [["tail", "--run=0xnotrun"], ["prove", "--run=0xnotrun", "--format=md"], ["tail", "--run=0xcorrupt"]]) {
+      const result = await runCli(args, home);
+      assert.equal(result.code, 1, `${args.join(" ")}: ${result.stderr}`);
+      assert.match(result.stderr, /not a Vantio run log|could not read/, args.join(" "));
+      assert.doesNotMatch(result.stderr, CONTROL, args.join(" "));
+      assert.doesNotMatch(result.stderr, /^FAKE LINE/m, args.join(" "));
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

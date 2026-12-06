@@ -95,3 +95,29 @@ Run on the working tree of this commit:
 - `export` writes JSON lines and syslog, which escape control characters. Not changed.
 - Bidirectional-text characters (such as U+202E) are not control characters and are printed as they are.
 - Ships only at the next CLI release, with Zach's go.
+
+## Follow-up: every Markdown field filtered before assembly, and run file names in error messages (Nov 28 review)
+
+Base: vantio-optics `6072088` (main `6387d1bd` merged in).
+
+**Findings.**
+1. `prove --format=md` filtered the finished report on stdout, but it kept every newline. A newline inside a hostname still started a new line and broke the table row. The `--out` file was not filtered at all.
+2. "not a Vantio run log: <path>" printed the run file path as it was. A file name in the runs folder can hold control characters. The bug is already on main; this PR is where it gets fixed. "could not read <path>: <detail>" had the same gap.
+
+**Change** (`packages/vantio-cli/bin/vantio.js`):
+- `generateMarkdownReport()` puts every value from the run file through `term()` before the report is assembled. That covers trace id, start, generated, run state, duration, pid, CLI version, total calls, total bytes, host count, statuses, summary hosts, the no-host note, and each call's host, labels, HTTP status, bytes and timestamp. Only the report's own line breaks remain, on stdout and in an `--out` file.
+- The path in both "not a Vantio run log" messages is filtered, and so are the path and error detail in `failUnreadable()`.
+
+**Tests** (`terminal-control-chars.test.js`, 6):
+- New: each Markdown text field gets its own marker with an escape sequence and a CRLF. The test checks every field on stdout and in the `--out` file, no control characters, no line starting with "FAKE", and exactly one physical line per call row.
+- New: ordinary values print unchanged (negative case).
+- New: a non-run-log file and a corrupt file whose names hold control characters, checked through `tail` and `prove`.
+- Mutation check: with `vantio.js` back on `6072088`, the two hostile tests fail and the negative case passes.
+
+| Command | rc | Result |
+| --- | --- | --- |
+| `node --check packages/vantio-cli/bin/vantio.js` | 0 | |
+| `pnpm lint` | 0 | |
+| `node --test packages/vantio-cli/test/terminal-control-chars.test.js` | 0 | 6 pass |
+
+`duration_ms` and `total_bytes` cannot carry text into the report, because both are converted to numbers first. The full suite is for Cursor.
