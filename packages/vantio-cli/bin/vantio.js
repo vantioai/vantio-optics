@@ -262,6 +262,11 @@ Options:
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   -h, --help          Show this help
 
+Exit status: 0 completed. 1 bad arguments. 2 the report was printed, but
+the local data folder or the runs folder could not be read, or a run file
+was skipped because it could not be read or parsed. Each skipped file gets
+one line on stderr.
+
 Examples:
   vantio status
   vantio status --json
@@ -400,14 +405,15 @@ function runCommand(rest) {
   // This run starts its own record, nested or not. Do not inherit the owner mark.
   delete childEnv.VANTIO_RUN_RECORD_OWNER_PID;
 
-  function writeRunJson(exitCode, signal) {
+  // recorded is false when the final run record could not be written (VAN-237).
+  function writeRunJson(exitCode, signal, recorded) {
     if (!values.json) return;
     process.stdout.write(JSON.stringify(withSchema({
       command: "run",
       trace_id: runTraceId,
       exit_code: exitCode,
       signal: signal || null,
-      opticsStatus: signal ? "OPTICS_ERROR" : "SUCCESS",
+      opticsStatus: signal || !recorded ? "OPTICS_ERROR" : "SUCCESS",
       applicationStatus: "NOT_OBSERVED",
     })) + "\n");
   }
@@ -514,6 +520,7 @@ function runCommand(rest) {
     if (runningTimer.unref) runningTimer.unref();
   }
 
+  // Returns false when the final run record could not be written (VAN-237).
   function saveWrappedRun(exitCode, signal) {
     finished = true;
     if (runningTimer) clearInterval(runningTimer);
@@ -523,32 +530,40 @@ function runCommand(rest) {
     const sampled = sampler ? sampler.stop() : { processes: [], connections: [] };
     try {
       recordWrappedRun(Object.assign(wrappedRunInput(sampled), { exitCode, signal }));
+      return true;
     } catch (err) {
       const detail = err && err.message ? String(err.message).split("\n")[0] : "failed";
       process.stderr.write(`vantio run: could not write the run record: ${detail}\n`);
+      process.stderr.write("vantio run: this run is not recorded, so `vantio prove` will not find it.\n");
+      return false;
     }
   }
 
   child.on("error", (err) => {
     process.stderr.write(`vantio: failed to start '${program}': ${err.message}\n`);
-    saveWrappedRun(1, null);
-    writeRunJson(1, null);
+    const recorded = saveWrappedRun(1, null);
+    writeRunJson(1, null, recorded);
     process.exit(1);
   });
 
   child.on("exit", (code, signal) => {
-    saveWrappedRun(signal === null ? (code ?? 1) : null, signal);
+    const recorded = saveWrappedRun(signal === null ? (code ?? 1) : null, signal);
     if (signal !== null) {
-      writeRunJson(null, signal);
+      writeRunJson(null, signal, recorded);
       // The record is written. With the default disposition back, this ends
       // us with the same signal. The shell reports 128 plus the signal number.
       stopForwarding();
       process.kill(process.pid, signal);
       return;
     }
+    // VAN-237: the program's own non-zero code is kept. A clean exit (0)
+    // whose run record could not be written exits 1, so a script does not
+    // take an unrecorded run for a recorded one. --json keeps exit_code as
+    // the program's code and sets opticsStatus to OPTICS_ERROR.
     const exitCode = code ?? 1;
-    writeRunJson(exitCode, null);
-    process.exit(exitCode);
+    const finalCode = exitCode === 0 && !recorded ? 1 : exitCode;
+    writeRunJson(exitCode, null, recorded);
+    process.exit(finalCode);
   });
 }
 
@@ -1796,21 +1811,32 @@ function sdkRows() {
   });
 }
 
+// skipped lists { path, reason } for each run file that could not be read
+// or parsed, and for the runs folder itself when it cannot be listed.
 function firstRunScan(dir) {
   let files = [];
   try { files = readdirSync(dir).filter((f) => f.endsWith(".json")); }
   catch (err) {
     if (err && err.code === "ENOENT") {
-      return { first_run_since_install: true, first_run_at: null, corrupt: false, runs: 0 };
+      return { first_run_since_install: true, first_run_at: null, corrupt: false, runs: 0, skipped: [] };
     }
-    return { first_run_since_install: true, first_run_at: null, corrupt: true, runs: 0 };
+    return {
+      first_run_since_install: true, first_run_at: null, corrupt: true, runs: 0,
+      skipped: [{ path: dir, reason: errorLine(err) }],
+    };
   }
   let earliest = null;
   let valid = 0;
   let corrupt = false;
+  const skipped = [];
   for (const file of files) {
-    const loaded = readJsonFile(join(dir, file));
-    if (loaded.unreadable || loaded.corrupt) { corrupt = true; continue; }
+    const path = join(dir, file);
+    const loaded = readJsonFile(path);
+    if (loaded.unreadable || loaded.corrupt) {
+      corrupt = true;
+      skipped.push({ path, reason: errorLine(loaded.error) });
+      continue;
+    }
     const log = loaded.json;
     if (log?.vantio_run_log !== "1") continue;
     valid += 1;
@@ -1822,7 +1848,17 @@ function firstRunScan(dir) {
     first_run_at: earliest,
     corrupt,
     runs: valid,
+    skipped,
   };
+}
+
+function errorLine(err) {
+  return err && err.message ? String(err.message).split("\n")[0] : "could not be read";
+}
+
+// A warning stays on one line: control characters become "?".
+function warningText(value) {
+  return String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
 }
 
 function lookupRegistryVersion() {
@@ -1876,6 +1912,18 @@ function statusCommand(args) {
     },
     sdks: sdkRows(),
   });
+
+  // VAN-237, with the VAN-404 rule for a bad run file: the report is still
+  // printed, each skipped file gets one stderr line, and the exit is 2. The
+  // install-version row does not change the exit code.
+  for (const item of runs.skipped) {
+    process.stderr.write(`vantio status: skipped ${warningText(item.path)}: ${warningText(item.reason)}\n`);
+  }
+  if (size.unreadable) {
+    process.stderr.write(`vantio status: could not read the local data folder ${warningText(dataDir)}\n`);
+  }
+  const failed = [report.data, report.runs].some((row) => row.opticsStatus === "OPTICS_ERROR");
+  if (failed) process.exitCode = 2;
 
   if (values.json) {
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
