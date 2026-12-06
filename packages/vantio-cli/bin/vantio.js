@@ -1956,7 +1956,7 @@ switch (command) {
     await exportCommand(rest);
     break;
   case "policy":
-    process.exitCode = policyCommand(rest);
+    process.exitCode = policyCommand(rest, { runsDir: runsDir(), runsDirLabel: "~/.vantio/runs" });
     break;
   default:
     process.stderr.write(`vantio: unknown command '${command}'\n\n${USAGE}`);

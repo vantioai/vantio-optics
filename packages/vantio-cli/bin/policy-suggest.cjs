@@ -55,13 +55,14 @@ Usage:
   vantio policy suggest --target-environment <env> [inputs] [options]
 
 Inputs (repeat a group for each environment):
-  --runs <dir>             A folder of run files (default: ~/.vantio/runs)
+  --runs <dir>             A folder of run files (default: the folder vantio prove reads)
   --from <file>            One run file
   --environment <env>      Label for the --runs or --from before it
   --run-image <digest>     The image digest the operator ties to that input
 
   Environments: ci, staging, dev, production-log-only.
-  With no --runs or --from, ~/.vantio/runs is read with the one --environment given.
+  With no --runs or --from, the folder vantio prove reads is used with the one
+  --environment given.
 
 Options:
   --target-environment <env>  Environment the starter is for (alias --target)
@@ -209,7 +210,7 @@ function validate(opts) {
     throw new UsageError("USAGE", "--name must be lowercase letters, digits and hyphens, at most 63 characters");
   }
   for (const input of opts.inputs) {
-    const label = input.path == null ? "~/.vantio/runs" : input.path;
+    const label = input.path == null ? "the default runs folder" : input.path;
     if (input.environment == null) throw new UsageError("USAGE", `${label} needs an --environment`);
     checkEnvironment(input.environment, "environment");
     if (input.runImage != null && !IMAGE_RE.test(input.runImage)) {
@@ -609,7 +610,8 @@ function fail(io, code, message) {
   return 1;
 }
 
-// Returns the exit status. io carries stdout and stderr; runsDir is the default folder.
+// Returns the exit status. io carries stdout, stderr, the default runs folder
+// (runsDir, the same folder the other readers use) and its label.
 function policySuggest(args, io) {
   const sign = signRequest(args);
   if (sign) {
@@ -630,7 +632,7 @@ function policySuggest(args, io) {
   try {
     for (const input of opts.inputs) {
       const { logs, skipped } = loadInput(input, io.runsDir);
-      const label = input.path == null ? "~/.vantio/runs" : input.path;
+      const label = input.path == null ? io.runsDirLabel : input.path;
       loadedInputs.push({ input, label, logs, skipped });
     }
   } catch (err) {
@@ -666,6 +668,7 @@ function policyCommand(args, io) {
     stdout: (io && io.stdout) || process.stdout,
     stderr: (io && io.stderr) || process.stderr,
     runsDir: (io && io.runsDir) || join(homedir(), ".vantio", "runs"),
+    runsDirLabel: (io && io.runsDirLabel) || "~/.vantio/runs",
   };
   const [sub, ...rest] = args;
   if (!sub || sub === "-h" || sub === "--help" || sub === "help") {
