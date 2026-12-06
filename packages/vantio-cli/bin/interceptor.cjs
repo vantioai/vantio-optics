@@ -349,8 +349,8 @@ function inScope(hostname, port) {
 }
 
 // Anonymous opt-in telemetry, once per process, after the first recorded call.
-// Disabled unless VANTIO_TELEMETRY=1. VANTIO_TELEMETRY_DISABLED=1 and
-// DO_NOT_TRACK=1 override that opt-in.
+// Disabled unless VANTIO_TELEMETRY=1. VANTIO_TELEMETRY_DISABLED or DO_NOT_TRACK
+// set to any value other than empty, "0" or "false" overrides that opt-in.
 let _runTelemetrySent = false;
 function sendRunTelemetryOnce(hostname) {
   if (_runTelemetrySent) return;
