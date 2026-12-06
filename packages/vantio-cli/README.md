@@ -194,8 +194,11 @@ vantio discover --local --since=7d --json
 | `--host=<hostname>` | Filter to a specific target host |
 | `--json` | Output raw JSON instead of a formatted table |
 | `--local` | Accepted. Discover is always local run logs |
+| `--include-demo` | Next release. Also list runs written by `vantio demo`, marked `(demo)` |
 
 Run `vantio discover --help` for the same bounds.
+
+Next release: `vantio discover` and `vantio search` leave runs written by `vantio demo` out of history by default. `discover` prints how many demo runs it left out. `--include-demo` shows them. `vantio search --run=<trace id>` still finds a demo run.
 
 ---
 

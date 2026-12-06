@@ -4,7 +4,7 @@ Manual version 1. Product name: **Vantio Optics**.
 
 Optics is free, local-first observability for supported AI traffic. It records that a wrapped process called a destination, when, and how large the exchange was. Prompts and completions are absent from the record.
 
-Optics observes. Phantom Engine is the separate product that enforces. This manual stops at Optics.
+Optics observes. It does not enforce, block, redact, or cap anything. Phantom Engine is a separate product, and its work on those controls is Roadmap. This manual stops at Optics.
 
 The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`, the same as this source tree. See [VERSION-METADATA.json](VERSION-METADATA.json).
 
@@ -71,6 +71,8 @@ vantio prove --format=md --out=report.md
 
 Exit status 0 means the command finished, including an empty result. Exit status 1 means bad arguments or a file that could not be read or parsed.
 
+Next release: exit status 2 means the command finished but skipped one or more run files that could not be read or parsed. `prove --list`, `discover`, `coverage`, `destinations`, `export`, `search` without `--run`, and `prove` and `tail` without `--run` skip such a file, print one warning line per skipped file on stderr, and show the good runs. A run you name with `--run`, `--from`, or `diff` still fails with exit 1.
+
 `vantio logout` is hidden from help. It deletes `~/.vantio/config.json` only.
 
 ## How to read an outcome
@@ -100,7 +102,7 @@ CLI 0.3.24 through 0.3.27 does not send the ping unless `VANTIO_TELEMETRY=1`. Pu
 
 `vantio prove` reads a run log and writes a report. The report is the same evidence, rendered. It has no signature and no content hash. Default HTML is `vantio-proof-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
 
-`vantio demo` creates a real file in `runs/` with no origin marker. Filter `optics-demo.invalid` when you want production calls only.
+`vantio demo` creates a real file in `runs/`. In the current release it has no origin marker. Filter `optics-demo.invalid` when you want production calls only. Next release: `vantio demo` marks its file as a demo run, and `discover` and `search` leave demo runs out unless you pass `--include-demo`. See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md#demo-runs-next-release).
 
 ## Read-only MCP
 
