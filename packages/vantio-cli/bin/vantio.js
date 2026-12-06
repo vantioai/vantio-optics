@@ -34,6 +34,7 @@ const {
   watchLiveJournal,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
+const { policyCommand } = require("./policy-suggest.cjs");
 
 const USAGE = `\
 Vantio Optics | Free Observability for AI Agents
@@ -52,6 +53,8 @@ Usage:
   vantio coverage [options]   Show recorded processes and which paths are on the allowlist
   vantio destinations         Flag a destination the first time a program connects to it
   vantio export [options]     Send recorded events to OTLP, syslog or JSON lines, or a webhook
+  vantio policy suggest       (preview) Draft an unsigned starter policy from run files.
+                              Not signed, not enforced, not a complete allow list.
 
 Flags (run):
   --summary, -s   Print a run summary on exit.
@@ -1951,6 +1954,9 @@ switch (command) {
     break;
   case "export":
     await exportCommand(rest);
+    break;
+  case "policy":
+    process.exitCode = policyCommand(rest, { runsDir: runsDir(), runsDirLabel: "~/.vantio/runs" });
     break;
   default:
     process.stderr.write(`vantio: unknown command '${command}'\n\n${USAGE}`);
