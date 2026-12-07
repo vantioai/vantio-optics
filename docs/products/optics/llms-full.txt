@@ -1368,7 +1368,7 @@ FILE: KNOWN-LIMITATIONS.md
 
 # Known limitations
 
-This page lists what Optics does not do, and the gaps that are easy to over-read. Versions checked on 2026-11-19: published CLI 0.3.27 and published Python 3.1.2, the same as this source tree. Coverage, new-destination, and export commands are described below. Published npm CLI 0.3.24 does not include them.
+This page lists what Optics does not do, and the gaps that are easy to over-read. Versions checked on 2026-11-19: published CLI 0.3.27 and published Python 3.1.2. This source tree is CLI 0.3.27 and Python 3.1.3. Coverage, new-destination, and export commands are described below. Published npm CLI 0.3.24 does not include them.
 
 ## Absent on purpose in the current products
 
@@ -1536,7 +1536,7 @@ Command `--json` output includes `schema_status` `unstable-pre-1.0`. That line m
 
 | Manual version | Meaning |
 | --- | --- |
-| 1 | Public manual under `docs/products/optics/`. Registry check 2026-10-21: CLI 0.3.24 and PyPI Python 3.1.1. This tree is CLI 0.3.26 and Python 3.1.2. |
+| 1 | Public manual under `docs/products/optics/`. Registry check 2026-10-21: CLI 0.3.24 and PyPI Python 3.1.1. The 2026-10-21 tree was CLI 0.3.26 and Python 3.1.2. |
 
 When a later manual version is cut, it should name the registry versions it was checked against. Keep published versions and source versions in separate columns.
 

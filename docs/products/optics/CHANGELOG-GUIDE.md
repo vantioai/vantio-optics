@@ -31,7 +31,7 @@ Command `--json` output includes `schema_status` `unstable-pre-1.0`. That line m
 
 | Manual version | Meaning |
 | --- | --- |
-| 1 | Public manual under `docs/products/optics/`. Registry check 2026-10-21: CLI 0.3.24 and PyPI Python 3.1.1. This tree is CLI 0.3.26 and Python 3.1.2. |
+| 1 | Public manual under `docs/products/optics/`. Registry check 2026-10-21: CLI 0.3.24 and PyPI Python 3.1.1. The 2026-10-21 tree was CLI 0.3.26 and Python 3.1.2. |
 
 When a later manual version is cut, it should name the registry versions it was checked against. Keep published versions and source versions in separate columns.
 

@@ -199,9 +199,15 @@ test("source sentences name 3.1.3 and the published wheel stays 3.1.2", () => {
   assert.match(changelog[11], /published 3\.1\.2/);
   assert.match(changelog[21], /This tree's Python package is 3\.1\.3/);
   assert.match(changelog[21], /published wheel is 3\.1\.2/);
-  const known = read("docs/products/optics/KNOWN-LIMITATIONS.md").split("\n")[58];
-  assert.match(known, /shows version 3\.1\.3/);
-  assert.match(known, /published wheel is 3\.1\.2/);
+  const known = read("docs/products/optics/KNOWN-LIMITATIONS.md").split("\n");
+  assert.match(known[2], /published Python 3\.1\.2/);
+  assert.match(known[2], /This source tree is CLI 0\.3\.27 and Python 3\.1\.3/);
+  assert.doesNotMatch(known[2], /the same as this source tree/);
+  assert.match(known[58], /shows version 3\.1\.3/);
+  assert.match(known[58], /published wheel is 3\.1\.2/);
+  const guide = read("docs/products/optics/CHANGELOG-GUIDE.md").split("\n")[33];
+  assert.match(guide, /The 2026-10-21 tree was CLI 0\.3\.26 and Python 3\.1\.2/);
+  assert.doesNotMatch(guide, /This tree is CLI 0\.3\.26/);
 });
 
 test("INSTALLATION.md 'Source in this commit' names the versions in this tree", () => {
