@@ -24,15 +24,20 @@ test("optics_list_runs upgrade field names Phantom Engine, not Gate", async () =
   assert.match(body.upgrade, /Phantom Engine/, "upgrade must name Phantom Engine");
   assert.doesNotMatch(body.upgrade, /\bGate\b/i, "upgrade must not name Gate as product");
   assert.match(body.upgrade, /optics_upgrade_path/, "upgrade must reference optics_upgrade_path");
+  assert.match(body.upgrade, /Optics observes only/, "upgrade must say Optics observes only");
+  assert.match(body.upgrade, /Phantom Engine is Roadmap/, "upgrade must label Phantom Engine enforcement Roadmap");
 });
 
-test("optics_explain does_not entry names Phantom Engine for enforcement, not Gate", async () => {
+test("optics_explain does_not entry labels Phantom Engine enforcement Roadmap, not Gate", async () => {
   const server = createOpticsMcpServer();
   const body = await callTool(server, "optics_explain");
   assert.ok(Array.isArray(body.does_not), "does_not must be an array");
   const enforceLine = body.does_not.find((s) => /block.*redact.*cap spend/i.test(s));
   assert.ok(enforceLine, "does_not must include block/redact/cap spend entry");
   assert.match(enforceLine, /Phantom Engine/, "enforcement does_not entry must name Phantom Engine");
+  assert.match(enforceLine, /Optics observes only/, "enforcement does_not entry must say Optics observes only");
+  assert.match(enforceLine, /Roadmap, not shipped/, "enforcement does_not entry must label Phantom Engine Roadmap");
+  assert.doesNotMatch(enforceLine, /that is (Vantio )?Phantom Engine/, "must not say blocking is what Phantom Engine does today");
   assert.doesNotMatch(enforceLine, /\bVantio Gate\b/i, "enforcement does_not entry must not name Vantio Gate");
 });
 
