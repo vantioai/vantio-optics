@@ -1,6 +1,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { spawn } from "node:child_process";
 import http from "node:http";
 import http2 from "node:http2";
@@ -12,6 +13,12 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const features = require("../bin/optics-features.cjs");
+
+function withExportSignature(event) {
+  const { privateKey } = generateKeyPairSync("ed25519");
+  const signature = sign(null, Buffer.from(String(event.destination || event.kind || "observation")), privateKey);
+  return { ...event, signature: signature.toString("base64") };
+}
 const proc = require("../bin/optics-proc.cjs");
 const grpc = require("../bin/optics-otlp-grpc.cjs");
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -265,7 +272,7 @@ describe("optics feature functions", () => {
     assert.doesNotMatch(encoded, new RegExp(SECRET));
     assert.doesNotMatch(encoded, /COMPLETION-CANARY/);
     assert.doesNotMatch(encoded, /Bearer/);
-    const payloads = features.otlpPayloads(events, { hostname: "box", platform: "linux", machineId: null });
+    const payloads = features.otlpPayloads(events.map((event) => event.kind === "observation" ? withExportSignature(event) : event), { hostname: "box", platform: "linux", machineId: null });
     const otlp = JSON.stringify(payloads);
     assert.equal(payloads.traces.resourceSpans[0].scopeSpans[0].spans[0].traceId.length, 32);
     assert.notEqual(payloads.traces.resourceSpans[0].scopeSpans[0].spans[0].traceId, "0xa1b2c3d4e5f60718");
@@ -427,10 +434,11 @@ describe("vantio coverage, destinations, and export", () => {
       assert.match(webhook.body, /New destination/);
       const traces = hits.find((hit) => hit.url === "/v1/traces");
       assert.equal(traces.authorization, "");
-      assert.match(traces.body, /0xa1b2c3d4e5f60718/);
+      // The export events have no signature, so the OTLP observation is dropped.
+      assert.doesNotMatch(traces.body, /0xa1b2c3d4e5f60718/);
       const metrics = JSON.parse(hits.find((hit) => hit.url === "/v1/metrics").body);
       const points = metrics.resourceMetrics[0].scopeMetrics[0].metrics[0].gauge.dataPoints;
-      assert.ok(points.some((point) => point.asInt === "1850" || point.asInt === "1840"));
+      assert.equal(points.length, 0);
       const lines = readFileSync(jsonl, "utf8").trim().split("\n");
       assert.ok(lines.length >= 4);
       assert.doesNotMatch(lines.join("\n"), new RegExp(CANARY));
@@ -946,7 +954,7 @@ describe("live destination, follow, proc, and grpc", () => {
         flag_label: "New destination",
         pid: 42,
       }];
-      const payloads = features.otlpPayloads(events, { hostname: "box", platform: "linux" });
+      const payloads = features.otlpPayloads(events.map(withExportSignature), { hostname: "box", platform: "linux" });
       const encoded = grpc.encodeOtlpGrpc(payloads);
       assert.ok(encoded.traces.includes(Buffer.from("ab".repeat(16), "hex")));
       assert.doesNotMatch(encoded.traces.toString("utf8"), new RegExp(CANARY));
@@ -978,7 +986,7 @@ describe("live destination, follow, proc, and grpc", () => {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const port = server.address().port;
     try {
-      const payloads = features.otlpPayloads([{
+      const payloads = features.otlpPayloads([withExportSignature({
         schema: "vantio.optics.export.v1",
         kind: "observation",
         time: "2026-10-21T18:02:07.000Z",
@@ -987,7 +995,7 @@ describe("live destination, follow, proc, and grpc", () => {
         bytes: 1,
         optics_status: "OBSERVED",
         authority: "outside_authority",
-      }], { hostname: "box", platform: "linux" });
+      })], { hostname: "box", platform: "linux" });
       await assert.rejects(
         () => grpc.deliverOtlpGrpc(`grpc://127.0.0.1:${port}`, payloads),
         /otlp grpc traces: otlp grpc returned 13/,

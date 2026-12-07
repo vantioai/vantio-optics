@@ -792,8 +792,8 @@ test("vantio coverage: counts.connections and the text leave the no-host call ou
   assert.match(cli(["coverage"]), new RegExp(`Connections seen: ${json.counts.connections}\n`));
 });
 
-// OTLP: a no-host call is kept as a span and a log record, marked `vantio.no_host`
-// with no `server.address`, and it is left out of the byte metric.
+// OTLP: these runs have no observation signature, so the observation is dropped.
+// Spans and byte points stay empty. A no-host call is not given a host row.
 async function otlpPayloads(logs) {
   const cli = cliWithLogs(logs);
   const got = {};
@@ -828,33 +828,23 @@ async function otlpPayloads(logs) {
   return { spans, records, points, attr, raw: JSON.stringify(got) };
 }
 
-test("OTLP export: a no-host-only run has a marked span and log record, and no byte metric", { timeout: 60000 }, async () => {
-  const { spans, records, points, attr, raw } = await otlpPayloads([{ trace_id: "van394otlpo", program: "agent.js", calls: [NO_HOST_CALL] }]);
-  assert.equal(spans.length, 1);
-  assert.equal(attr(spans[0].attributes, "server.address"), undefined);
-  assert.deepEqual(attr(spans[0].attributes, "vantio.no_host").value, { boolValue: true });
-  assert.equal(records.length, 1);
-  assert.equal(attr(records[0].attributes, "server.address"), undefined);
+test("OTLP export: an unsigned no-host run drops the observation and the byte metric", { timeout: 60000 }, async () => {
+  const { spans, points, raw } = await otlpPayloads([{ trace_id: "van394otlpo", program: "agent.js", calls: [NO_HOST_CALL] }]);
+  assert.equal(spans.length, 0);
   assert.deepEqual(points, []);
   assert.ok(!raw.includes('{"key":"server.address","value":{"stringValue":"unknown"}}'), raw);
 });
 
-test("OTLP export: a known-host run is unchanged", { timeout: 60000 }, async () => {
-  const { spans, points, attr } = await otlpPayloads([{ trace_id: "van394otlpk", program: "agent.js", calls: [KNOWN_HOST_CALL] }]);
-  assert.equal(spans.length, 1);
-  assert.equal(attr(spans[0].attributes, "server.address").value.stringValue, "llm.example.test");
-  assert.equal(attr(spans[0].attributes, "vantio.no_host"), undefined);
-  assert.deepEqual(points.map((p) => [attr(p.attributes, "server.address").value.stringValue, p.asInt]), [["llm.example.test", "300"]]);
+test("OTLP export: an unsigned known-host run drops the observation", { timeout: 60000 }, async () => {
+  const { spans, points } = await otlpPayloads([{ trace_id: "van394otlpk", program: "agent.js", calls: [KNOWN_HOST_CALL] }]);
+  assert.equal(spans.length, 0);
+  assert.deepEqual(points, []);
 });
 
-test("OTLP export: in a mixed run the no-host call is in no host row and no byte total", { timeout: 60000 }, async () => {
-  const { spans, records, points, attr, raw } = await otlpPayloads([{ trace_id: "van394otlpm", program: "agent.js", calls: [NO_HOST_CALL, KNOWN_HOST_CALL] }]);
-  assert.equal(spans.length, 2);
-  // The known host also gets its own "New destination" record. The no-host call gets exactly one record, with no host.
-  assert.equal(records.filter((r) => attr(r.attributes, "vantio.no_host")).length, 1);
-  assert.ok(records.filter((r) => !attr(r.attributes, "server.address")).every((r) => attr(r.attributes, "vantio.no_host")));
-  assert.equal(spans.filter((sp) => attr(sp.attributes, "vantio.no_host")).length, 1);
-  assert.deepEqual(points.map((p) => [attr(p.attributes, "server.address").value.stringValue, p.asInt]), [["llm.example.test", "300"]]);
+test("OTLP export: an unsigned mixed run drops both observations and the byte total", { timeout: 60000 }, async () => {
+  const { spans, points, raw } = await otlpPayloads([{ trace_id: "van394otlpm", program: "agent.js", calls: [NO_HOST_CALL, KNOWN_HOST_CALL] }]);
+  assert.equal(spans.length, 0);
+  assert.deepEqual(points, []);
   assert.ok(!raw.includes('{"key":"server.address","value":{"stringValue":"unknown"}}'), raw);
 });
 

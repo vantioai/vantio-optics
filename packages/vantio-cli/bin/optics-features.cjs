@@ -1306,7 +1306,12 @@ function eventAttributes(event) {
   return attributes;
 }
 
+function observationHasSignature(event) {
+  return Boolean(event && typeof event.signature === "string" && event.signature.length > 0);
+}
+
 function otlpPayloads(events, resource) {
+  events = (events || []).filter((event) => event.kind !== "observation" || observationHasSignature(event));
   const observations = events.filter((event) => event.kind === "observation");
   const spans = observations.map((event) => {
     const start = unixNano(event.time);
