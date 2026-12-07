@@ -14,12 +14,12 @@ Registry check on 2026-11-19:
 
 | Package | Registry | Latest | This tree |
 | --- | --- | --- | --- |
-| `@vantio/cli` | npm | 0.3.27 | 0.3.28 |
+| `@vantio/cli` | npm | 0.3.27 | 0.3.27 |
 | `@vantio/agent-sdk` | npm | 0.2.4 | 0.2.4 |
 | `@vantio/optics-mcp` | npm | 0.1.2 | 0.1.2 |
 | `vantio-agent-sdk` | PyPI | 3.1.2 | 3.1.2 |
 
-The 0.3.28 seal bytes are not in this repository. The seal holder keeps that tarball. This page does not publish it.
+This page does not publish a CLI tarball.
 
 npm and PyPI reject a second upload of a version that already exists. A later publish from this tree is a new version, not a copy of 0.3.24 or 3.1.1.
 
