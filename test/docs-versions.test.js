@@ -190,6 +190,20 @@ test("publishing.md table names the versions in this tree", () => {
   assert.deepEqual(mismatches(rows, treeVersions(repoRoot)), []);
 });
 
+test("source sentences name 3.1.3 and the published wheel stays 3.1.2", () => {
+  const ai = read("docs/products/optics/AI-GUIDE.md").split("\n")[11];
+  assert.match(ai, /Python \*\*3\.1\.3\*\*/);
+  assert.match(ai, /published Python \*\*3\.1\.2\*\*/);
+  const changelog = read("docs/products/optics/CHANGELOG-GUIDE.md").split("\n");
+  assert.match(changelog[11], /pyproject\.toml` says 3\.1\.3/);
+  assert.match(changelog[11], /published 3\.1\.2/);
+  assert.match(changelog[21], /This tree's Python package is 3\.1\.3/);
+  assert.match(changelog[21], /published wheel is 3\.1\.2/);
+  const known = read("docs/products/optics/KNOWN-LIMITATIONS.md").split("\n")[58];
+  assert.match(known, /shows version 3\.1\.3/);
+  assert.match(known, /published wheel is 3\.1\.2/);
+});
+
 test("INSTALLATION.md 'Source in this commit' names the versions in this tree", () => {
   const rows = installationSourceRows(readFileSync(path.join(repoRoot, "docs/products/optics/INSTALLATION.md"), "utf8"));
   assert.deepEqual(Object.keys(rows).sort(), ["@vantio/cli", "vantio-agent-sdk"]);
