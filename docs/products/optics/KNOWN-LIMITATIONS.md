@@ -1,6 +1,6 @@
 # Known limitations
 
-This page lists what Optics does not do, and the gaps that are easy to over-read. Versions checked on 2026-11-19: published CLI 0.3.27 and published Python 3.1.2, the same as this source tree. Coverage, new-destination, and export commands are described below. Published npm CLI 0.3.24 does not include them.
+This page lists what Optics does not do, and the gaps that are easy to over-read. Versions checked on 2026-11-19: published CLI 0.3.27 and published Python 3.1.2. This source tree is CLI 0.3.27 and Python 3.1.3. Coverage, new-destination, and export commands are described below. Published npm CLI 0.3.24 does not include them.
 
 ## Absent on purpose in the current products
 
@@ -56,4 +56,4 @@ Not covered by those tests as a product guarantee: SQLite, retention, cross-proc
 
 ## Unpublished source is not the product
 
-Reading `packages/vantio-agent-sdk-py` in this tree shows version 3.1.2. The PyPI project JSON on 2026-10-21 reported latest version 3.1.1. This manual did not upload a package. Behavior that exists only in 3.1.2 is source. It is not what `pip install vantio-agent-sdk` returns.
+Reading `packages/vantio-agent-sdk-py` in this tree shows version 3.1.3. The published wheel is 3.1.2. The PyPI project JSON on 2026-10-21 reported latest version 3.1.1. This manual did not upload a package. Behavior that exists only in 3.1.3 is source. It is not what `pip install vantio-agent-sdk` returns.
