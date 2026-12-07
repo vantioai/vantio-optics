@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * stdio entry for Vantio Optics MCP (read-only Observe / Sight Loop).
+ * stdio entry for Vantio Optics MCP (read-only observe).
  * stdout is reserved for MCP framing — log only to stderr.
  */
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

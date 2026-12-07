@@ -57,7 +57,7 @@ Local checkout:
 |------|---------|
 | `optics_list_runs` | List `~/.vantio/runs` |
 | `optics_get_run` | Load one run (metadata only) |
-| `optics_prove` | Markdown Sight Loop proof |
+| `optics_prove` | Markdown observe proof |
 | `optics_discover_local` | Aggregate hosts from local logs |
 | `optics_explain` | Optics privacy + fence |
 | `optics_upgrade_path` | Ladder → Phantom Engine → Enterprise |

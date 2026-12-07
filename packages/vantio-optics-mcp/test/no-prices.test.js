@@ -51,10 +51,17 @@ function jsFilesUnder(dir, out = []) {
 
 // Product files this guard scans. gate-mcp is open-core only; skip it when absent.
 function scannedProductFiles() {
+  const mcp = join(REPO_ROOT, "packages", "vantio-optics-mcp");
   const files = [
-    ...jsFilesUnder(join(REPO_ROOT, "packages", "vantio-optics-mcp", "src")),
+    ...jsFilesUnder(join(mcp, "src")),
     EXTENSION,
+    join(mcp, "package.json"),
+    join(mcp, "README.md"),
+    join(mcp, "server.json"),
+    join(mcp, "bin", "vantio-optics-mcp.js"),
   ];
+  const pyproject = join(REPO_ROOT, "packages", "vantio-agent-sdk-py", "pyproject.toml");
+  if (existsSync(pyproject)) files.push(pyproject);
   const gate = join(REPO_ROOT, "packages", "vantio-gate-mcp");
   if (existsSync(gate)) {
     files.push(join(gate, "src", "policy.js"), join(gate, "src", "server.js"));
@@ -178,7 +185,12 @@ test("scanned product files have no dollar price, talk to sales, or Sight Loop",
     assert.ok(files.includes(join(gate, "src", "policy.js")), "gate policy.js is scanned");
     assert.ok(files.includes(join(gate, "src", "server.js")), "gate server.js is scanned");
   }
+  assert.ok(files.some((file) => file.endsWith("package.json")), "package.json is scanned");
+  assert.ok(files.some((file) => file.endsWith("server.json")), "server.json is scanned");
+  assert.ok(files.some((file) => file.endsWith("vantio-optics-mcp.js")), "mcp bin is scanned");
   for (const file of files) assertClean(readFileSync(file, "utf8"), file);
+  const runs = files.find((file) => file.endsWith(join("src", "runs.js")));
+  assert.doesNotMatch(readFileSync(runs, "utf8"), /patent pending/i);
 });
 
 test(

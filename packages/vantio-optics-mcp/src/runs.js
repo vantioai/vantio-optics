@@ -253,7 +253,7 @@ export const UPGRADE_PATH = {
       sku: "See current pricing at https://vantio.ai/pricing",
       status: "Roadmap",
       workflow: "Rogue Reconciliation",
-      unlocks: "Roadmap: enforcement and control on enrolled Linux hosts — Rogue Reconciliation (patent pending). Not shipped: it does not block, enforce, redact, or control anything today.",
+      unlocks: "Roadmap: enforcement and control on enrolled Linux hosts — Rogue Reconciliation. Not shipped: it does not block, enforce, redact, or control anything today.",
       url: "https://vantio.ai/phantom",
     },
     {
