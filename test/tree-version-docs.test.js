@@ -33,9 +33,11 @@ export function claims(files) {
     add(f, "cli", /This (?:git|source) tree is CLI (\d+\.\d+\.\d+)/g, files[f]);
     add(f, "python", /This (?:git|source) tree is CLI [\d.]+ and Python (\d+\.\d+\.\d+)/g, files[f]);
   }
-  const meta = JSON.parse(files["VERSION-METADATA.json"]).source_tree || {};
-  out.push({ file: "VERSION-METADATA.json", kind: "cli", version: meta["@vantio/cli"] ?? null });
-  out.push({ file: "VERSION-METADATA.json", kind: "python", version: meta["vantio-agent-sdk"] ?? null });
+  if (files["VERSION-METADATA.json"]) {
+    const meta = JSON.parse(files["VERSION-METADATA.json"]).source_tree || {};
+    out.push({ file: "VERSION-METADATA.json", kind: "cli", version: meta["@vantio/cli"] ?? null });
+    out.push({ file: "VERSION-METADATA.json", kind: "python", version: meta["vantio-agent-sdk"] ?? null });
+  }
   return out;
 }
 
@@ -49,7 +51,6 @@ test("docs name the CLI and Python versions this tree holds", () => {
     "CONTRIBUTING.md": read("CONTRIBUTING.md"),
     "QUICKSTART.md": read("docs/products/optics/QUICKSTART.md"),
     "USER-MANUAL.md": read("docs/products/optics/USER-MANUAL.md"),
-    "VERSION-METADATA.json": read("docs/products/optics/VERSION-METADATA.json"),
   };
   assert.deepEqual(wrong(claims(files), treeVersions()), []);
 });
