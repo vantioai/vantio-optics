@@ -27,7 +27,7 @@ function forbiddenHits(text) {
   const price = /\$\s*\d[\d,.]*/.exec(text);
   if (price) hits.push(`price ${price[0]}`);
   if (/talk\s+to\s+sales/i.test(text)) hits.push("talk to sales");
-  if (/sight\s+loop/i.test(text)) hits.push("Sight Loop");
+  if (/sight(?:\s+|-)+loop/i.test(text)) hits.push("Sight Loop");
   return hits;
 }
 
@@ -62,6 +62,14 @@ function scannedProductFiles() {
   ];
   const pyproject = join(REPO_ROOT, "packages", "vantio-agent-sdk-py", "pyproject.toml");
   if (existsSync(pyproject)) files.push(pyproject);
+  for (const extra of [
+    join(REPO_ROOT, "extensions", "vantio-optics", "package.json"),
+    join(REPO_ROOT, "extensions", "vantio-optics", "README.md"),
+    join(REPO_ROOT, "packages", "vantio-agent-sdk", "package.json"),
+    join(REPO_ROOT, "integrations", "hooks", "README.md"),
+  ]) {
+    if (existsSync(extra)) files.push(extra);
+  }
   const gate = join(REPO_ROOT, "packages", "vantio-gate-mcp");
   if (existsSync(gate)) {
     files.push(join(gate, "src", "policy.js"), join(gate, "src", "server.js"));
@@ -169,6 +177,7 @@ test("the price check flags a dollar digit, 'talk to sales', and Sight Loop (mut
   assert.deepEqual(forbiddenHits("TALK TO SALES"), ["talk to sales"]);
   assert.deepEqual(forbiddenHits("Sight Loop"), ["Sight Loop"]);
   assert.deepEqual(forbiddenHits("see the sight loop"), ["Sight Loop"]);
+  assert.deepEqual(forbiddenHits("sight-loop"), ["Sight Loop"]);
   assert.deepEqual(forbiddenHits(PRICING_SENTENCE), []);
   assert.deepEqual(forbiddenHits("Contact Vantio"), []);
   assert.deepEqual(forbiddenHits("template ${value}"), []);
@@ -188,6 +197,12 @@ test("scanned product files have no dollar price, talk to sales, or Sight Loop",
   assert.ok(files.some((file) => file.endsWith("package.json")), "package.json is scanned");
   assert.ok(files.some((file) => file.endsWith("server.json")), "server.json is scanned");
   assert.ok(files.some((file) => file.endsWith("vantio-optics-mcp.js")), "mcp bin is scanned");
+  assert.ok(files.includes(join(REPO_ROOT, "extensions", "vantio-optics", "package.json")), "extension package.json is scanned");
+  assert.ok(files.includes(join(REPO_ROOT, "extensions", "vantio-optics", "README.md")), "extension README is scanned");
+  assert.ok(files.includes(join(REPO_ROOT, "packages", "vantio-agent-sdk", "package.json")), "node sdk package.json is scanned");
+  if (existsSync(join(REPO_ROOT, "integrations", "hooks", "README.md"))) {
+    assert.ok(files.includes(join(REPO_ROOT, "integrations", "hooks", "README.md")), "hooks README is scanned");
+  }
   for (const file of files) assertClean(readFileSync(file, "utf8"), file);
   const runs = files.find((file) => file.endsWith(join("src", "runs.js")));
   assert.doesNotMatch(readFileSync(runs, "utf8"), /patent pending/i);
