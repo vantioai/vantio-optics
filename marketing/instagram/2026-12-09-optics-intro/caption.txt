@@ -1,0 +1,18 @@
+Caller ID for your AI agent. You get the host, the path, and the status. Not the conversation.
+
+For each supported AI call, the run file can include the provider, destination host, method, path, HTTP status, bytes, and duration.
+
+Blind by design. Prompts and completions are not stored.
+
+Free and MIT licensed. No account and no API key. Optics observes. It does not block, redact, or enforce.
+
+npm install -g @vantio/cli
+vantio run node your-agent.js
+
+Python SDK: pip install vantio-agent-sdk. The Node SDK, @vantio/agent-sdk, is a trace helper. Read-only MCP for Cursor and Claude Desktop.
+
+vantio prove writes HTML or Markdown. On the current CLI, telemetry stays off unless you turn it on.
+
+Link in bio.
+
+#Vantio #Optics #AIAgents #LocalFirst #DevTools

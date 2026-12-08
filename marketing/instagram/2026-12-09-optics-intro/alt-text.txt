@@ -1,0 +1,13 @@
+Slide 1: Dark portrait graphic, near-black background, one lime accent. Small text at the top left reads "01 / 07", with 01 in lime. A lime circle outline sits at the top right. Large off-white text reads "Where does your agent actually call?" and the words "call?" are lime. A short lime bar and the words "VANTIO OPTICS" sit at the bottom left.
+
+Slide 2: Same dark frame, marked "02 / 07", with the lime circle and "VANTIO OPTICS". Large text reads "Supported calls: host, path, status, bytes, and timing." The words "Supported calls:" are lime. The rest is off-white.
+
+Slide 3: Same dark frame, marked "03 / 07", with the lime circle and "VANTIO OPTICS". Large text reads "No prompts. No completions." The first line is off-white. "No completions." is lime.
+
+Slide 4: Same dark frame, marked "04 / 07", with the lime circle and "VANTIO OPTICS". Large text reads "It only observes." "It only" is off-white. "observes." is lime.
+
+Slide 5: Same dark frame, marked "05 / 07", with the lime circle and "VANTIO OPTICS". Large text reads "Free. MIT licensed. No account. No API key." The word "Free." is lime. The other three lines are off-white.
+
+Slide 6: Same dark frame, marked "06 / 07", with the lime circle and "VANTIO OPTICS". Large lime monospace text reads "npm install -g @vantio/cli", broken onto two lines after -g.
+
+Slide 7: Same dark frame, marked "07 / 07", with the lime circle and "VANTIO OPTICS". Large text reads "See the calls. Link in bio." "See the calls." is off-white. "Link in bio." is lime.
