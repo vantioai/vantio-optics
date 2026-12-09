@@ -40,6 +40,15 @@ vantio run node agent.js
 
 Python: install `vantio-agent-sdk` first, then `vantio run python agent.py`. Prefixing `vantio run python` does not intercept by itself.
 
+Only known AI hosts are recorded by default. To record calls to a local server, a gateway, or another host, list its host name in `VANTIO_EXTRA_LLM_HOSTS`. Separate several names with commas. The same variable applies to `vantio run python`.
+
+```bash
+# Example status: illustrative
+VANTIO_EXTRA_LLM_HOSTS=127.0.0.1 vantio run node agent.js
+```
+
+In this source tree (not yet in a published release), a Node or Python run that records 0 calls prints one line on stderr at exit. The line says 0 calls were recorded and names `VANTIO_EXTRA_LLM_HOSTS`. `--json` leaves it out. `vantio run --help` lists the variable.
+
 Local `vantio prove`, `vantio search`, `vantio tail`, `vantio diff`, and `vantio discover` read `~/.vantio/runs` on this machine after a run.
 
 ---
@@ -277,6 +286,7 @@ Prompts, completions, header values, and query strings are not export fields.
 
 | Variable | Description |
 |---|---|
+| `VANTIO_EXTRA_LLM_HOSTS` | Comma-separated host names that `vantio run` records in addition to the known AI hosts, for example `127.0.0.1` for a local server. Node and Python. |
 | `VANTIO_TELEMETRY` | Set to `1` to opt **in** to usage telemetry (disabled by default) |
 | `VANTIO_TELEMETRY_DISABLED` | Set to `1` to explicitly disable telemetry (overrides `VANTIO_TELEMETRY=1`) |
 | `DO_NOT_TRACK` | Set to `1` to disable telemetry (overrides `VANTIO_TELEMETRY=1`) |
