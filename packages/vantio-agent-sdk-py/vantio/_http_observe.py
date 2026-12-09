@@ -1,5 +1,5 @@
 """
-Sight Loop observe for Python HTTP clients while shield() is active.
+Optics records metadata for Python HTTP clients while shield() is active.
 
 Records host, path, status, and size — never prompts or completions.
 HTTP 200–399 is stored ok=true. HTTP 400–599 is stored ok=false and is an
