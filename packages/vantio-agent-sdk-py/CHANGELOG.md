@@ -6,6 +6,9 @@ Source changes only. This heading does not change the version in `pyproject.toml
 
 - Under `vantio run python ...`, the package keeps `~/.vantio/runs/<trace>.json` up to date while the program runs. The record carries `run_state` `running` and `update_interval_ms`. It is rewritten every 5 seconds and when a new destination is seen. `VANTIO_RUN_RECORD_INTERVAL_MS` changes the interval (minimum 1000; `0` or `off` writes only the final record). The final record replaces it and has no `run_state`. Both writes use a temp file and a rename.
 - A `urllib.request.Request` subclass that overrides `get_method()` is recorded with the method it returns.
+- The package ships a `py.typed` marker in the wheel and the sdist, so mypy and pyright read its annotations.
+- `shield` has typing overloads. pyright accepts `async with shield() as ctx`, `@shield` and `@shield(trace_id=...)` on async functions, and keeps the wrapped function's parameters and return type.
+- `@shield` on a function that is not async raises `TypeError` when it is applied. Before this, the body ran first and the call then failed with "object ... can't be used in 'await' expression".
 
 ## 3.1.3
 

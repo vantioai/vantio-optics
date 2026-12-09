@@ -50,6 +50,32 @@ class ShieldDecoratorTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await run_agent(), 42)
 
+    async def test_sync_function_is_rejected_at_decoration_time(self) -> None:
+        ran = []
+
+        def sync_agent() -> int:
+            ran.append(1)
+            return 1
+
+        with self.assertRaises(TypeError) as caught:
+            shield(sync_agent)  # type: ignore[arg-type]
+        self.assertIn("async function", str(caught.exception))
+        self.assertIn("sync_agent", str(caught.exception))
+        with self.assertRaises(TypeError):
+            shield(trace_id="pinned")(sync_agent)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            shield(42)  # type: ignore[arg-type]
+        self.assertEqual(ran, [])
+        self.assertIsNone(get_current_trace_id())
+
+    async def test_async_callable_object_is_accepted(self) -> None:
+        class Agent:
+            async def __call__(self) -> str:
+                return get_current_trace_id() or ""
+
+        wrapped = shield(trace_id="obj-id")(Agent())
+        self.assertEqual(await wrapped(), "obj-id")
+
     async def test_propagates_an_exception(self) -> None:
         @shield
         async def run_agent() -> None:
