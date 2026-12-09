@@ -116,6 +116,13 @@ Not on npm. VAN-588:
 
 `packages/vantio-agent-sdk-py`. Not the PyPI release. The package changelog says a recorded call can append a live event and flag a first connection to a destination that is not on the allowlist. That heading does not upload a wheel or sdist.
 
+### Unreleased: run record schema v3 (VAN-593)
+
+Source only. Not in a published npm or PyPI release.
+
+- Run records follow one JSON Schema (draft 2020-12): `packages/vantio-cli/schemas/run-record.v3.json`, shipped in `@vantio/cli`, with the same file in `@vantio/optics-mcp` and in the `vantio-agent-sdk` package (`vantio/schemas/`). The Node interceptor, the Python SDK, `vantio demo`, and the record `vantio run` finishes write `schema_version` `3`. No existing key is renamed.
+- `prove`, `diff`, `tail`, `search`, `discover`, `coverage`, `destinations`, `export` and the optics-mcp server check each record. A record that does not match schema v3, or has a newer `schema_version`, is skipped with one stderr line, or counted as `skipped_records` with `--json`. A record with no `schema_version`, or a version below 3, is read as before. See [docs/run-record-schema.md](docs/run-record-schema.md).
+
 ### Editor extension 0.1.0
 
 `extensions/vantio-optics`. Commands call the `vantio` binary. Not published as an npm package.

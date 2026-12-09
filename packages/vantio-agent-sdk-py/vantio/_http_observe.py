@@ -2503,6 +2503,9 @@ def _note_running(rec: dict[str, Any]) -> None:
         return
 
 
+RUN_RECORD_SCHEMA_VERSION = 3
+
+
 def _write_run_log(running: bool = False) -> None:
     global _run_tmp_seq
     if _run_owner_pid is not None and _run_owner_pid != os.getpid():
@@ -2534,7 +2537,8 @@ def _write_run_log(running: bool = False) -> None:
         customer = summarize_customer_fields(counted, application_status)
         payload = {
             "vantio_run_log": "1",
-            "schema_version": 2,
+            # Run record schema v3: vantio/schemas/run-record.v3.json (VAN-593).
+            "schema_version": RUN_RECORD_SCHEMA_VERSION,
             "schema_status": SCHEMA_STATUS,
             "plane": "optics",
             "workflow": "sight_loop",

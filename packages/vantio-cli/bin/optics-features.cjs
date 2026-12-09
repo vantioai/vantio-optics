@@ -30,6 +30,12 @@ const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, parseA
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
 const { discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
+const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
+
+let CLI_VERSION = null;
+try {
+  CLI_VERSION = require("../package.json").version || null;
+} catch { /* version unknown: cli_version is null */ }
 
 const COVERAGE_SCHEMA = "vantio.optics.coverage.v1";
 const ALLOWLIST_SCHEMA = "vantio.optics.allowlist.v1";
@@ -445,8 +451,11 @@ function readMachineId() {
   }
 }
 
+// A run record that does not match its schema, or is from a newer schema, is
+// left out and listed in `skipped` with its reason (VAN-593).
 function listRunLogs(roots) {
   const logs = [];
+  const skipped = [];
   const seen = new Set();
   for (const root of roots) {
     const dir = join(root, "runs");
@@ -465,11 +474,16 @@ function listRunLogs(roots) {
       const loaded = readJsonObject(path);
       if (loaded.error) return { error: `could not read ${path}: ${detailOf(loaded.error)}` };
       const log = loaded.json;
+      const kind = classifyRunRecord(log);
+      if (kind.kind !== "other" && !isReadable(kind)) {
+        skipped.push({ path, kind });
+        continue;
+      }
       if (!log || log.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
       logs.push(log);
     }
   }
-  return { logs };
+  return { logs, skipped };
 }
 
 function listMcpRecords(roots) {
@@ -1738,12 +1752,20 @@ function loadBundle(since, explicitAllowlist, now) {
     allObservations: all.observations,
     undatedExcluded: collected.undatedExcluded,
     runRecords,
+    skippedRecords: logs.skipped,
     cutoff: window.cutoff,
     localHost,
     platform: osPlatform(),
     machineId: readMachineId(),
     since,
   };
+}
+
+// One stderr line per skipped run record. With --json the count is in the
+// output as skipped_records instead (VAN-593).
+function reportSkipped(cmd, bundle, asJson) {
+  if (asJson) return;
+  for (const item of bundle.skippedRecords || []) process.stderr.write(skippedLine(cmd, item.path, item.kind));
 }
 
 function coverageCommand(args) {
@@ -1763,6 +1785,7 @@ function coverageCommand(args) {
   }
   const bundle = loadBundle(values.since, values.allowlist, Date.now());
   if (bundle.error) fail("coverage", bundle.error);
+  reportSkipped("coverage", bundle, values.json);
   const proc = procGapsForCoverage(bundle);
   const coverage = buildCoverage({
     observations: bundle.observations,
@@ -1779,7 +1802,8 @@ function coverageCommand(args) {
     procNote: proc.readable ? null : { id: "proc_unreadable", summary: proc.reason },
   });
   if (values.json) {
-    process.stdout.write(`${JSON.stringify(withSchema(Object.assign({ command: "coverage" }, outputKeys(coverage, null))), null, 2)}\n`);
+    const out = Object.assign({ command: "coverage" }, outputKeys(coverage, null), { skipped_records: bundle.skippedRecords.length });
+    process.stdout.write(`${JSON.stringify(withSchema(out), null, 2)}\n`);
     return;
   }
   process.stdout.write(formatCoverageText(coverage));
@@ -1814,6 +1838,7 @@ function destinationsCommand(args) {
   }
   const bundle = loadBundle(values.since, values.allowlist, Date.now());
   if (bundle.error) fail("destinations", bundle.error);
+  reportSkipped("destinations", bundle, values.json);
   const path = seenPath();
   const seen = loadSeen();
   if (seen.error) fail("destinations", seen.error);
@@ -1830,6 +1855,7 @@ function destinationsCommand(args) {
     command: "destinations",
     dry_run: values["dry-run"] === true,
     alerts: outputKeys(evaluated.alerts, null),
+    skipped_records: bundle.skippedRecords.length,
   });
   if (values.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -1901,6 +1927,7 @@ async function exportCommand(args) {
   }
   const bundle = loadBundle(values.since, values.allowlist, Date.now());
   if (bundle.error) fail("export", bundle.error);
+  reportSkipped("export", bundle, values.json);
   const path = seenPath();
   const seen = loadSeen();
   if (seen.error) fail("export", seen.error);
@@ -1921,6 +1948,7 @@ async function exportCommand(args) {
       alerts: evaluated.alerts.length,
       sinks: sinksRequested,
       delivered: false,
+      skipped_records: bundle.skippedRecords.length,
     });
     if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     else if (events.length === 0) statusOut.write("No events.\n");
@@ -1949,6 +1977,7 @@ async function exportCommand(args) {
     alerts: evaluated.alerts.length,
     sinks: delivered,
     delivered: true,
+    skipped_records: bundle.skippedRecords.length,
   });
   if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   else statusOut.write(`Exported ${events.length} event(s) to ${delivered.join(", ")}.\n`);
@@ -2042,7 +2071,9 @@ function recordWrappedRun(input) {
   const hosts = [...seenDest];
   const log = Object.assign({}, existing || {}, {
     vantio_run_log: "1",
-    schema_version: existing && existing.schema_version ? existing.schema_version : 2,
+    // A record this run did not start keeps its version. A legacy record stays
+    // legacy (VAN-593); a new one is schema v3.
+    schema_version: existing ? (existing.schema_version || 2) : RUN_RECORD_SCHEMA_VERSION,
     plane: "optics",
     data_note: "Metadata only. Prompts and completions are never stored.",
     trace_id: traceId,
@@ -2064,6 +2095,17 @@ function recordWrappedRun(input) {
     }),
     socket_observation: "read_only_proc",
   });
+  // Fields schema v3 requires, for a record that no runtime wrote (a program
+  // Optics only saw from /proc). A runtime's own values are kept.
+  if (log.cli_version === undefined) log.cli_version = CLI_VERSION;
+  if (log.summary.total_bytes === undefined) {
+    // What readers already derive from the calls: a sum, or null when a size is unknown.
+    const sizes = countedCalls(calls).map((call) => call.bytes);
+    log.summary.total_bytes = sizes.every((n) => Number.isInteger(n)) ? sizes.reduce((a, n) => a + n, 0) : null;
+  }
+  if (!log.residual || typeof log.residual !== "object") {
+    log.residual = { note: "Metadata only. Destinations seen from /proc while the program ran. Bodies and header values are not read." };
+  }
   const wasRunning = Boolean(existing && existing.run_state === "running");
   if (input.running) {
     log.run_state = "running";
@@ -2078,6 +2120,10 @@ function recordWrappedRun(input) {
       log.exit_code = Number.isInteger(input.exitCode) ? input.exitCode : null;
       log.exit_signal = input.signal || null;
     }
+  }
+  if (log.duration_ms === undefined) {
+    const began = Date.parse(log.started_at);
+    log.duration_ms = Number.isNaN(began) ? null : Math.max(0, Date.parse(stamp) - began);
   }
   writeRunFileAtomic(path, log);
   return { path, log };

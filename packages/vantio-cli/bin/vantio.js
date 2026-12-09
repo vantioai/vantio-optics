@@ -40,6 +40,7 @@ const {
   ZERO_CALL_HINT,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
+const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
 
 const USAGE = `\
 Vantio Optics | Free Observability for AI Agents
@@ -938,7 +939,12 @@ function listRuns(dir, asJson = false) {
           const loaded = readJsonFile(join(dir, f));
           if (loaded.unreadable || loaded.corrupt) failUnreadable("prove", join(dir, f), loaded.error);
           const log = loaded.json;
-          if (log?.vantio_run_log !== "1") return null;
+          const kind = classifyRunRecord(log);
+          if (kind.kind === "other") return null;
+          if (!isReadable(kind)) {
+            process.stderr.write(skippedLine("prove", join(dir, f), kind));
+            return null;
+          }
           return { f, log };
         } catch { return null; }
       })
@@ -1046,7 +1052,9 @@ function failUnreadable(cmd, path, err) {
   process.exit(1);
 }
 
-function findMostRecentRun(dir) {
+// A record that does not match its schema, or is from a newer schema, is
+// skipped with one line through onSkip (VAN-593).
+function findMostRecentRun(dir, onSkip = null) {
   let files = [];
   try { files = readdirSync(dir).filter((f) => f.endsWith(".json")); } catch { return null; }
   if (files.length === 0) return null;
@@ -1061,7 +1069,12 @@ function findMostRecentRun(dir) {
         const log = JSON.parse(readFileSync(p, "utf8"));
         // A JSON file that is not a run log is never the latest run (VAN-415).
         // prove --list, search, discover and coverage skip it too.
-        if (log?.vantio_run_log !== "1") continue;
+        const kind = classifyRunRecord(log);
+        if (kind.kind === "other") continue;
+        if (!isReadable(kind)) {
+          if (onSkip) onSkip(p, kind);
+          continue;
+        }
         if (log?.generated_at) t = new Date(log.generated_at).getTime();
         else if (log?.started_at) t = new Date(log.started_at).getTime();
       } catch { /* fall through to mtime */ }
@@ -1105,7 +1118,7 @@ async function proveCommand(args) {
     if (!found.path) failNoRun("prove", [values.run]);
     logPath = found.path;
   } else {
-    logPath = findMostRecentRun(dir);
+    logPath = findMostRecentRun(dir, (p, kind) => process.stderr.write(skippedLine("prove", p, kind)));
     if (!logPath) {
       process.stdout.write(
         "No local run logs found. Run an agent first:\n" +
@@ -1129,6 +1142,14 @@ async function proveCommand(args) {
   // search and diff (VAN-415). An explicit --from file is read as before.
   if (!values.from && log.vantio_run_log !== "1") {
     process.stderr.write(`vantio prove: not a Vantio run log: ${logPath}\n`);
+    process.exit(1);
+  }
+  // A run record that does not match its schema, or is newer than this
+  // reader, is not rendered (VAN-593). A --from file that is not a run record
+  // is rendered as before.
+  const recordKind = classifyRunRecord(log);
+  if (recordKind.kind !== "other" && !isReadable(recordKind)) {
+    process.stderr.write(skippedLine("prove", logPath, recordKind));
     process.exit(1);
   }
 
@@ -1186,6 +1207,7 @@ function discoverLocalCommand(since, hostFilter, asJson) {
   let noHostCalls = 0;
   let runningRuns = 0;
   let unfinishedRuns = 0;
+  let skippedRecords = 0;
   const hostNeedle = hostFilter ? String(hostFilter).toLowerCase() : "";
   for (const f of files) {
     const filePath = join(runsDir(), f);
@@ -1195,6 +1217,12 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       const loaded = readJsonFile(filePath);
       if (loaded.unreadable || loaded.corrupt) failUnreadable("discover", filePath, loaded.error);
       const log = loaded.json;
+      const kind = classifyRunRecord(log);
+      if (kind.kind !== "other" && !isReadable(kind)) {
+        skippedRecords++;
+        if (!asJson) process.stderr.write(skippedLine("discover", filePath, kind));
+        continue;
+      }
       if (log?.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
       scannedRuns++;
       const state = runStateName(log);
@@ -1228,6 +1256,7 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       scanned_runs: scannedRuns,
       running_runs: runningRuns,
       unfinished_runs: unfinishedRuns,
+      skipped_records: skippedRecords,
       optics_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
       application_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
       // With --host the list is one host's rows, so this count is left out.
@@ -1322,23 +1351,30 @@ function loadRunLog(path, cmd) {
     process.stderr.write(`vantio ${cmd}: not a Vantio run log: ${path}\n`);
     process.exit(1);
   }
+  const kind = classifyRunRecord(log);
+  if (!isReadable(kind)) {
+    process.stderr.write(skippedLine(cmd, path, kind));
+    process.exit(1);
+  }
   return log;
 }
 
 function tryLoadRunLog(path) {
   const loaded = readJsonFile(path);
-  if (loaded.unreadable || loaded.corrupt || loaded.json?.vantio_run_log !== "1") return null;
+  if (loaded.unreadable || loaded.corrupt || !isReadable(classifyRunRecord(loaded.json))) return null;
   return loaded.json;
 }
 
 function resolveRunPath(dir, runPrefix, cmd) {
   if (runPrefix) return findRunByPrefix(dir, runPrefix, cmd);
-  const newest = findMostRecentRun(dir);
+  const newest = findMostRecentRun(dir, (p, kind) => process.stderr.write(skippedLine(cmd, p, kind)));
   if (!newest) return { path: null, empty: true };
   return { path: newest, empty: false };
 }
 
-function listValidRunEntries(dir, sinceMs = null) {
+// A record that does not match its schema, or is newer, is left out and
+// passed to onSkip (VAN-593).
+function listValidRunEntries(dir, sinceMs = null, onSkip = null) {
   let files = [];
   try { files = readdirSync(dir).filter((f) => f.endsWith(".json")); } catch { return []; }
   const cutoff = sinceMs != null ? Date.now() - sinceMs : null;
@@ -1349,7 +1385,12 @@ function listValidRunEntries(dir, sinceMs = null) {
       const loaded = readJsonFile(p);
       if (loaded.unreadable || loaded.corrupt) failUnreadable("search", p, loaded.error);
       const log = loaded.json;
-      if (log?.vantio_run_log !== "1") continue;
+      const kind = classifyRunRecord(log);
+      if (kind.kind === "other") continue;
+      if (!isReadable(kind)) {
+        if (onSkip) onSkip(p, kind);
+        continue;
+      }
       if (cutoff != null) {
         const t = log.generated_at ? new Date(log.generated_at).getTime()
           : (log.started_at ? new Date(log.started_at).getTime() : 0);
@@ -1436,13 +1477,17 @@ async function searchCommand(args) {
 
   const dir = runsDir();
   let entries;
+  let skippedRecords = 0;
   if (values.run) {
     const found = findRunByPrefix(dir, values.run, "search");
     if (!found.path) failNoRun("search", [values.run]);
     entries = [{ path: found.path, log: loadRunLog(found.path, "search") }];
   } else {
     const sinceMs = values.since ? parseSincePeriod(values.since) : null;
-    entries = listValidRunEntries(dir, sinceMs);
+    entries = listValidRunEntries(dir, sinceMs, (p, kind) => {
+      skippedRecords++;
+      if (!values.json) process.stderr.write(skippedLine("search", p, kind));
+    });
   }
 
   if (entries.length === 0) {
@@ -1481,6 +1526,7 @@ async function searchCommand(args) {
       command: "search",
       query: query || null,
       matches: hits.length,
+      skipped_records: skippedRecords,
       // A hit with no known host is listed, but it is not counted for the
       // status (VAN-394), as in prove and discover.
       optics_status: countedHits.length ? "SUCCESS" : "NOT_OBSERVED",
@@ -1819,11 +1865,14 @@ function demoCommand(args) {
     bytes: 0,
     ts: stamp,
     action: "OBSERVED",
+    mediation: null,
   };
+  // Run record schema v3 (VAN-593): the demo writes every required field.
   const log = {
     vantio_run_log: "1",
-    schema_version: 2,
+    schema_version: RUN_RECORD_SCHEMA_VERSION,
     plane: "optics",
+    data_note: "Metadata only. Prompts and completions are never stored.",
     trace_id: traceId,
     program: "vantio-demo",
     system_hostname: hostname(),
@@ -1835,7 +1884,11 @@ function demoCommand(args) {
     summary: {
       total_calls: 1,
       total_bytes: 0,
+      calls_without_host: 0,
       hosts: [call.hostname],
+    },
+    residual: {
+      note: "Demo record from an in-process stub. No network call was made.",
     },
   };
   const dir = runsDir();
@@ -1934,7 +1987,7 @@ function firstRunScan(dir) {
     const loaded = readJsonFile(join(dir, file));
     if (loaded.unreadable || loaded.corrupt) { corrupt = true; continue; }
     const log = loaded.json;
-    if (log?.vantio_run_log !== "1") continue;
+    if (!isReadable(classifyRunRecord(log))) continue;
     valid += 1;
     if (!isDemoRecord(log)) real += 1;
     const stamp = log.started_at || log.generated_at || null;

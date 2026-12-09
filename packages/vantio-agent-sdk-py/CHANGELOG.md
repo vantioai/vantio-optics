@@ -6,6 +6,7 @@ Source changes only. This heading does not change the version in `pyproject.toml
 
 - Under `vantio run python ...`, the package keeps `~/.vantio/runs/<trace>.json` up to date while the program runs. The record carries `run_state` `running` and `update_interval_ms`. It is rewritten every 5 seconds and when a new destination is seen. `VANTIO_RUN_RECORD_INTERVAL_MS` changes the interval (minimum 1000; `0` or `off` writes only the final record). The final record replaces it and has no `run_state`. Both writes use a temp file and a rename.
 - A `urllib.request.Request` subclass that overrides `get_method()` is recorded with the method it returns.
+- Run records carry `schema_version` `3` and match `vantio/schemas/run-record.v3.json`, the run record schema shared with the Node CLI (VAN-593). No key is renamed.
 
 ## 3.1.3
 

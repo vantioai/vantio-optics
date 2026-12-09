@@ -1,0 +1,85 @@
+# Run record schema
+
+Status: Roadmap. This is in source (VAN-593). It is not in a published `@vantio/cli`, `@vantio/optics-mcp` or `vantio-agent-sdk` release.
+
+Optics writes one JSON file per run in `~/.vantio/runs/<trace>.json` (or `$VANTIO_HOME/runs`). The file is metadata only. It never holds prompts, completions, bodies or header values.
+
+## The schema file
+
+`packages/vantio-cli/schemas/run-record.v3.json`, JSON Schema draft 2020-12. The same bytes ship in three places, and a test fails if they differ:
+
+| Package | Path in the package |
+| --- | --- |
+| `@vantio/cli` | `schemas/run-record.v3.json` |
+| `@vantio/optics-mcp` | `schemas/run-record.v3.json` |
+| `vantio-agent-sdk` (Python) | `vantio/schemas/run-record.v3.json` |
+
+Writers that produce it: the Node interceptor (`vantio run node ...`), the Python SDK (`vantio run python ...` and `shield()`), `vantio demo`, and the record `vantio run` finishes for a program it saw only from `/proc`.
+
+## Versioning rule
+
+`schema_version` is the major version, a whole number.
+
+- Adding an optional field is a minor change. `schema_version` stays the same. The schema file's `x-vantio-schema-minor` goes up.
+- Removing, renaming or retyping a field, or making an optional field required, is a major change. `schema_version` goes up and the file gets a new name (`run-record.v4.json`).
+
+Unknown fields are allowed at every level, so a reader of 3.0 reads a record written under 3.1.
+
+Records already on disk carry `schema_version` 2 (or none), and their fields differ between Node and Python and between releases. To keep reading them, the frozen schema starts at 3 rather than reusing 2.
+
+## How readers treat a record
+
+`prove`, `diff`, `tail`, `search`, `discover`, `coverage`, `destinations`, `export` and the optics-mcp server check each file in the runs folder. `vantio status` counts only the records that are read and prints nothing for the rest.
+
+| Record | Result |
+| --- | --- |
+| No `vantio_run_log` `"1"` | Not a run record. Skipped silently, as before. |
+| No `schema_version`, or 0 to 2 | Legacy. Read as before, with the same tolerance for missing fields. |
+| `schema_version` 3 and matches the schema | Read. |
+| `schema_version` 3 and does not match | Skipped. |
+| `schema_version` is not a whole number | Skipped. |
+| `schema_version` above 3 | Skipped. The reader is older than the writer. |
+
+A skipped record never stops a listing. It prints one line on stderr, for example:
+
+```
+vantio discover: skipped /home/me/.vantio/runs/0xabc.json: does not match run-record schema v3: $.summary: missing
+vantio prove: skipped /home/me/.vantio/runs/0xdef.json: schema_version 4 is newer than this reader (3); update @vantio/cli
+```
+
+With `--json`, no line is printed and the output has `skipped_records`, the number skipped. `optics_list_runs` in the MCP server returns `skipped_records` too, and the server writes the stderr line (stdout carries the protocol).
+
+When one record is asked for by id (`prove --run`, `tail --run`, `search --run`, `diff`) and it is skipped, the command prints the one line and exits 1. Without an id, `prove` and `tail` use the newest record that is read. `prove --from <file>` renders a file that is not a run record as before.
+
+The check needs no package. Each reader carries a small validator for the keywords the schema uses (`type`, `const`, `required`, `properties`, `additionalProperties`, `items`, `minimum`, `minLength`, `$ref`). `format` is an annotation and is not checked.
+
+## Required fields
+
+Required only where both the Node and the Python writer always write the field.
+
+| Level | Required | Nullable |
+| --- | --- | --- |
+| Record | `vantio_run_log`, `schema_version`, `plane`, `data_note`, `trace_id`, `program`, `system_hostname`, `started_at`, `generated_at`, `duration_ms`, `cli_version`, `calls`, `summary`, `residual` | `duration_ms` (start time unknown), `cli_version` (Python outside `vantio run`) |
+| `calls[]` | `hostname`, `provider`, `action`, `mediation`, `ts` | `hostname` (no known host; listed, not counted), `provider`, `mediation`, `ts` |
+| `summary` | `total_calls`, `total_bytes`, `calls_without_host`, `hosts` | `total_bytes` (a counted call has no size) |
+| `residual` | `note` | |
+
+Optional call fields with a type: `method`, `path`, `scheme`, `request_bytes`, `bytes`, `status`, `ok`, `content_type`, `duration_ms`, `error`, `error_class` (all nullable), `redactions`, and from `vantio run` `port`, `pid`, `ppid`, `program`. Python's `bytes` and `request_bytes` are null when the size is unknown.
+
+`run_state` (`"running"`) and `update_interval_ms` appear only while the program runs.
+
+## Fields only one runtime writes
+
+These stay optional. The schema names each one, so a test fails if a writer adds a field the schema does not list.
+
+| Runtime | Fields |
+| --- | --- |
+| Node | `pid`, `ppid`, `node_version`, `platform`, `arch`, `free_mode`; call `content_type`, `redactions`; summary `providers`, `errors`, `by_host`, `by_provider`, `redacted`, `blocked` (always 0), `est_spend_usd` |
+| Python | `runtime`, `mediation`, `schema_status`, `workflow`, `status_labels`; call and summary outcome labels (`opticsStatus`, `applicationStatus`, `applicationLabel`, `nextAction` and others), call `failure_kind`, `failure_response`, `bytes_observed`; when present, `run_id` and call `remote_addresses` |
+| `vantio run` | `processes`, `socket_observation`, `exit_code`, `exit_signal`; `pid`, `ppid`, `platform` when the runtime did not set them |
+
+Readers use: `trace_id`, `started_at`, `generated_at`, `duration_ms`, `cli_version`, `program`, `system_hostname`, `pid`, `ppid`, `node_version`, `platform`, `arch`, `runtime`, `run_state`, `update_interval_ms`, `processes`, `exit_code`, `exit_signal`, `schema_version`, `summary.total_calls`, `summary.total_bytes`, `summary.calls_without_host`, `summary.hosts`, `summary.providers`, `summary.errors`, `summary.by_host`, and per call `hostname`, `provider`, `method`, `path`, `action`, `status`, `ok`, `bytes`, `bytes_observed`, `duration_ms`, `ts`, `error`, `error_class`, `mediation`, `redactions`, `pid`, `ppid`, `program`. The MCP server also reads `machine`, which no writer sets; it shows `—`.
+
+## Not in this version
+
+The Node and Python field names stay as they are. Whether the record moves to one JSON shape with one naming style is an open question (VAN-588). That change would be a major version.
