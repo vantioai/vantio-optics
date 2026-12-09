@@ -6,6 +6,7 @@ Source changes only. This heading does not change the version in `pyproject.toml
 
 - Under `vantio run python ...`, the package keeps `~/.vantio/runs/<trace>.json` up to date while the program runs. The record carries `run_state` `running` and `update_interval_ms`. It is rewritten every 5 seconds and when a new destination is seen. `VANTIO_RUN_RECORD_INTERVAL_MS` changes the interval (minimum 1000; `0` or `off` writes only the final record). The final record replaces it and has no `run_state`. Both writes use a temp file and a rename.
 - A `urllib.request.Request` subclass that overrides `get_method()` is recorded with the method it returns.
+- Recorded paths are masked before the run record or `live.jsonl` is written (VAN-592). Known key prefixes and JSON Web Tokens become `{secret}`, emails `{email}`, and long random IDs `{id}`. Hosts lose `user:password@`. The rules match `@vantio/cli` and share one test case list. `VANTIO_UNMASK_PATHS=1` turns masking off and prints one warning on stderr. The request that is sent is not changed.
 
 ## 3.1.3
 

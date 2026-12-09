@@ -54,6 +54,10 @@ The package changelog in this tree records 3.1.1 as a publication of the 3.1.0 b
 
 As of 2026-11-19 the two versions below are also on the registries. The notes under them describe this tree.
 
+### Path masking (VAN-592, source only)
+
+Not in a published release. `packages/vantio-cli` and `packages/vantio-agent-sdk-py` mask secret-looking path segments before a run record or `live.jsonl` is written: known key prefixes and JSON Web Tokens become `{secret}`, emails become `{email}`, and long random IDs become `{id}`. Hosts lose `user:password@`. MCP server and tool names pass the same rules. On by default. `VANTIO_UNMASK_PATHS=1` turns it off for local debugging and prints one warning on stderr. The request that is sent is not changed. Rules and limits: `docs/products/optics/PRIVACY-AND-SECURITY.md`, "Path masking".
+
 ### `@vantio/cli` 0.3.26
 
 `packages/vantio-cli/package.json`. Not the npm release.

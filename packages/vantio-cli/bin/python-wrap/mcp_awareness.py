@@ -164,13 +164,26 @@ def _log(records: list) -> None:
                 reason = (record.get("decision") or {}).get("reason")
                 if reason in ("ignored_non_json", "empty"):
                     continue
-                line = json.dumps(record, separators=(",", ":")) + "\n"
+                line = json.dumps(_masked(record), separators=(",", ":")) + "\n"
                 if size >= _LOG_MAX:
                     return
                 handle.write(line)
                 size += len(line.encode("utf-8"))
     except OSError:
         return
+
+
+def _masked(record: dict) -> dict:
+    """Server and tool names pass the same mask as recorded paths (VAN-592)."""
+    try:
+        from vantio._mask import mask_text
+    except Exception:
+        return record
+    out = dict(record)
+    for key in ("server_id", "tool_name"):
+        if isinstance(out.get(key), str):
+            out[key] = mask_text(out[key])
+    return out
 
 
 def _server_id(command: str) -> str:

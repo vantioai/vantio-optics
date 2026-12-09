@@ -30,6 +30,7 @@ const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, withSc
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
 const { discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
+const { maskPath } = require("./optics-mask.cjs");
 
 const COVERAGE_SCHEMA = "vantio.optics.coverage.v1";
 const ALLOWLIST_SCHEMA = "vantio.optics.allowlist.v1";
@@ -270,7 +271,7 @@ function normalizeHost(value) {
 
 function stripPath(value) {
   if (typeof value !== "string" || !value.trim()) return null;
-  const path = value.split("#")[0].split("?")[0];
+  const path = maskPath(value.split("#")[0].split("?")[0]);
   if (!path) return null;
   return path.length > 512 ? path.slice(0, 512) : path;
 }
