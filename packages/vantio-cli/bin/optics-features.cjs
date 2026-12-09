@@ -38,6 +38,7 @@ let CLI_VERSION = null;
 try {
   CLI_VERSION = require("../package.json").version || null;
 } catch { /* version unknown: cli_version is null */ }
+const { splitByOrigin } = require("./optics-origin.cjs");
 
 const COVERAGE_SCHEMA = "vantio.optics.coverage.v1";
 const ALLOWLIST_SCHEMA = "vantio.optics.allowlist.v1";
@@ -207,9 +208,15 @@ Options:
   --dry-run                Build the batch and do not connect or write
   --json                   Unstable JSON summary on stdout
   --include-demo           Also send runs written by vantio demo (left out by default)
+  --include-unknown        Also send runs whose origin is unknown (left out by default)
   -h, --help               Show this help
 
 --json cannot be combined with --jsonl=- or --syslog=-.
+
+A run record whose origin is not demo or real (for example, one written
+before records carried an origin) is unknown. It is not read as real traffic,
+and export leaves it out unless --include-unknown is given. --follow applies
+the same rule to each live event and names what it left out on stderr.
 
 Exit status: 0 when every selected destination accepted the batch, including an empty batch that is not sent. 1 bad arguments, an unreadable file, or a destination that did not accept the batch.
 
@@ -983,10 +990,10 @@ function formatCoverageText(coverage) {
   lines.push("");
   if (coverage.systems.length === 0) {
     lines.push("Under authority");
-    lines.push("  None.");
+    lines.push("  None recorded.");
     lines.push("");
     lines.push("Outside authority");
-    lines.push("  None.");
+    lines.push("  None recorded.");
     lines.push("");
     lines.push("Processes");
     lines.push("  None recorded.");
@@ -996,14 +1003,14 @@ function formatCoverageText(coverage) {
       lines.push(`Recorded system: ${system.hostname}`);
     }
     lines.push("Under authority");
-    if (system.under_authority.length === 0) lines.push("  None.");
+    if (system.under_authority.length === 0) lines.push("  None recorded.");
     else {
       for (const row of system.under_authority) lines.push(formatPathRow(row));
       lines.push("  These paths are on the list a person approved.");
     }
     lines.push("");
     lines.push("Outside authority");
-    if (system.outside_authority.length === 0) lines.push("  None.");
+    if (system.outside_authority.length === 0) lines.push("  None recorded.");
     else {
       for (const row of system.outside_authority) lines.push(formatPathRow(row));
       lines.push("  These paths are still outside that list.");
@@ -1095,7 +1102,7 @@ function evaluateNewDestinations(observations, seenPairs, allowlist) {
 
 function formatDestinationText(alerts) {
   if (!alerts.length) {
-    return "Vantio Optics | New destination\nPrompts and completions are never stored.\n\nNo new destination.\n";
+    return "Vantio Optics | New destination\nPrompts and completions are never stored.\n\nNo new destination was recorded. A destination with no record was not observed.\n";
   }
   const lines = [
     "Vantio Optics | New destination",
@@ -1808,7 +1815,7 @@ function alertsInWindow(alerts, cutoff) {
   return alerts.filter((alert) => inWindow(alert.first_connection, cutoff));
 }
 
-function loadBundle(since, explicitAllowlist, now, includeDemo = false) {
+function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFilter = null) {
   const window = cutoffFromSince(since, now);
   if (window.error) return { error: window.error };
   const allow = loadAllowlist(explicitAllowlist);
@@ -1824,6 +1831,9 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false) {
     demoRunsSkipped = logs.logs.length - real.length;
     logs.logs = real;
   }
+  // VAN-600: export passes an origin filter. Demo and unknown-origin runs stay out.
+  const originSplit = originFilter ? splitByOrigin(logs.logs, originFilter) : null;
+  if (originSplit) logs.logs = originSplit.kept;
   const mcp = listMcpRecords(roots);
   if (mcp.error) return { error: mcp.error };
   const localHost = osHostname();
@@ -1851,6 +1861,9 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false) {
     machineId: readMachineId(),
     since,
     demoRunsSkipped,
+    originSkipped: originSplit
+      ? { demo_runs_skipped: originSplit.demo_runs_skipped, unknown_origin_runs_skipped: originSplit.unknown_origin_runs_skipped }
+      : null,
   };
 }
 
@@ -2011,6 +2024,7 @@ async function exportCommand(args) {
       "dry-run": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
       "include-demo": { type: "boolean", default: false },
+      "include-unknown": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -2041,13 +2055,25 @@ async function exportCommand(args) {
     fail("export", detailOf(err));
   }
   if (values.follow) {
-    await runFollowExport(sinks);
+    await runFollowExport(sinks, {
+      includeDemo: values["include-demo"],
+      includeUnknown: values["include-unknown"],
+    });
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now(), values["include-demo"]);
+  // Export: the origin rule (VAN-600) decides demo and unknown-origin runs,
+  // so the demo-only filter (VAN-590) is not applied twice.
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), true, {
+    includeDemo: values["include-demo"],
+    includeUnknown: values["include-unknown"],
+  });
   if (bundle.error) fail("export", bundle.error);
   reportSkipped("export", bundle, values.json);
-  if (!values.json) noteDemoSkipped("export", bundle.demoRunsSkipped);
+  const skipped = bundle.originSkipped;
+  // Plain text names left-out runs on stderr, so stdout stays the export.
+  if (!values.json && skipped.demo_runs_skipped + skipped.unknown_origin_runs_skipped > 0) {
+    process.stderr.write(`vantio export: left out ${skipped.demo_runs_skipped} demo run(s) and ${skipped.unknown_origin_runs_skipped} run(s) of unknown origin. Send them with --include-demo or --include-unknown.\n`);
+  }
   const path = seenPath();
   const seen = loadSeen();
   if (seen.error) fail("export", seen.error);
@@ -2069,7 +2095,7 @@ async function exportCommand(args) {
       sinks: sinksRequested,
       delivered: false,
       skipped_records: bundle.skippedRecords.length,
-      demo_runs_skipped: bundle.demoRunsSkipped,
+      ...skipped,
     });
     if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     else if (events.length === 0) statusOut.write("No events.\n");
@@ -2113,7 +2139,7 @@ async function exportCommand(args) {
     sinks: delivered,
     delivered: true,
     skipped_records: bundle.skippedRecords.length,
-    demo_runs_skipped: bundle.demoRunsSkipped,
+    ...skipped,
   });
   if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   else statusOut.write(`Exported ${events.length} event(s) to ${delivered.join(", ")}.\n`);
@@ -2137,6 +2163,16 @@ function connectionDepth(conn, byPid) {
 function runLogFile(traceId) {
   const safe = String(traceId || "unknown").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
   return join(primaryHome(), "runs", `${safe}.json`);
+}
+
+function wrappedScope(prior, procSampling) {
+  const list = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === "string" && v) : []);
+  const before = prior && typeof prior === "object" ? prior : {};
+  return {
+    runtimes: list(before.runtimes),
+    hooks: list(before.hooks),
+    proc_sampling: procSampling === true || before.proc_sampling === true,
+  };
 }
 
 function recordWrappedRun(input) {
@@ -2246,6 +2282,12 @@ function recordWrappedRun(input) {
       hosts,
     }),
     socket_observation: "read_only_proc",
+    // VAN-600: `vantio run` started this program, so the record is real
+    // traffic unless the writer already said otherwise. Scope keeps the
+    // runtime hooks that wrote the file and adds /proc sampling.
+    origin: (existing && existing.origin) || "real",
+    scope: wrappedScope(existing && existing.scope, input.procSampling),
+    truncated: existing && typeof existing.truncated === "boolean" ? existing.truncated : false,
   });
   // Fields schema v3 requires, for a record that no runtime wrote (a program
   // Optics only saw from /proc). A runtime's own values are kept.
@@ -2511,6 +2553,8 @@ function liveObservation(host, call, meta) {
     mediation: cleanToken(call.mediation, 64),
     provider: cleanToken(call.provider, 64),
     system_hostname: cleanToken(source.system_hostname, 253),
+    // VAN-600: where the line came from, like the run record.
+    origin: source.origin === "real" || source.origin === "demo" ? source.origin : null,
   };
 }
 
@@ -2532,6 +2576,8 @@ function liveEvent(observation, alert, authority) {
     http_status: observation.http_status,
     authority,
     system_hostname: observation.system_hostname,
+    // VAN-600: a live line says where it came from, like the run record.
+    ...(observation.origin ? { origin: observation.origin } : {}),
   };
 }
 
@@ -3012,6 +3058,7 @@ function noteWrappedSocket(conn, meta, onLater) {
     trace_id: meta && meta.trace_id,
     pid: Number.isInteger(conn.pid) ? conn.pid : null,
     system_hostname: meta && meta.system_hostname,
+    origin: "real",
   }, onLater);
 }
 
@@ -3328,6 +3375,12 @@ async function stepFollowExport(state) {
           state.gaps.push(event);
           continue;
         }
+        // VAN-600: the same origin rule as a one-shot export. A live line
+        // with no origin (an older writer) is unknown.
+        const origin = event.origin === "real" || event.origin === "demo" ? event.origin : "unknown";
+        const filter = state.originFilter || {};
+        if (origin === "demo" && !filter.includeDemo) { state.skippedDemo = (state.skippedDemo || 0) + 1; continue; }
+        if (origin === "unknown" && !filter.includeUnknown) { state.skippedUnknown = (state.skippedUnknown || 0) + 1; continue; }
         state.dropped = state.buffer.push(liveToExportEvent(event));
       }
     }
@@ -3346,7 +3399,7 @@ async function stepFollowExport(state) {
   }
 }
 
-async function runFollowExport(sinks) {
+async function runFollowExport(sinks, originFilter) {
   const buffer = createFollowBuffer(LIVE_BUFFER_MAX);
   const resource = {
     hostname: osHostname(),
@@ -3369,8 +3422,12 @@ async function runFollowExport(sinks) {
     readError: null,
     badLine: false,
     lastError: null,
+    originFilter: originFilter || {},
+    skippedDemo: 0,
+    skippedUnknown: 0,
   };
   let announced = 0;
+  let announcedSkips = 0;
   let stopped = false;
   const stop = () => { stopped = true; };
   process.on("SIGINT", stop);
@@ -3387,6 +3444,10 @@ async function runFollowExport(sinks) {
       state.badLine = false;
     }
     for (const gap of state.gaps.splice(0)) process.stderr.write(`vantio export: ${journalGapText(gap)}\n`);
+    if (state.skippedDemo + state.skippedUnknown > announcedSkips) {
+      process.stderr.write(`vantio export: left out ${state.skippedDemo} demo event(s) and ${state.skippedUnknown} event(s) of unknown origin so far. Send them with --include-demo or --include-unknown.\n`);
+      announcedSkips = state.skippedDemo + state.skippedUnknown;
+    }
     if (state.dropped > announced) {
       process.stderr.write(`vantio export: buffer full, dropped ${droppedDelta(announced, state.dropped)}\n`);
       announced = state.dropped;

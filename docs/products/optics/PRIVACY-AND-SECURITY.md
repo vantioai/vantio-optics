@@ -66,7 +66,7 @@ Free mode does not rewrite request bodies. A `redactions` count on a Node free-m
 | `~/.vantio/runs/<trace>.json` | Run log | File `0600`. Directory `0700` if that writer created it. |
 | `~/.vantio/telemetry-id` | Random telemetry id | `0600` when creation succeeds. |
 | `~/.vantio/config.json` | Leftover from older builds, if present | The current CLI does not read it for `run`. `vantio logout` deletes this file only. |
-| `./vantio-proof-<id>.html` | `vantio prove` HTML default | The HTML writer does not pass mode `0600`. |
+| `./vantio-observation-<id>.html` | `vantio prove` HTML default | The HTML writer does not pass mode `0600`. |
 
 Unix modes are subject to umask and are not reapplied when the directory already exists. Python chmod errors are ignored. Windows ACLs are not set by these writers. A `~/.vantio` directory created earlier by telemetry can be wider than `0700` while a newly created `runs` directory is `0700`.
 
@@ -76,11 +76,11 @@ Reviewers should treat `~/.vantio` as local operational data, readable by the us
 
 ## Demo files
 
-`vantio demo` writes a normal run file for host `optics-demo.invalid`. Discover, search, tail, diff, and prove include it. There is no origin field that excludes fixtures. A security review of "all production calls" must filter that hostname, or any other fixture you wrote by hand.
+`vantio demo` writes a normal run file for host `optics-demo.invalid`. In this source tree it carries `origin` `"demo"`, and the Node, Python and `vantio run` writers carry `origin` `"real"`. A file with no `origin` (an older file, or one you wrote by hand) reads as `origin: unknown`. Readers do not count it as real traffic, and `vantio export` leaves demo and unknown files out unless you pass `--include-demo` or `--include-unknown`. Discover, search, tail, diff, and prove still list every file. `origin` is a field in a local JSON file: anyone who can write the file can set it.
 
 ## Proof export
 
-`vantio prove` re-renders the run file as HTML, Markdown, or unstable JSON. It does not add a content hash, signature, or completeness manifest. `--from` reads a path you choose and renders a JSON object. That path does not have to carry `vantio_run_log`. Rendering a file does not copy it into `runs/` and does not prove Optics produced it.
+`vantio prove` re-renders the run file as an Optics observation report in HTML, Markdown, or unstable JSON. Each format states origin (demo, real, or unknown), scope (runtimes and hooks attached, and whether `/proc` sampling was the only source), completeness (complete, partial, or unknown), and that the report is unsigned. It does not add a content hash or signature. `--from` reads a path you choose and renders a JSON object. That path does not have to carry `vantio_run_log`. Rendering a file does not copy it into `runs/` and does not prove Optics produced it.
 
 The HTML table uses host, Optics status, application outcome, HTTP status, bytes, and time. It does not print a `machine` field. Current writers do not set `machine`. Older prose that expects `machine` in the report does not match CLI 0.3.24 HTML.
 
@@ -90,7 +90,7 @@ MCP `optics_prove` Markdown can include action, method, and path, and can print 
 
 The usage ping is a separate channel. Read [TELEMETRY.md](TELEMETRY.md) before you answer "does Optics phone home?"
 
-Short form: CLI 0.3.24 through 0.3.27 does not send unless `VANTIO_TELEMETRY=1`. Published Python 3.0.14 `shield()` does send unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. The field `hosts` on that ping lists customer LLM endpoint hostnames, not prompts.
+Short form: CLI 0.3.24 through 0.3.27 and published Python 3.1.x do not send unless `VANTIO_TELEMETRY=1`. Only the older Python 3.0.14 pin's `shield()` sends unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. The field `hosts` on that ping lists customer LLM endpoint hostnames, not prompts.
 
 ## Control plane
 

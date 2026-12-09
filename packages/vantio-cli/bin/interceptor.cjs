@@ -49,6 +49,7 @@ const {
   runRecordMaxCalls,
   writeRunFileAtomic,
 } = require("./optics-features.cjs");
+const { NODE_HOOKS } = require("./optics-origin.cjs");
 
 // VAN-588: NO_COLOR (any non-empty value) or a stdout or stderr that is not a
 // terminal turns colour off.
@@ -236,6 +237,7 @@ function announceLiveDestination(call) {
       trace_id: RUN_TRACE_ID,
       pid: process.pid,
       system_hostname: hostname(),
+      origin: "real",
     }, announceLater);
     if (event && event.flag === "new_destination") log(formatLiveAlert(event));
     return Boolean(event);
@@ -2303,6 +2305,10 @@ function writeRunLogFile(running) {
       plane: "optics",
       data_note: "Developer egress data log — metadata only; never prompts or completions.",
       trace_id:    RUN_TRACE_ID,
+      // VAN-600: say what the record is. The Python writer writes the same keys.
+      origin:      "real",
+      scope:       { runtimes: ["node"], hooks: NODE_HOOKS.slice(), proc_sampling: false },
+      truncated:   false,
       program:     programLabelFromArgv(process.argv),
       system_hostname: hostname(),
       pid:         process.pid,
@@ -2481,7 +2487,7 @@ process.on("exit", () => {
     `  Duration:     ${durationS}s`,
   ];
   if (noHost > 0) lines.push(`  Calls with no known host: ${noHost} (not counted above)`);
-  lines.push(`  ${c.dim}→ Run \`vantio prove\` to export a local proof artifact from this run.${c.reset}`);
+  lines.push(`  ${c.dim}→ Run \`vantio prove\` to write an Optics observation report (unsigned) for this run.${c.reset}`);
   lines.push("");
   process.stderr.write(lines.join("\n"));
 });

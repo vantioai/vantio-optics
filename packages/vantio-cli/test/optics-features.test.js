@@ -416,6 +416,8 @@ describe("vantio coverage, destinations, and export", () => {
         `--jsonl=${jsonl}`,
         `--syslog=udp://127.0.0.1:${udpPort}`,
         "--json",
+        // Hand-written fixtures carry no origin (VAN-600): include them.
+        "--include-unknown",
       ], { HOME: fresh, VANTIO_EXPORT_WEBHOOK_TOKEN: TOKEN });
       assert.equal(sent.code, 0, sent.stderr);
       assert.doesNotMatch(sent.stdout, new RegExp(TOKEN));
@@ -447,13 +449,13 @@ describe("vantio coverage, destinations, and export", () => {
       assert.match(udpMessages[0], /^<\d+>1 /);
       assert.match(udpMessages.join(""), /203\.0\.113\.50/);
 
-      const again = await runCli(["export", `--jsonl=${join(fresh, "second.jsonl")}`, "--json"], { HOME: fresh });
+      const again = await runCli(["export", `--jsonl=${join(fresh, "second.jsonl")}`, "--json", "--include-unknown"], { HOME: fresh });
       assert.equal(again.code, 0, again.stderr);
       assert.equal(JSON.parse(again.stdout).alerts, 0);
 
       const failedHome = fixtureHome();
       const failedJsonl = join(failedHome, "should-not-exist.jsonl");
-      const broken = await runCli(["export", `--webhook=http://127.0.0.1:${port}/fail`, `--jsonl=${failedJsonl}`], {
+      const broken = await runCli(["export", `--webhook=http://127.0.0.1:${port}/fail`, `--jsonl=${failedJsonl}`, "--include-unknown"], {
         HOME: failedHome,
         VANTIO_EXPORT_WEBHOOK_TOKEN: TOKEN,
       });
@@ -814,6 +816,7 @@ describe("live destination, follow, proc, and grpc", () => {
       program: "curl",
       destination,
       flag: null,
+      origin: "real",
     })}\n`;
     writeFileSync(path, line("queued.example"));
     let hits = 0;
@@ -1041,6 +1044,8 @@ describe("live destination, follow, proc, and grpc", () => {
         trace_id: "0xa1b2c3d4e5f60718",
         path: "/v1/tools",
         bytes: 1840,
+        // VAN-600: current writers mark live lines; export --follow skips unmarked ones.
+        origin: "real",
       };
       writeFileSync(join(home, ".vantio", "live.jsonl"), `${JSON.stringify(event)}\n`);
       const deadline = Date.now() + 2000;

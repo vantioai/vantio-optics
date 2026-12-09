@@ -47,7 +47,7 @@ If a field is absent, say it is absent. Do not fill `machine`, span id, or evide
 
 CLI 0.3.24 through 0.3.27 sends a usage ping only when `VANTIO_TELEMETRY=1`, and stays silent when `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
 
-Published Python 3.0.14 is different. `shield()` sends the ping unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. `VANTIO_TELEMETRY=1` is not required on that published package. Unpublished 3.1.0 source uses the CLI opt-in rule. Do not tell a person on 3.0.14 that the ping is off by default.
+Published Python 3.0.14 is different. `shield()` sends the ping unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. `VANTIO_TELEMETRY=1` is not required on that older package. Published 3.1.x uses the CLI opt-in rule: off unless `VANTIO_TELEMETRY=1`. Do not tell a person on 3.0.14 that the ping is off by default.
 
 When you mention the payload field `hosts`, say it lists customer LLM endpoint hostnames (at most 50). On the CLI ping it is the hostname of the first recorded call. On the Python `shield()` ping it is empty because that ping is sent before observations.
 

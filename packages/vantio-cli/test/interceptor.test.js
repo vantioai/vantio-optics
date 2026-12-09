@@ -353,7 +353,7 @@ describe("interceptor.cjs (integration)", { timeout: 60000 }, () => {
     );
     assert.equal(code, 0);
     assert.match(stderr, /vantio prove/);
-    assert.match(stderr, /local proof artifact/);
+    assert.match(stderr, /Optics observation report \(unsigned\)/);
     assert.doesNotMatch(stderr, /auditor-ready/i);
     assert.doesNotMatch(stderr, /Gate|Phantom Engine|pricing|dashboard|Free plan|Enterprise/i);
   });

@@ -94,13 +94,22 @@ The record keeps destination metadata. It does not keep prompts, completions, or
 
 If you describe the telemetry field `hosts`, say what it is: customer LLM endpoint hostnames (at most 50). The CLI ping sends the hostname of the first recorded call. The Python `shield()` ping sends an empty list because it is sent before any observation.
 
-CLI 0.3.24 through 0.3.27 does not send the ping unless `VANTIO_TELEMETRY=1`. Published Python 3.0.14 `shield()` sends it unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. Those are different gates. Do not collapse them.
+CLI 0.3.24 through 0.3.27 and published Python 3.1.x do not send the ping unless `VANTIO_TELEMETRY=1`. The older Python 3.0.14 pin's `shield()` sends it unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. Those are different gates. Do not collapse them.
 
 ## Local proof
 
-`vantio prove` reads a run log and writes a report. The report is the same evidence, rendered. It has no signature and no content hash. Default HTML is `vantio-proof-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
+`vantio prove` reads a run log and writes an Optics observation report. The command name stays `prove`. The report is the same evidence, rendered. It is unsigned: it has no signature and no content hash. Default HTML is `vantio-observation-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
 
-`vantio demo` creates a real file in `runs/` with no origin marker. Filter `optics-demo.invalid` when you want production calls only.
+Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
+
+- Origin: `demo`, `real`, or `unknown`. A file with no `origin` field reads as unknown, and is not counted as real traffic.
+- Scope: the runtimes and hooks attached, and whether `/proc` sampling was the only source.
+- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` (the run is still running, or the file does not say).
+- That the report is unsigned.
+
+A run with no recorded call says "No supported calls were recorded." in Node and Python. A path with no record was not observed. It was not blocked, and it is not shown to be safe.
+
+`vantio demo` writes a file in `runs/` with `origin` `"demo"`. `vantio export` leaves demo and unknown-origin files out unless you pass `--include-demo` or `--include-unknown`.
 
 ## Read-only MCP
 

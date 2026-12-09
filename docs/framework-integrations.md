@@ -238,7 +238,7 @@ asyncio.run(run())
 ```bash
 vantio run --summary node agent.js     # print a run summary on exit
 vantio run --audit   node agent.js     # flag events as VANTIO_AUDIT_MODE=1
-vantio prove                           # HTML proof artifact from most recent run
+vantio prove                           # HTML observation report (unsigned), most recent run
 vantio prove --list                    # list all local run logs
 vantio discover --local                # aggregate local run history (Free, no key)
 ```
