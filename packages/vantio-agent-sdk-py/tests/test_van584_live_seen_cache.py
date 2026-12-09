@@ -123,7 +123,8 @@ class LiveSeenCacheTest(unittest.TestCase):
         self.assertEqual(err.getvalue().count("New destination"), 1, err.getvalue())
         flags = [json.loads(line)["flag"] for line in Path(self.home, "live.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(flags, ["new_destination", None])
-        self.assertFalse(lock.exists())
+        # The drain writes the journal before it releases the seen lock (VAN-584 + VAN-590).
+        self.assertTrue(_wait_for(lambda: not lock.exists()))
 
     def test_two_processes_recording_new_destinations_lose_no_pair(self) -> None:
         script = (
