@@ -12,6 +12,7 @@ import {
   discoverLocal,
   UPGRADE_PATH,
   runsDir,
+  runOrigin,
 } from "./runs.js";
 
 // The handshake version comes from this package's own package.json (VAN-310).
@@ -78,6 +79,7 @@ export function createOpticsMcpServer() {
         generated_at: log.generated_at,
         duration_ms: log.duration_ms,
         cli_version: log.cli_version,
+        origin: runOrigin(log),
         summary: log.summary,
         calls: (log.calls || []).map((c) => ({
           hostname: c.hostname,
@@ -99,7 +101,7 @@ export function createOpticsMcpServer() {
 
   server.tool(
     "optics_prove",
-    "Generate a Markdown Sight Loop proof artifact for a local Optics run (auditor-ready; no prompts). Read-only export.",
+    "Write a Markdown Optics observation report for a local Optics run: origin (demo, real or unknown), scope, completeness. Unsigned; no prompts. Read-only.",
     {
       trace_id: z
         .string()
@@ -160,12 +162,12 @@ export function createOpticsMcpServer() {
         does: [
           "Intercept LLM/agent egress metadata (host, process, bytes, time, trace)",
           "Write local run logs for prove/discover",
-          "Export auditor-ready proofs with zero prompts/completions",
+          "Write unsigned Optics observation reports with zero prompts/completions",
         ],
         does_not: [
           "Capture prompts or completions (blind by design)",
-          "Block, redact, or cap spend (that is Vantio Phantom Engine)",
-          "Provide host protection / Rogue Reconciliation (that is Phantom Engine)",
+          "Block, redact, or cap spend (Optics observes only; Phantom Engine is in development (Roadmap))",
+          "Provide host protection / Rogue Reconciliation (Phantom Engine is in development (Roadmap))",
         ],
         fence: UPGRADE_PATH.fence,
         latest_run: latest

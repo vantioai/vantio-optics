@@ -493,6 +493,8 @@ def _note_live(rec: dict[str, Any]) -> None:
                 "program": program,
                 "destination": host,
                 "trace_id": _trace_id or None,
+                # VAN-600: a live line says where it came from, as the Node writer does.
+                "origin": "real",
                 "method": rec.get("method"),
                 "path": str(rec.get("path") or "").split("?", 1)[0] or None,
                 "bytes": rec.get("bytes") if isinstance(rec.get("bytes"), int) else rec.get("bytes_observed"),
@@ -2296,6 +2298,9 @@ def _counted_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 
+# Hook families this writer installs. A library that is not installed is not hooked.
+_PY_HOOKS = ("urllib", "requests", "httpx", "aiohttp", "urllib3", "pycurl", "http.client", "socket", "subprocess_cli")
+
 _RUN_INTERVAL_DEFAULT_MS = 5000
 _RUN_INTERVAL_MIN_MS = 1000
 _RUN_INTERVAL_MAX_MS = 3600000
@@ -2470,7 +2475,12 @@ def _write_run_log(running: bool = False) -> None:
     if _run_owner_pid is not None and _run_owner_pid != os.getpid():
         return
     calls_now = list(_calls)
-    if not calls_now or not _trace_id:
+    if not _trace_id:
+        return
+    # VAN-600: the process-wide wrap (`vantio run python`) writes a record
+    # with zero calls, as Node does, so the record says which hooks were
+    # attached. A short shield() block with no call still writes nothing.
+    if not calls_now and _run_owner_pid != os.getpid():
         return
     try:
         home = os.environ.get("VANTIO_HOME") or os.path.join(os.path.expanduser("~"), ".vantio")
@@ -2499,6 +2509,10 @@ def _write_run_log(running: bool = False) -> None:
                 "providerResponse": "Provider response",
             },
             "trace_id": _trace_id,
+            # VAN-600: say what the record is. The Node writer writes the same keys.
+            "origin": "real",
+            "scope": {"runtimes": ["python"], "hooks": list(_PY_HOOKS), "proc_sampling": False},
+            "truncated": False,
             "program": _program_label(),
             "system_hostname": socket.gethostname(),
             "runtime": "python",

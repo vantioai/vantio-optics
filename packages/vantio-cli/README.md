@@ -51,7 +51,7 @@ vantio run <program>  # spawn a program under the Vantio execution context
 vantio demo           # in-process demo of one observed call (no network)
 vantio status         # local install and data status (no network by default)
 vantio discover       # local wrap history on this machine
-vantio prove          # generate a proof artifact from a local run log
+vantio prove          # write an Optics observation report (unsigned) from a local run log
 vantio search [query] # search local run logs by host, path, action, or free text
 vantio tail           # show the latest calls from a captured run
 vantio diff <a> <b>   # compare two local runs — hosts, counts, bytes
@@ -106,7 +106,7 @@ vantio run --mcp-enforce node agent.js
   Hosts:        api.openai.com, api.anthropic.com
   Total bytes:  94,201
   Duration:     12.4s
-  → Run `vantio prove` to export a local proof artifact from this run.
+  → Run `vantio prove` to write an Optics observation report (unsigned) for this run.
 ```
 
 Intercepted calls print to the terminal in real time.
@@ -135,19 +135,24 @@ A program that does not exit, such as a service, keeps a run record in `~/.vanti
 
 ---
 
-## vantio prove — proof artifacts
+## vantio prove — Optics observation report
 
 ```bash
 vantio prove                           # HTML report — most recent run
 vantio prove --list                    # list all local run logs
 vantio prove --run=<trace-id>          # report for a specific run
 vantio prove --format=md               # Markdown to stdout
-vantio prove --format=html --out=proof.html
+vantio prove --format=html --out=report.html
 ```
 
 `vantio prove` reads the run logs that `vantio run` automatically writes to
-`~/.vantio/runs/` and generates a self-contained proof document. Reports include
-trace IDs, process IDs, byte counts, host breakdown, and action labels.
+`~/.vantio/runs/` and writes an Optics observation report. Every format (HTML,
+Markdown, `--json`) states the origin (demo, real or unknown), the scope (runtimes
+and hooks attached, and whether `/proc` sampling was the only source), the
+completeness (complete, partial or unknown), and that the report is unsigned.
+Reports also include trace IDs, process IDs, byte counts, host breakdown, and
+action labels. A file with no origin reads as unknown and `vantio export` leaves it
+out unless `--include-unknown` is given.
 
 Prompts and completions are never stored.
 

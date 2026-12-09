@@ -34,6 +34,14 @@ const {
   watchLiveJournal,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
+const {
+  NO_RECORD_NOTE,
+  REPORT_TITLE,
+  UNSIGNED_NOTE,
+  ZERO_CALLS_TEXT,
+  describeLines,
+  describeRecord,
+} = require("./optics-origin.cjs");
 
 const USAGE = `\
 Vantio Optics | Free Observability for AI Agents
@@ -45,7 +53,7 @@ Usage:
   vantio demo                 In-process demo of one observed call (no network)
   vantio status               Local install and data status (no network by default)
   vantio discover [options]   Show AI-agent call history (--local; no key required)
-  vantio prove [options]      Generate a proof artifact from a local run log (no key required)
+  vantio prove [options]      Write an Optics observation report from a local run log (unsigned)
   vantio search [query]       Search local run logs (host, path, action, free text)
   vantio tail [options]       Show the latest calls from a captured run
   vantio diff <a> <b>         Compare two local runs (hosts, counts, bytes)
@@ -113,11 +121,14 @@ Examples:
 `;
 
 const PROVE_HELP = `\
-vantio prove — local proof artifacts
+vantio prove — Optics observation report
 
-Generates a local proof artifact (HTML or Markdown report) from a
-vantio run log. Reports include: trace ID, PID, byte counts, host
-breakdown, and summary counts. Prompts and completions are never stored.
+Writes an Optics observation report (HTML, Markdown or JSON) from a
+vantio run log. Reports include: origin (demo, real or unknown), scope
+(runtimes and hooks attached, and whether /proc sampling was the only
+source), completeness, trace ID, PID, byte counts, host breakdown, and
+summary counts. The report is unsigned: it re-renders a local file.
+Prompts and completions are never stored.
 
 Run logs are written automatically to ~/.vantio/runs/ when LLM calls are
 intercepted by \`vantio run\`.
@@ -131,7 +142,7 @@ Options:
   --from=<file>       Generate a report from an explicit log file path
   --format=html|md    Output format (default: html)
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
-  --out=<file>        Write output to a file (default: vantio-proof-<id>.html)
+  --out=<file>        Write output to a file (default: vantio-observation-<id>.html)
   -h, --help          Show this help
 
 Examples:
@@ -139,7 +150,7 @@ Examples:
   vantio prove --list                        → list available runs
   vantio prove --run=0x1a2b3c4d             → specific run by trace ID
   vantio prove --format=md                   → Markdown to stdout
-  vantio prove --format=html --out=proof.html
+  vantio prove --format=html --out=report.html
 
 Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
 `;
@@ -400,15 +411,28 @@ function runCommand(rest) {
   // This run starts its own record, nested or not. Do not inherit the owner mark.
   delete childEnv.VANTIO_RUN_RECORD_OWNER_PID;
 
+  // VAN-600: the outcome comes from the final record. A recorded call reads
+  // as recorded; NOT_OBSERVED only when the record holds no counted call.
+  let finalLog = null;
   function writeRunJson(exitCode, signal) {
-    if (!values.json) return;
+    const counted = finalLog ? logCountedCalls(finalLog) : [];
+    if (!values.json) {
+      if (finalLog && counted.length === 0) process.stderr.write(`[ ∅ VANTIO ] ${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}\n`);
+      return;
+    }
+    const rollup = rollupCalls(counted);
+    const record = finalLog ? describeRecord(finalLog, Date.now(), runStateOf) : null;
     process.stdout.write(JSON.stringify(withSchema({
       command: "run",
       trace_id: runTraceId,
       exit_code: exitCode,
       signal: signal || null,
       opticsStatus: signal ? "OPTICS_ERROR" : "SUCCESS",
-      applicationStatus: "NOT_OBSERVED",
+      applicationStatus: rollup.applicationStatus,
+      calls_recorded: counted.length,
+      origin: record ? record.origin : "unknown",
+      completeness: record ? record.completeness.state : "unknown",
+      ...(counted.length === 0 ? { note: ZERO_CALLS_TEXT } : {}),
     })) + "\n");
   }
 
@@ -490,6 +514,7 @@ function runCommand(rest) {
       pid: child.pid || null,
       ppid: process.pid,
       startedAt,
+      procSampling: Boolean(sampler),
       processes: sampled.processes,
       connections: sampled.connections,
     };
@@ -522,7 +547,7 @@ function runCommand(rest) {
     runningFlush = null;
     const sampled = sampler ? sampler.stop() : { processes: [], connections: [] };
     try {
-      recordWrappedRun(Object.assign(wrappedRunInput(sampled), { exitCode, signal }));
+      finalLog = recordWrappedRun(Object.assign(wrappedRunInput(sampled), { exitCode, signal })).log;
     } catch (err) {
       const detail = err && err.message ? String(err.message).split("\n")[0] : "failed";
       process.stderr.write(`vantio run: could not write the run record: ${detail}\n`);
@@ -627,6 +652,8 @@ function generateHtmlReport(log) {
   const genAt      = escHtml(log.generated_at || new Date().toISOString());
   const durationMs = log.duration_ms != null ? `${Number(log.duration_ms).toLocaleString()} ms` : "—";
   const cliVer     = escHtml(log.cli_version || "—");
+  const recordRows = describeLines(describeRecord(log, Date.now(), runStateOf))
+    .map(([k, v]) => `      <dt>${escHtml(k)}</dt>  <dd>${escHtml(v)}</dd>`).join("\n");
 
   const rows = calls.map((c, i) => {
     const view = displayCall(c);
@@ -647,7 +674,7 @@ function generateHtmlReport(log) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Vantio Proof — ${traceId}</title>
+  <title>${REPORT_TITLE} — ${traceId}</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; margin: 0; padding: 40px 20px; background: #f7f7f7; color: #111; }
@@ -679,13 +706,19 @@ function generateHtmlReport(log) {
 </head>
 <body>
   <div class="page">
-    <h1>Vantio Optics | Free Observability for AI Agents</h1>
-    <p class="subtitle">Free, local-first observability for supported AI-agent traffic. Prompts and completions are never stored.</p>
+    <h1>${REPORT_TITLE}</h1>
+    <p class="subtitle">Vantio Optics | Free Observability for AI Agents. Free, local-first observability for supported AI-agent traffic. Prompts and completions are never stored.</p>
+    <p class="subtitle">${escHtml(UNSIGNED_NOTE)}</p>
 
     <div class="privacy-banner">
       ✓ <strong>Prompts and completions are never stored.</strong>
       This report contains hostnames, byte counts, process IDs, trace IDs, Optics status, and Application outcome. CLI v${cliVer}.
     </div>
+
+    <h2>What this record is</h2>
+    <dl class="meta">
+${recordRows}
+    </dl>
 
     <h2>Run identity</h2>
     <dl class="meta">
@@ -709,7 +742,7 @@ function generateHtmlReport(log) {
 
     <h2>Call log (${calls.length.toLocaleString()} call${calls.length === 1 ? "" : "s"})</h2>
     ${calls.length === 0
-      ? "<p style=\"color:#888;font-size:.875rem\">No calls recorded in this run log.</p>"
+      ? `<p style="color:#888;font-size:.875rem">${escHtml(ZERO_CALLS_TEXT)} ${escHtml(NO_RECORD_NOTE)}</p>`
       : `<table>
       <thead><tr>
         <th class=\"num\">#</th><th>Host</th><th>Optics status</th>
@@ -734,8 +767,15 @@ function proofJson(log) {
   const calls = Array.isArray(log.calls) ? log.calls : [];
   const counted = logCountedCalls(log);
   const rollup = rollupCalls(counted);
+  const record = describeRecord(log, Date.now(), runStateOf);
   return withSchema({
     command: "prove",
+    title: record.title,
+    origin: record.origin,
+    scope: record.scope,
+    completeness: record.completeness,
+    signed: false,
+    unsigned_note: record.unsigned_note,
     trace_id: log.trace_id || null,
     pid: log.pid || null,
     started_at: log.started_at || null,
@@ -752,6 +792,7 @@ function proofJson(log) {
       ...(hasNoHostField(log) ? { calls_without_host: calls.length - counted.length } : {}),
       opticsStatus: rollup.opticsStatus,
       applicationStatus: rollup.applicationStatus,
+      ...(counted.length === 0 ? { note: ZERO_CALLS_TEXT } : {}),
     },
     calls: calls.map((call, index) => Object.assign({ index: index + 1 }, publicCall(call))),
   });
@@ -789,13 +830,26 @@ function generateMarkdownReport(log) {
     return `| ${i + 1} | \`${view.hostname || "—"}\` | ${view.opticsLabel} | ${view.applicationLabel} | ${http} | ${view.bytes != null ? Number(view.bytes).toLocaleString() : "—"} | \`${view.ts || "—"}\` |`;
   }).join("\n");
 
-  return `# Vantio Optics | Free Observability for AI Agents
+  const recordRows = describeLines(describeRecord(log, Date.now(), runStateOf))
+    .map(([k, v]) => `| ${k} | ${v} |`).join("\n");
 
-> Free, local-first observability for supported AI-agent traffic. Prompts and completions are never stored.
+  return `# ${REPORT_TITLE}
+
+> Vantio Optics | Free Observability for AI Agents. Free, local-first observability for supported AI-agent traffic. Prompts and completions are never stored.
+
+**${UNSIGNED_NOTE}**
 
 **Privacy notice:** This report contains hostnames, byte counts, process IDs,
 trace IDs, Optics status, and Application outcome. Prompts and completions are never stored.
 CLI v${log.cli_version || "—"}.
+
+---
+
+## What this record is
+
+| Field | Value |
+|-------|-------|
+${recordRows}
 
 ---
 
@@ -831,7 +885,7 @@ Hosts: ${hosts.map((h) => `\`${h}\``).join(", ") || "—"}
 | # | Host | Optics status | Application outcome | HTTP | Bytes | Timestamp |
 |---|------|---------------|---------------------|------|-------|-----------|
 ${rows || "| — | — | — | — | — | — | — |"}
-${noHost > 0 ? `\n${noHostNote(noHost)}\n` : ""}
+${calls.length === 0 ? `\n${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}\n` : ""}${noHost > 0 ? `\n${noHostNote(noHost)}\n` : ""}
 ---
 
 *Generated by [Vantio AI](https://vantio.ai) · @vantio/cli v${log.cli_version || "—"}*
@@ -890,7 +944,7 @@ function listRuns(dir) {
   }
   process.stdout.write(`${div}\n${entries.length} run log(s)\n\n`);
   process.stdout.write(
-    "Generate a proof artifact:\n" +
+    "Write an Optics observation report (unsigned):\n" +
     "  vantio prove                   → most recent run (HTML)\n" +
     "  vantio prove --run=<trace-id>  → specific run\n" +
     "  vantio prove --format=md       → Markdown to stdout\n"
@@ -1002,7 +1056,7 @@ async function proveCommand(args) {
       process.stdout.write(
         "No local run logs found. Run an agent first:\n" +
         "  vantio run node agent.js\n\n" +
-        "Then generate a proof artifact:\n" +
+        "Then write an Optics observation report:\n" +
         "  vantio prove\n"
       );
       return;
@@ -1048,14 +1102,14 @@ async function proveCommand(args) {
       process.stderr.write(`vantio prove: could not write ${outPath}: ${detail}\n`);
       process.exit(1);
     }
-    process.stdout.write(`✓ Proof artifact written to: ${outPath}\n`);
+    process.stdout.write(`✓ ${REPORT_TITLE} written to: ${outPath}\n`);
   }
 
   if (values.out) {
     writeProof(values.out);
   } else if (!values.json && format === "html") {
     const safeid = (log.trace_id || "unknown").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
-    writeProof(`vantio-proof-${safeid}.html`);
+    writeProof(`vantio-observation-${safeid}.html`);
   } else {
     process.stdout.write(report);
   }
@@ -1147,7 +1201,7 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       process.stdout.write(`  Run an agent:  vantio run node agent.js\n`);
       process.stdout.write(`  Then re-run:   vantio discover\n`);
     } else {
-      process.stdout.write(`\nNo LLM calls recorded in the last ${since} (${scannedRuns} run log(s) scanned, zero calls).\n`);
+      process.stdout.write(`\n${ZERO_CALLS_TEXT} Window: last ${since}, ${scannedRuns} run log(s) scanned. ${NO_RECORD_NOTE}\n`);
       process.stdout.write(`  Check that your agent is actually making LLM API calls.\n`);
     }
     if (noHostCalls > 0) process.stdout.write(`Calls with no known host: ${noHostCalls} (not counted above)\n`);
@@ -1432,7 +1486,7 @@ function printTailCalls(log, lines, asJson, showAll) {
     (noHost > 0 ? ` (${counted.length} counted, ${noHost} with no known host)` : "") + "\n\n"
   );
   if (slice.length === 0) {
-    if (calls.length === 0) process.stdout.write("No calls recorded in this run log.\n");
+    if (calls.length === 0) process.stdout.write(`${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}\n`);
     process.stdout.write(`Next: vantio prove --run=${log.trace_id || ""}\n`);
     return 0;
   }
@@ -1707,6 +1761,10 @@ function demoCommand(args) {
     schema_version: 2,
     plane: "optics",
     trace_id: traceId,
+    // VAN-600: a demo record says it is one. No hook ran: the call is a stub.
+    origin: "demo",
+    scope: { runtimes: [], hooks: [], proc_sampling: false },
+    truncated: false,
     program: "vantio-demo",
     system_hostname: hostname(),
     started_at: stamp,

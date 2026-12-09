@@ -474,7 +474,7 @@ test("vantio discover leaves a no-host call out of the rows and totals, and coun
   assert.match(text, /Calls with no known host: 1 \(not counted above\)\n/);
   assert.ok(!/^unknown /m.test(text), text);
   const only = discoverLocal([NO_HOST_CALL], []);
-  assert.match(only, /No LLM calls recorded/);
+  assert.match(only, /No supported calls were recorded\./);
   assert.match(only, /Calls with no known host: 1 \(not counted above\)\n/);
 });
 
@@ -697,7 +697,7 @@ test("vantio tail and search --json: the no-host row is listed, total_calls and 
 
 test("vantio export --jsonl: the no-host call is marked, a known call is not", { timeout: 40000 }, () => {
   const cli = cliWithLogs([{ trace_id: "van394exp", program: "agent.js", calls: [NO_HOST_CALL, KNOWN_HOST_CALL] }]);
-  const events = cli(["export", "--jsonl=-"]).split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
+  const events = cli(["export", "--jsonl=-", "--include-unknown"]).split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
     .filter((e) => e.kind === "observation");
   assert.equal(events.length, 2);
   assert.deepEqual(events.filter((e) => e.no_host === true).map((e) => e.destination), ["unknown"]);
@@ -736,7 +736,7 @@ test("a log from before option A: every reader gives the same total and shows no
   const coverageText = formatCoverageText(coverage);
   assert.match(coverageText, new RegExp(`Connections seen: ${coverage.connections.length}\\n`));
   assert.ok(!coverageText.includes("no known host"));
-  const events = cli(["export", "--jsonl=-"]).split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
+  const events = cli(["export", "--jsonl=-", "--include-unknown"]).split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
     .filter((e) => e.kind === "observation");
   assert.equal(events.length, 2);
   assert.ok(events.every((e) => !("no_host" in e)));
@@ -807,7 +807,7 @@ async function otlpPayloads(logs) {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
-    const child = spawn(process.execPath, [CLI_PATH, "export", `--otlp=http://127.0.0.1:${server.address().port}`], {
+    const child = spawn(process.execPath, [CLI_PATH, "export", `--otlp=http://127.0.0.1:${server.address().port}`, "--include-unknown"], {
       env: { PATH: process.env.PATH, HOME: cli.home },
       stdio: ["ignore", "pipe", "pipe"],
     });
