@@ -479,14 +479,84 @@ def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool) -> di
     }
 
 
-def _append_journal(home: str, event: dict[str, Any]) -> None:
+def _write_journal(home: str, text: str) -> None:
     journal = os.path.join(home, "live.jsonl")
     with open(journal, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(event) + "\n")
+        handle.write(text)
     try:
         os.chmod(journal, 0o600)
     except OSError:
         pass
+
+
+# Journal lines for known destinations are buffered per process and written by
+# a background thread every _JOURNAL_FLUSH_S, at once when _JOURNAL_BATCH lines
+# wait, and at exit (VAN-584). The caller's thread never writes them.
+_JOURNAL_FLUSH_S = 0.25
+_JOURNAL_BATCH = 64
+_journal_buf: list[tuple[str, str]] = []  # (home, line), in call order
+_journal_buf_lock = threading.Lock()
+# Held while lines leave the buffer and reach the file, so writers keep order.
+_journal_write_lock = threading.Lock()
+_journal_wake = threading.Event()
+_journal_flusher: Optional[threading.Thread] = None
+
+
+def _flush_journal() -> None:
+    with _journal_write_lock:
+        with _journal_buf_lock:
+            lines = list(_journal_buf)
+            _journal_buf.clear()
+        start = 0
+        while start < len(lines):
+            home = lines[start][0]
+            end = start
+            while end < len(lines) and lines[end][0] == home:
+                end += 1
+            try:
+                _write_journal(home, "".join(line for _home, line in lines[start:end]))
+            except OSError as exc:
+                sys.stderr.write(f"[ ∅ VANTIO ] could not record the live destination: {exc}\n")
+            start = end
+
+
+def _journal_flusher_loop() -> None:
+    while True:
+        _journal_wake.wait(_JOURNAL_FLUSH_S)
+        _journal_wake.clear()
+        _flush_journal()
+
+
+def _buffer_journal(home: str, event: dict[str, Any]) -> None:
+    global _journal_flusher
+    start = None
+    with _journal_buf_lock:
+        _journal_buf.append((home, json.dumps(event) + "\n"))
+        full = len(_journal_buf) >= _JOURNAL_BATCH
+        if _journal_flusher is None or not _journal_flusher.is_alive():
+            start = threading.Thread(target=_journal_flusher_loop, name="vantio-live-journal", daemon=True)
+            _journal_flusher = start
+    if start is not None:
+        start.start()
+    if full:
+        _journal_wake.set()
+
+
+def _append_journal(home: str, event: dict[str, Any]) -> None:
+    """A first sighting's line: buffered lines go first, so the file keeps call order."""
+    with _journal_write_lock:
+        with _journal_buf_lock:
+            lines = list(_journal_buf)
+            _journal_buf.clear()
+        lines.append((home, json.dumps(event) + "\n"))
+        start = 0
+        while start < len(lines):
+            target = lines[start][0]
+            end = start
+            while end < len(lines) and lines[end][0] == target:
+                end += 1
+            _write_journal(target, "".join(line for _home, line in lines[start:end]))
+            start = end
 
 
 def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], home: str, program: str, host: str) -> None:
@@ -633,6 +703,7 @@ def _flush_live_at_exit() -> None:
         for index, item in enumerate(_live_pending):
             _live_pending[index] = item[:5] + (time.monotonic(),)
     _drain_live_pending(_LIVE_EXIT_BUDGET_S)
+    _flush_journal()
 
 
 atexit.register(_flush_live_at_exit)
@@ -641,7 +712,14 @@ atexit.register(_flush_live_at_exit)
 def _live_after_fork_in_child() -> None:
     """The parent's worker thread and its lock state do not exist in a child (VAN-492)."""
     global _live_lock, _live_worker, _live_wake, _live_pending, _live_pending_keys, _live_drain_lock
+    global _journal_buf, _journal_buf_lock, _journal_write_lock, _journal_wake, _journal_flusher
     _live_lock = threading.Lock()
+    # The parent writes its own buffered lines; the child starts empty.
+    _journal_buf = []
+    _journal_buf_lock = threading.Lock()
+    _journal_write_lock = threading.Lock()
+    _journal_wake = threading.Event()
+    _journal_flusher = None
     _live_drain_lock = threading.Lock()
     _live_wake = threading.Event()
     _live_worker = None
@@ -668,7 +746,7 @@ def _note_live(rec: dict[str, Any]) -> None:
             waiting = any(item[2] == home for item in _live_pending)
         if known:
             # Seen by this process already: no seen lock, no seen-file write.
-            _append_journal(home, _live_event(rec, program, host, False))
+            _buffer_journal(home, _live_event(rec, program, host, False))
             return
         os.makedirs(home, mode=0o700, exist_ok=True)
         lock = os.path.join(home, "seen.lock")

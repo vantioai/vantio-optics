@@ -271,3 +271,87 @@ test("8 processes sharing one home stay within 2x of 1 process per call", {
   }
   assert.ok(ratio <= 2, `8 processes: ${eight} µs/call, 1 process: ${one} µs/call`);
 });
+
+// Journal lines for known destinations are batched (VAN-584): every 250 ms,
+// at 64 lines, and at exit. `vantio export --follow` must still see every
+// call, in order per process, soon after the calls.
+test("export --follow sees every call, in order, within one flush interval", { timeout: 60000 }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "van584-follow-"));
+  const out = join(home, "out.jsonl");
+  const follow = spawn(process.execPath, [VANTIO, "export", "--follow", `--jsonl=${out}`], {
+    env: { PATH: process.env.PATH, HOME: home, VANTIO_HOME: home },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let followErr = "";
+  follow.stderr.on("data", (c) => (followErr += c));
+  const caller = `
+const features = require(process.env.FEATURES);
+const meta = { program: "agent.js", trace_id: "0xfollow", pid: process.pid };
+for (let i = 0; i < 21; i++) features.noteLiveCall({ hostname: "follow.example.test", method: "POST", path: "/v1/" + i }, meta, () => {});
+process.stdout.write("done\\n");
+setTimeout(() => {}, 4000); // stay alive: the exit flush must not be what writes the lines
+`;
+  try {
+    await new Promise((resolve) => {
+      const check = () => (followErr.includes("Following live events") ? resolve() : setTimeout(check, 20));
+      check();
+    });
+    const child = spawn(process.execPath, ["-e", caller], {
+      env: { PATH: process.env.PATH, HOME: home, VANTIO_HOME: home, FEATURES },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    await new Promise((resolve) => child.stdout.on("data", (c) => { if (String(c).includes("done")) resolve(); }));
+    const t0 = Date.now();
+    const journal = join(home, "live.jsonl");
+    const lineCount = () => {
+      try { return readFileSync(journal, "utf8").trim().split("\n").length; } catch { return 0; }
+    };
+    while (lineCount() < 21 && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
+    const journalMs = Date.now() - t0;
+    assert.equal(lineCount(), 21);
+    // 250 ms flush interval plus scheduling slack on a loaded host.
+    assert.ok(journalMs < 750, `the journal took ${journalMs} ms`);
+    const read = () => {
+      try { return readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
+    };
+    while (read().length < 21 && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
+    const events = read();
+    assert.deepEqual(events.map((e) => e.path), Array.from({ length: 21 }, (_v, i) => `/v1/${i}`));
+    assert.equal(events[0].kind, "new_destination");
+    child.kill("SIGKILL");
+  } finally {
+    follow.kill("SIGINT");
+    await new Promise((resolve) => follow.on("close", resolve));
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("8 processes sharing one home lose no journal line and keep each process's order", { timeout: 60000 }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "van584-lines-"));
+  // Bursts and pauses, so lines leave by the 64-line trigger, the timer and the exit flush.
+  const writer = `
+const features = require(process.env.FEATURES);
+const meta = { program: "agent.js", trace_id: "0xlines", pid: process.pid };
+let i = 0;
+function burst() {
+  const n = 1 + Math.floor(Math.random() * 90);
+  for (let k = 0; k < n && i < 200; k++, i++) {
+    features.noteLiveCall({ hostname: "lines.example.test", method: "POST", path: "/" + process.env.TAG + "/" + i }, meta, () => {});
+  }
+  if (i < 200) setTimeout(burst, Math.floor(Math.random() * 300));
+}
+burst();
+`;
+  try {
+    const runs = await Promise.all(Array.from({ length: 8 }, (_v, n) => runNode(["-e", writer], { VANTIO_HOME: home, FEATURES, TAG: `p${n}` })));
+    for (const r of runs) assert.equal(r.code, 0, r.stderr);
+    const lines = readFileSync(join(home, "live.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines.length, 8 * 200);
+    for (let n = 0; n < 8; n++) {
+      const mine = lines.filter((e) => e.path.startsWith(`/p${n}/`)).map((e) => Number(e.path.split("/")[2]));
+      assert.deepEqual(mine, Array.from({ length: 200 }, (_v, i) => i), `process p${n} order`);
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

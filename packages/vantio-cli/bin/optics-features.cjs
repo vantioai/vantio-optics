@@ -2232,7 +2232,7 @@ const liveState = {
   retryTimer: null,
   retryAttempt: 0,
   journal: [], // { path, line } not yet appended to live.jsonl
-  journalScheduled: false,
+  journalTimer: null,
   journalWriting: false,
   exitHooked: false,
 };
@@ -2281,6 +2281,10 @@ function liveEvent(observation, alert, authority) {
 }
 
 function flushLiveJournalSync() {
+  if (liveState.journalTimer) {
+    clearTimeout(liveState.journalTimer);
+    liveState.journalTimer = null;
+  }
   while (liveState.journal.length) {
     const path = liveState.journal[0].path;
     let count = 0;
@@ -2295,8 +2299,17 @@ function flushLiveJournalSync() {
   }
 }
 
+// Journal lines for known destinations are batched (VAN-584): flushed by an
+// unref'd timer every LIVE_JOURNAL_FLUSH_MS, at once when LIVE_JOURNAL_BATCH
+// lines wait, and synchronously at exit. One async append is in flight at most.
+const LIVE_JOURNAL_FLUSH_MS = 250;
+const LIVE_JOURNAL_BATCH = 64;
+
 function writeLiveJournalBatch() {
-  liveState.journalScheduled = false;
+  if (liveState.journalTimer) {
+    clearTimeout(liveState.journalTimer);
+    liveState.journalTimer = null;
+  }
   if (liveState.journalWriting || !liveState.journal.length) return;
   const path = liveState.journal[0].path;
   let count = 0;
@@ -2305,20 +2318,26 @@ function writeLiveJournalBatch() {
   liveState.journalWriting = true;
   appendFile(path, batch.map((item) => item.line).join(""), { mode: 0o600 }, () => {
     liveState.journalWriting = false;
-    if (liveState.journal.length && !liveState.journalScheduled) {
-      liveState.journalScheduled = true;
-      setImmediate(writeLiveJournalBatch);
-    }
+    if (liveState.journal.length) scheduleLiveJournal();
   });
 }
 
-// Known destinations: the journal line is appended asynchronously, in batches.
+function scheduleLiveJournal() {
+  if (liveState.journalWriting) return; // the append in flight reschedules
+  if (liveState.journal.length >= LIVE_JOURNAL_BATCH) {
+    if (liveState.journalTimer) clearTimeout(liveState.journalTimer);
+    liveState.journalTimer = setTimeout(writeLiveJournalBatch, 0);
+  } else if (!liveState.journalTimer) {
+    liveState.journalTimer = setTimeout(writeLiveJournalBatch, LIVE_JOURNAL_FLUSH_MS);
+  } else {
+    return;
+  }
+  if (liveState.journalTimer.unref) liveState.journalTimer.unref();
+}
+
 function queueLiveJournal(path, event) {
   liveState.journal.push({ path, line: `${JSON.stringify(event)}\n` });
-  if (!liveState.journalScheduled && !liveState.journalWriting) {
-    liveState.journalScheduled = true;
-    setImmediate(writeLiveJournalBatch);
-  }
+  scheduleLiveJournal();
 }
 
 // Caller holds the seen lock. Reads the files, writes seen-destinations.json
@@ -2343,9 +2362,14 @@ function recordFirstSighting(observation, cacheKey) {
   const authority = alert ? alert.authority : authorityFor(observation, allow.allowlist);
   liveState.known.set(cacheKey, authority);
   const event = liveEvent(observation, alert, authority);
+  const path = liveJournalPath();
+  if (liveState.journalWriting) {
+    // A batch is being appended: queue behind it, so the journal keeps call order.
+    queueLiveJournal(path, event);
+    return event;
+  }
   // Earlier queued lines go first, so the journal keeps call order.
   flushLiveJournalSync();
-  const path = liveJournalPath();
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   appendFileSync(path, `${JSON.stringify(event)}\n`, { mode: 0o600 });
   return event;

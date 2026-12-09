@@ -77,6 +77,7 @@ class LiveSeenCacheTest(unittest.TestCase):
             self.assertIn(f"mkdir {os.path.join(self.home, 'seen.lock')}", calls)
             self.assertIn(f"replace {self.seen}", calls)
             self.assertIn("New destination", err.getvalue())
+        obs._flush_journal()
         lines = [json.loads(line) for line in Path(self.home, "live.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(lines), 52)
         self.assertEqual([e["flag"] for e in lines].count("new_destination"), 2)
@@ -135,6 +136,79 @@ class LiveSeenCacheTest(unittest.TestCase):
         missing = [f"{t}{i}" for t in ("a", "b") for i in range(150) if f"{t}{i}.example.test" not in hosts]
         self.assertEqual(missing, [])
         self.assertEqual([p for p in os.listdir(self.home) if p.endswith(".tmp")], [])
+
+
+class LiveJournalBatchTest(unittest.TestCase):
+    """Journal lines for known destinations are buffered and written by a
+    background thread every 0.25 s, at 64 lines, and at exit (VAN-584)."""
+
+    def setUp(self) -> None:
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.journal = Path(self.home, "live.jsonl")
+
+    def _lines(self) -> list[dict]:
+        try:
+            return [json.loads(line) for line in self.journal.read_text(encoding="utf-8").splitlines()]
+        except FileNotFoundError:
+            return []
+
+    def test_known_lines_are_written_off_the_caller_thread_within_one_interval(self) -> None:
+        previous = os.environ.get("VANTIO_HOME")
+        os.environ["VANTIO_HOME"] = self.home
+        try:
+            writers: list[str] = []
+            real = obs._write_journal
+
+            def spy(home: str, text: str) -> None:
+                writers.append(threading.current_thread().name)
+                real(home, text)
+
+            with mock.patch.object(obs, "_write_journal", spy), mock.patch("sys.stderr", new=io.StringIO()):
+                obs._note_live({"hostname": "batch.example.test", "path": "/0", "ts": "2026-12-08T10:00:00+00:00"})
+                writers.clear()
+                caller = threading.current_thread().name
+                for i in range(1, 21):
+                    obs._note_live({"hostname": "batch.example.test", "path": f"/{i}", "ts": "2026-12-08T10:00:00+00:00"})
+                self.assertEqual(writers, [], "a known call wrote the journal in the caller's thread")
+                t0 = time.monotonic()
+                self.assertTrue(_wait_for(lambda: len(self._lines()) == 21, timeout=3.0))
+                elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 0.75, f"the journal took {elapsed:.3f}s")
+            self.assertNotIn(caller, writers)
+            self.assertEqual([e["path"] for e in self._lines()], [f"/{i}" for i in range(21)])
+        finally:
+            if previous is None:
+                os.environ.pop("VANTIO_HOME", None)
+            else:
+                os.environ["VANTIO_HOME"] = previous
+
+    def test_8_processes_lose_no_line_and_keep_each_order(self) -> None:
+        script = (
+            "import io, random, sys, time\n"
+            f"sys.path.insert(0, {_PKG!r})\n"
+            "from vantio import _http_observe as obs\n"
+            "sys.stderr = io.StringIO()\n"
+            "tag = sys.argv[1]\n"
+            "i = 0\n"
+            "while i < 200:\n"
+            "    for _ in range(random.randint(1, 90)):\n"
+            "        if i >= 200:\n"
+            "            break\n"
+            "        obs._note_live({'hostname': 'lines.example.test', 'path': f'/{tag}/{i}', 'ts': '2026-12-08T10:00:00+00:00'})\n"
+            "        i += 1\n"
+            "    time.sleep(random.random() * 0.3)\n"
+        )
+        env = dict(os.environ, VANTIO_HOME=self.home)
+        procs = [subprocess.Popen([sys.executable, "-c", script, f"p{n}"], env=env) for n in range(8)]
+        for p in procs:
+            p.wait(timeout=60)
+        self.assertEqual([p.returncode for p in procs], [0] * 8)
+        lines = self._lines()
+        self.assertEqual(len(lines), 8 * 200)
+        for n in range(8):
+            mine = [int(e["path"].split("/")[2]) for e in lines if e["path"].startswith(f"/p{n}/")]
+            self.assertEqual(mine, list(range(200)), f"process p{n} order")
 
 
 _BENCH_CHILD = """
