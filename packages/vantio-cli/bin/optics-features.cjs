@@ -38,6 +38,23 @@ const EXPORT_SCHEMA = "vantio.optics.export.v1";
 const ALERT_SCHEMA = "vantio.optics.new_destination.v1";
 const LIVE_SCHEMA = "vantio.optics.live.v1";
 const LIVE_BUFFER_MAX = 1000;
+// live.jsonl is renamed to live.jsonl.1 once it reaches this size (VAN-590).
+// VANTIO_LIVE_JOURNAL_MAX_BYTES changes it. One older file is kept.
+const LIVE_JOURNAL_MAX_BYTES_DEFAULT = 64 * 1024 * 1024;
+const LIVE_JOURNAL_MAX_BYTES_MIN = 4096;
+
+// VAN-516 (#58): a demo run is not real history. It is known by the program
+// name `vantio demo` writes and by its one demo host. `demo: true` alone does
+// not count: a local writer can set that flag on a real run. This is the rule
+// from #58; coverage, destinations and export use it too (VAN-590).
+const DEMO_PROGRAM = "vantio-demo";
+const DEMO_HOST = "optics-demo.invalid";
+
+function isDemoRun(log) {
+  if (!log || typeof log !== "object") return false;
+  if (log.program !== DEMO_PROGRAM || !Array.isArray(log.calls) || log.calls.length === 0) return false;
+  return log.calls.every((c) => c && c.hostname === DEMO_HOST);
+}
 
 const SINCE_VALUES = new Set(["all", "24h", "7d", "30d"]);
 const ALLOWLIST_KEYS = new Set(["schema", "destinations", "mcp_tools", "alert_on_allowlist"]);
@@ -93,6 +110,7 @@ Options:
   --since=all|24h|7d|30d   Window (default: all)
   --allowlist=<file>       Allowlist JSON. Default: ~/.vantio/allowlist.json when that file exists
   --json                   Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
+  --include-demo           Also read runs written by vantio demo (left out by default)
   -h, --help               Show this help
 
 Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
@@ -128,6 +146,7 @@ Options:
   --allowlist=<file>       Allowlist JSON. Default: ~/.vantio/allowlist.json when that file exists
   --dry-run                Print flags and do not write the seen-destination file
   --json                   Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
+  --include-demo           Also read runs written by vantio demo (left out by default)
   -h, --help               Show this help
 
 Exit status: 0 completed, including no new destination. 1 bad arguments, or a file that exists but cannot be read or parsed.
@@ -173,6 +192,7 @@ Options:
   --allowlist=<file>       Same allowlist as vantio coverage and vantio destinations
   --dry-run                Build the batch and do not connect or write
   --json                   Unstable JSON summary on stdout
+  --include-demo           Also send runs written by vantio demo (left out by default)
   -h, --help               Show this help
 
 --json cannot be combined with --jsonl=- or --syslog=-.
@@ -1123,6 +1143,29 @@ function runRecordIntervalMs(rawValue) {
   return Math.min(RUN_RECORD_INTERVAL_MAX_MS, Math.max(RUN_RECORD_INTERVAL_MIN_MS, value));
 }
 
+// VANTIO_RUN_RECORD_MAX_CALLS: the most calls one run record lists (VAN-590).
+// Default 100000. ASCII digits, at least 1. Anything else gives the default.
+// Past the limit the record keeps counting calls, bytes and hosts in its
+// summary, sets truncated: true, and lists no more calls. The Python SDK uses
+// the same rule.
+const RUN_RECORD_MAX_CALLS_DEFAULT = 100000;
+
+function runRecordMaxCalls(rawValue) {
+  const raw = rawValue === undefined ? process.env.VANTIO_RUN_RECORD_MAX_CALLS : rawValue;
+  const text = raw == null ? "" : String(raw).trim();
+  if (!/^[0-9]+$/.test(text)) return RUN_RECORD_MAX_CALLS_DEFAULT;
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value < 1) return RUN_RECORD_MAX_CALLS_DEFAULT;
+  return value;
+}
+
+// A running record that has not changed is not rewritten on every tick. It is
+// rewritten after this long, so its generated_at stays inside the grace that
+// runStateOf allows and the run is not read as unfinished.
+function runRecordHeartbeatMs(interval) {
+  return Math.max(RUN_RECORD_GRACE_MIN_MS, interval * 3) / 2;
+}
+
 // "finished": no run_state marker (or the word "finished"). "running": marked
 // and updated recently. "unfinished": marked, but no update for 3 intervals (at
 // least 15 seconds). The program may have crashed or been killed. The last
@@ -1675,7 +1718,7 @@ function alertsInWindow(alerts, cutoff) {
   return alerts.filter((alert) => inWindow(alert.first_connection, cutoff));
 }
 
-function loadBundle(since, explicitAllowlist, now) {
+function loadBundle(since, explicitAllowlist, now, includeDemo = false) {
   const window = cutoffFromSince(since, now);
   if (window.error) return { error: window.error };
   const allow = loadAllowlist(explicitAllowlist);
@@ -1683,6 +1726,14 @@ function loadBundle(since, explicitAllowlist, now) {
   const roots = dataRoots(process.env);
   const logs = listRunLogs(roots);
   if (logs.error) return { error: logs.error };
+  // VAN-590: demo runs are left out of coverage, destinations and export,
+  // the same as discover and search (#58), unless --include-demo is given.
+  let demoRunsSkipped = 0;
+  if (!includeDemo) {
+    const real = logs.logs.filter((log) => !isDemoRun(log));
+    demoRunsSkipped = logs.logs.length - real.length;
+    logs.logs = real;
+  }
   const mcp = listMcpRecords(roots);
   if (mcp.error) return { error: mcp.error };
   const localHost = osHostname();
@@ -1708,7 +1759,12 @@ function loadBundle(since, explicitAllowlist, now) {
     platform: osPlatform(),
     machineId: readMachineId(),
     since,
+    demoRunsSkipped,
   };
+}
+
+function demoSkippedLine(count) {
+  return count > 0 ? `Left out ${count} demo run(s) from vantio demo. Show them with --include-demo.\n` : "";
 }
 
 function coverageCommand(args) {
@@ -1718,6 +1774,7 @@ function coverageCommand(args) {
       since: { type: "string", default: "all" },
       allowlist: { type: "string" },
       json: { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1726,7 +1783,7 @@ function coverageCommand(args) {
     process.stdout.write(COVERAGE_HELP);
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now());
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), values["include-demo"]);
   if (bundle.error) fail("coverage", bundle.error);
   const proc = procGapsForCoverage(bundle);
   const coverage = buildCoverage({
@@ -1744,10 +1801,12 @@ function coverageCommand(args) {
     procNote: proc.readable ? null : { id: "proc_unreadable", summary: proc.reason },
   });
   if (values.json) {
-    process.stdout.write(`${JSON.stringify(withSchema(Object.assign({ command: "coverage" }, coverage)), null, 2)}\n`);
+    const report = Object.assign({ command: "coverage" }, coverage, { demo_runs_skipped: bundle.demoRunsSkipped });
+    process.stdout.write(`${JSON.stringify(withSchema(report), null, 2)}\n`);
     return;
   }
   process.stdout.write(formatCoverageText(coverage));
+  process.stdout.write(demoSkippedLine(bundle.demoRunsSkipped));
 }
 
 function seenPath() {
@@ -1769,6 +1828,7 @@ function destinationsCommand(args) {
       allowlist: { type: "string" },
       "dry-run": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1777,7 +1837,7 @@ function destinationsCommand(args) {
     process.stdout.write(DESTINATIONS_HELP);
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now());
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), values["include-demo"]);
   if (bundle.error) fail("destinations", bundle.error);
   const path = seenPath();
   const seen = loadSeen();
@@ -1796,12 +1856,14 @@ function destinationsCommand(args) {
     schema: ALERT_SCHEMA,
     dry_run: values["dry-run"] === true,
     alerts: evaluated.alerts,
+    demo_runs_skipped: bundle.demoRunsSkipped,
   });
   if (values.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     return;
   }
   process.stdout.write(formatDestinationText(evaluated.alerts));
+  process.stdout.write(demoSkippedLine(bundle.demoRunsSkipped));
 }
 
 function validateWebhookToken(token) {
@@ -1832,6 +1894,7 @@ async function exportCommand(args) {
       follow: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1862,7 +1925,7 @@ async function exportCommand(args) {
     await runFollowExport(sinks);
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now());
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), values["include-demo"]);
   if (bundle.error) fail("export", bundle.error);
   const path = seenPath();
   const seen = loadSeen();
@@ -1884,6 +1947,7 @@ async function exportCommand(args) {
       alerts: evaluated.alerts.length,
       sinks: sinksRequested,
       delivered: false,
+      demo_runs_skipped: bundle.demoRunsSkipped,
     });
     if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     else if (events.length === 0) process.stdout.write("No events.\n");
@@ -1912,6 +1976,7 @@ async function exportCommand(args) {
     alerts: evaluated.alerts.length,
     sinks: delivered,
     delivered: true,
+    demo_runs_skipped: bundle.demoRunsSkipped,
   });
   if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   else process.stdout.write(`Exported ${events.length} event(s) to ${delivered.join(", ")}.\n`);
@@ -1948,6 +2013,7 @@ function recordWrappedRun(input) {
     if (loaded.json && loaded.json.vantio_run_log === "1") existing = loaded.json;
   }
   const calls = existing && Array.isArray(existing.calls) ? existing.calls.map((call) => ({ ...call })) : [];
+  const listedBefore = calls.length;
   const seenDest = new Set(calls.map((call) => normalizeHost(call.hostname)).filter(Boolean));
   const byPid = new Map();
   for (const proc of input.processes || []) {
@@ -2002,7 +2068,22 @@ function recordWrappedRun(input) {
       program: cleanToken(proc.program, 256) || "unknown",
     });
   }
-  const hosts = [...seenDest];
+  // VAN-590: a truncated record lists only some of its calls. Its summary
+  // already counts the rest, so the calls added here are added to it.
+  const prior = existing && existing.truncated === true && existing.summary
+    && Number.isInteger(existing.summary.total_calls) && Number.isInteger(existing.summary.calls_without_host)
+    ? existing.summary
+    : null;
+  const added = calls.slice(listedBefore);
+  const countedNow = prior
+    ? prior.total_calls + countedCalls(added).length
+    : countedCalls(calls).length;
+  const noHostNow = prior
+    ? prior.calls_without_host + (added.length - countedCalls(added).length)
+    : calls.length - countedCalls(calls).length;
+  const hosts = prior && Array.isArray(prior.hosts)
+    ? [...new Set([...prior.hosts, ...seenDest])]
+    : [...seenDest];
   const log = Object.assign({}, existing || {}, {
     vantio_run_log: "1",
     schema_version: existing && existing.schema_version ? existing.schema_version : 2,
@@ -2021,8 +2102,8 @@ function recordWrappedRun(input) {
     // The same counting rule as the runtime that wrote the file (VAN-394): a
     // call with no known host is left out of the count and counted apart.
     summary: Object.assign({}, existing && existing.summary, {
-      total_calls: countedCalls(calls).length,
-      calls_without_host: calls.length - countedCalls(calls).length,
+      total_calls: countedNow,
+      calls_without_host: noHostNow,
       hosts,
     }),
     socket_observation: "read_only_proc",
@@ -2096,6 +2177,29 @@ function formatLiveAlert(event) {
 
 function liveJournalPath() {
   return join(primaryHome(), "live.jsonl");
+}
+
+// VANTIO_LIVE_JOURNAL_MAX_BYTES: ASCII digits, at least 4096. Anything else
+// gives the default (64 MiB). The Python SDK uses the same rule.
+function liveJournalMaxBytes(value) {
+  const raw = String(value == null ? process.env.VANTIO_LIVE_JOURNAL_MAX_BYTES || "" : value).trim();
+  if (!/^[0-9]+$/.test(raw)) return LIVE_JOURNAL_MAX_BYTES_DEFAULT;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n)) return LIVE_JOURNAL_MAX_BYTES_DEFAULT;
+  return Math.max(LIVE_JOURNAL_MAX_BYTES_MIN, n);
+}
+
+// Called under the seen lock, so two writers never rotate at once. A full
+// journal becomes live.jsonl.1 (replacing an older one) and a new one starts.
+function rotateLiveJournal(path) {
+  let size;
+  try {
+    size = statSync(path).size;
+  } catch {
+    return;
+  }
+  if (size < liveJournalMaxBytes()) return;
+  renameSync(path, `${path}.1`);
 }
 
 // The lock is held only while seen-destinations.json is rewritten, which takes
@@ -2213,6 +2317,7 @@ function noteLiveCall(call, meta) {
     };
     const path = liveJournalPath();
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    rotateLiveJournal(path);
     appendFileSync(path, `${JSON.stringify(event)}\n`, { mode: 0o600 });
     return event;
   });
@@ -2310,40 +2415,68 @@ function liveToExportEvent(event) {
   };
 }
 
-function readLiveChunk(path, offset) {
-  if (!existsSync(path)) return { events: [], offset, error: null };
-  let size = offset;
+// Reads the complete lines after `offset` (a byte offset) and returns the new
+// byte offset. The file is split on the newline byte, not on decoded text, so
+// a line with non-ASCII text moves the offset by its UTF-8 length (VAN-590).
+// A partial last line is left for the next read.
+//
+// `ino` is the file id from the last read. When live.jsonl was renamed to
+// live.jsonl.1 since then, the rest of the old file is read first, then the
+// new file from its start.
+function readLiveChunk(path, offset, ino) {
+  if (!existsSync(path)) return { events: [], offset, ino, error: null };
+  let info;
   try {
-    size = statSync(path).size;
+    info = statSync(path);
   } catch (err) {
-    return { events: [], offset, error: err };
+    return { events: [], offset, ino, error: err };
   }
+  const events = [];
+  if (ino != null && info.ino !== ino) {
+    const older = `${path}.1`;
+    try {
+      const old = statSync(older);
+      if (old.ino === ino && old.size > offset) readLiveLines(older, offset, old.size, events);
+    } catch { /* no older file: nothing left to read from it */ }
+    offset = 0;
+  }
+  const size = info.size;
   if (size < offset) offset = 0;
-  if (size === offset) return { events: [], offset, error: null };
-  let text = "";
+  if (size === offset) return { events, offset, ino: info.ino, error: null };
+  let consumed;
+  try {
+    consumed = readLiveLines(path, offset, size, events);
+  } catch (err) {
+    return { events, offset, ino: info.ino, error: err };
+  }
+  return { events, offset: offset + consumed, ino: info.ino, error: null };
+}
+
+// Appends the parsed lines of path[start, end) to `events`. Returns the bytes
+// consumed: up to and including the last newline byte.
+function readLiveLines(path, start, end, events) {
+  const length = end - start;
+  const buf = Buffer.alloc(length);
   let fd;
+  let got = 0;
   try {
     fd = openSync(path, "r");
-    const length = size - offset;
-    const buf = Buffer.alloc(length);
-    readSync(fd, buf, 0, length, offset);
-    text = buf.toString("utf8");
-  } catch (err) {
-    return { events: [], offset, error: err };
+    while (got < length) {
+      const n = readSync(fd, buf, got, length - got, start + got);
+      if (n === 0) break;
+      got += n;
+    }
   } finally {
     if (fd != null) {
       try { closeSync(fd); } catch { /* already closed */ }
     }
   }
-  const events = [];
-  let rest = text;
-  let newline = rest.indexOf("\n");
   let consumed = 0;
-  while (newline >= 0) {
-    const line = rest.slice(0, newline).trim();
-    consumed += newline + 1;
-    rest = rest.slice(newline + 1);
-    newline = rest.indexOf("\n");
+  let newline = buf.indexOf(0x0a, 0);
+  while (newline >= 0 && newline < got) {
+    const line = buf.toString("utf8", consumed, newline).trim();
+    consumed = newline + 1;
+    newline = buf.indexOf(0x0a, consumed);
     if (!line) continue;
     try {
       events.push(JSON.parse(line));
@@ -2351,21 +2484,23 @@ function readLiveChunk(path, offset) {
       events.push({ error: err, raw: line.slice(0, 80) });
     }
   }
-  return { events, offset: offset + consumed, error: null };
+  return consumed;
 }
 
 function watchLiveJournal(onEvent) {
   const path = liveJournalPath();
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   let offset = 0;
+  let ino;
   try {
-    if (existsSync(path)) offset = statSync(path).size;
+    if (existsSync(path)) ({ size: offset, ino } = statSync(path));
   } catch {
     offset = 0;
   }
   const timer = setInterval(() => {
-    const chunk = readLiveChunk(path, offset);
+    const chunk = readLiveChunk(path, offset, ino);
     offset = chunk.offset;
+    ino = chunk.ino;
     if (chunk.error) {
       onEvent({ error: chunk.error });
       return;
@@ -2378,8 +2513,9 @@ function watchLiveJournal(onEvent) {
 async function stepFollowExport(state) {
   if (state.pending.length === 0) state.pending = state.buffer.drain(100);
   if (state.pending.length === 0) {
-    const chunk = readLiveChunk(state.path, state.offset);
+    const chunk = readLiveChunk(state.path, state.offset, state.ino);
     state.offset = chunk.offset;
+    state.ino = chunk.ino;
     state.readError = chunk.error || null;
     if (!chunk.error) {
       for (const event of chunk.events) {
@@ -2414,15 +2550,17 @@ async function runFollowExport(sinks) {
   };
   const token = sinks.webhook ? webhookToken() : "";
   let offset = 0;
+  let ino;
   const path = liveJournalPath();
   try {
-    if (existsSync(path)) offset = statSync(path).size;
+    if (existsSync(path)) ({ size: offset, ino } = statSync(path));
   } catch {
     offset = 0;
   }
   const state = {
     path,
     offset,
+    ino,
     buffer,
     pending: [],
     attempt: 0,
@@ -2501,6 +2639,8 @@ module.exports = {
   formatJsonLines,
   formatLiveAlert,
   formatSyslogLines,
+  isDemoRun,
+  liveJournalMaxBytes,
   liveJournalPath,
   localClock,
   noteLiveCall,
@@ -2511,10 +2651,14 @@ module.exports = {
   programLabelFromArgv,
   publicExportEvent,
   procGapsForCoverage,
+  readLiveChunk,
   recordWrappedRun,
   RUN_RECORD_INTERVAL_DEFAULT_MS,
+  RUN_RECORD_MAX_CALLS_DEFAULT,
   describeRunState,
+  runRecordHeartbeatMs,
   runRecordIntervalMs,
+  runRecordMaxCalls,
   runStateOf,
   stepFollowExport,
   writeRunFileAtomic,
