@@ -11,6 +11,7 @@ import warnings
 from pathlib import Path
 
 from vantio import fetch_policy, get_current_trace_id, redact_pii, report_anomaly, shield
+from vantio._http_observe import _vantio_home
 from vantio.sdk import VantioContext, _normalize_policy
 
 from .mock_server import MockServer
@@ -286,6 +287,23 @@ class ObservationalSdkTests(unittest.TestCase):
         self.assertEqual(result.text, raw)
         self.assertEqual(result.redactions, [])
         self.assertNotIn("VANTIO_REDACTED", result.text)
+
+
+class VantioHomeTests(unittest.TestCase):
+    def test_blank_vantio_home_is_unset(self) -> None:
+        previous = os.environ.get("VANTIO_HOME")
+        try:
+            os.environ["VANTIO_HOME"] = "   "
+            self.assertEqual(_vantio_home(), os.path.join(os.path.expanduser("~"), ".vantio"))
+            os.environ["VANTIO_HOME"] = "  /tmp/vantio-home  "
+            self.assertEqual(_vantio_home(), "/tmp/vantio-home")
+            os.environ["VANTIO_HOME"] = ""
+            self.assertEqual(_vantio_home(), os.path.join(os.path.expanduser("~"), ".vantio"))
+        finally:
+            if previous is None:
+                os.environ.pop("VANTIO_HOME", None)
+            else:
+                os.environ["VANTIO_HOME"] = previous
 
 
 if __name__ == "__main__":

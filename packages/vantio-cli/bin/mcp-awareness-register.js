@@ -78,7 +78,8 @@ function loadPolicy() {
 }
 
 function openLog() {
-  const root = process.env.VANTIO_HOME || join(homedir(), ".vantio");
+  // Same rule as the run-log readers: a blank VANTIO_HOME is unset.
+  const root = (process.env.VANTIO_HOME || "").trim() || join(homedir(), ".vantio");
   const file = join(root, "mcp-observations.jsonl");
   return function writeLog(record) {
     try {
