@@ -11,7 +11,8 @@
  *                       underscore or nothing between the words.
  *   shadow-ai-discover  "Shadow AI Discover" in any case and spacing.
  *   enforce-product     "Enforce" as a product or tier name: "Observe, Enforce",
- *                       "Enforce and Control", "(Enforce)", "Enforce tier".
+ *                       "Enforce and Control", "(Enforce)", "Enforce tier",
+ *                       or the quoted value "Enforce" (for example a plane).
  *                       Capital E only, so the --mcp-enforce flag, the
  *                       "enforce" policy mode and code comments about that
  *                       mode do not match.
@@ -41,7 +42,7 @@ export const PATTERNS = [
   ["shadow-ai-discover", /shadow[\s_-]*ai[\s_-]*discover/i],
   [
     "enforce-product",
-    /Observe,?\s+Enforce\b|\bEnforce,?\s+(?:and|&|\+)\s+Control\b|\(Enforce\)|\bEnforce\s+(?:tier|plane|product|SKU|function set)\b/,
+    /Observe,?\s+(?:\+\s+)?Enforce\b|\bEnforce,?\s+(?:and|&|\+)\s+Control\b|\(Enforce\)|\bEnforce\s+(?:tier|plane|product|SKU|function set)\b|["'`]Enforce["'`]/,
   ],
 ];
 

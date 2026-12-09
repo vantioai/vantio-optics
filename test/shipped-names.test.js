@@ -45,6 +45,18 @@ test("the Python SDK docstrings no longer name the retired loop", () => {
   }
 });
 
+test("mutation: restoring the old Python SDK docstring fails", (t) => {
+  const root = fixture(t);
+  const rel = "packages/vantio-agent-sdk-py/vantio/__init__.py";
+  const file = path.join(root, rel);
+  const lines = fs.readFileSync(file, "utf8").split("\n");
+  lines[1] = `Vantio Optics Python SDK — ${SIGHT} observe via shield().`;
+  fs.writeFileSync(file, lines.join("\n"));
+  const { code, text } = report(checkShippedNames(root));
+  assert.equal(code, 1, text);
+  assert.match(text, new RegExp(`FAIL ${rel}:2: sight-loop`));
+});
+
 for (const word of [SIGHT, "sight-loop", "SIGHT_LOOP", "sightloop"]) {
   test(`the loop name fails in a clean file: ${word}`, (t) => {
     const root = fixture(t);
@@ -70,6 +82,8 @@ for (const phrase of [
   "Phantom Engine covers both Enforce and Control.",
   "| Block by hostname | Phantom Engine (Enforce) |",
   "Upgrade to the Enforce tier.",
+  'plane: "Observe + Enforce + Control",',
+  'plane: "Enforce",',
 ]) {
   test(`Enforce as a product name fails: ${phrase}`, (t) => {
     const root = fixture(t);
