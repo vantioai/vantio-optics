@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { classifyRunRecord, isReadable, skippedLine } from "./run-record.js";
 
 export function runsDir(root = process.env.VANTIO_HOME || join(homedir(), ".vantio")) {
   return join(root, "runs");
@@ -23,21 +24,33 @@ export function runStateOf(log, nowMs = Date.now()) {
   return Math.max(0, nowMs - stamp) <= Math.max(15000, interval * 3) ? "running" : "unfinished";
 }
 
+// A run record that does not match its schema, or is from a newer schema, is
+// left out with one stderr line, and counted in `entries.skipped_records`
+// (VAN-593). stderr is not the MCP channel: stdout carries the protocol.
 export function listRunLogs(dir = runsDir()) {
   let names;
   try {
     names = readdirSync(dir).filter((n) => n.endsWith(".json"));
   } catch {
-    return [];
+    const none = [];
+    none.skipped_records = 0;
+    return none;
   }
 
   const entries = [];
+  let skipped = 0;
   for (const name of names) {
     const path = join(dir, name);
     try {
       const raw = readFileSync(path, "utf8");
       const log = JSON.parse(raw);
-      if (log?.vantio_run_log !== "1") continue;
+      const kind = classifyRunRecord(log);
+      if (kind.kind === "other") continue;
+      if (!isReadable(kind)) {
+        skipped += 1;
+        process.stderr.write(skippedLine(path, kind));
+        continue;
+      }
       const st = statSync(path);
       const calls = logCountedCalls(log);
       const summary = log.summary || {};
@@ -63,6 +76,7 @@ export function listRunLogs(dir = runsDir()) {
   }
 
   entries.sort((a, b) => (b.mtime_ms || 0) - (a.mtime_ms || 0));
+  entries.skipped_records = skipped;
   return entries;
 }
 

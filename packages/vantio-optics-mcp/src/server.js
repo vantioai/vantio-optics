@@ -40,12 +40,15 @@ export function createOpticsMcpServer() {
     },
     async ({ limit }) => {
       const n = limit ?? 20;
-      const runs = listRunLogs().slice(0, n).map(({ path, mtime_ms, ...rest }) => rest);
+      const all = listRunLogs();
+      const runs = all.slice(0, n).map(({ path, mtime_ms, ...rest }) => rest);
       return text({
         plane: "Observe",
         brand: "Vantio Optics",
         runs_dir: runsDir(),
         count: runs.length,
+        // Records left out because they do not match the run-record schema (VAN-593).
+        skipped_records: all.skipped_records || 0,
         runs,
         note: runs.length
           ? "Use optics_get_run or optics_prove with a trace_id."
