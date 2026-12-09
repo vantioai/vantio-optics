@@ -91,10 +91,12 @@ Your code doesn't change. Your agent runs normally. Observed calls are recorded 
 ```bash
 vantio run --summary node agent.js   # print a run summary on exit
 vantio run --json node agent.js      # unstable JSON run record on stdout
-vantio run --mcp-enforce node agent.js
 ```
 
-`vantio run` loads in-process MCP awareness for Node, and the same library for Python child-process stdio. The default is observe, and injection and rug-pull stay on log. `--mcp-enforce` withholds inside that process. `VANTIO_MCP_AWARENESS=off` does not load it. The path does not add a proxy process. Payload text is not stored. This is not Phantom Engine. Host attachment remains a later step.
+`vantio run` loads in-process MCP awareness for Node, and the same library for Python child-process stdio. It observes and records: every MCP frame is forwarded unchanged, and injection and rug-pull detection are findings in the record. `VANTIO_MCP_POLICY` may name a file of `approved` pins (tool-definition hashes); a changed tool definition is a rug-pull finding. Allow/deny rules in that file are ignored, with one stderr note. A server with no entry in the file is scanned the same way, and its records carry `"server_unlisted": true`. A frame that two readers could take differently is recorded as `WOULD_FLAG` (older records say `WOULD_BLOCK`; readers treat both the same). `VANTIO_MCP_AWARENESS=off` does not load it. The path does not add a proxy process. Payload text is not stored. This is not Phantom Engine.
+
+Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap).
+<!-- needs Kate: wording (VAN-583) -->
 
 **`--json`** on `run`, `demo`, `status`, `discover`, `prove`, `search`, `tail`, `diff`, `coverage`, `destinations`, and `export` prints `"schema_status": "unstable-pre-1.0"`. That shape may change without notice. Field mapping to OpenTelemetry GenAI terms is documented in [docs/optics-otel-mapping.md](../../docs/optics-otel-mapping.md). `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary OTLP/gRPC over HTTP/2. Optics does not start a collector.
 

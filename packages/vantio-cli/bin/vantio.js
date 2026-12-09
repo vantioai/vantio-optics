@@ -35,6 +35,10 @@ const {
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
 
+const MCP_ENFORCE_REMOVED =
+  "vantio run: --mcp-enforce was removed. Optics observes and records MCP traffic; it does not withhold frames.\n" +
+  "Control over what agents can reach is Phantom Engine (Roadmap).\n";
+
 const USAGE = `\
 Vantio Optics | Free Observability for AI Agents
 
@@ -56,7 +60,6 @@ Usage:
 Flags (run):
   --summary, -s   Print a run summary on exit.
   --json          Unstable JSON on stdout when the program exits.
-  --mcp-enforce   Opt in to in-process MCP withhold. Default is observe and log.
 
 --json output includes "schema_status": "unstable-pre-1.0" and may change without notice.
 
@@ -300,6 +303,25 @@ function parseArgsSafe(command, config) {
   }
 }
 
+// VAN-583: the operator file keeps only its `approved` pins. Allow/deny rules
+// are ignored; this reads the file only to say so once.
+const MCP_RULE_KEYS = ["default", "tools", "class_defaults", "argument_rules", "server_requests"];
+function mcpPolicyHasRules(file) {
+  if (!file) return false;
+  try {
+    const info = statSync(file);
+    if (!info.isFile() || info.size > 64 * 1024) return false;
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    const servers = parsed && typeof parsed === "object" && parsed.servers && typeof parsed.servers === "object" ? parsed.servers : {};
+    return Object.keys(servers).some((id) => {
+      const row = servers[id];
+      return Boolean(row && typeof row === "object" && MCP_RULE_KEYS.some((key) => Object.prototype.hasOwnProperty.call(row, key)));
+    });
+  } catch {
+    return false;
+  }
+}
+
 function runCommand(rest) {
   // Split at the first non-flag argument (the program name) so flags meant for
   // the child (e.g. node -e) are never consumed by vantio's own parser.
@@ -307,20 +329,26 @@ function runCommand(rest) {
   const ourArgs  = splitAt === -1 ? rest : rest.slice(0, splitAt);
   const progArgs = splitAt === -1 ? []   : rest.slice(splitAt);
 
+  // VAN-583: Optics observes only. The removed withhold flag is refused by
+  // name, before the parser, so it never reads as an unknown typo.
+  if (ourArgs.some((a) => a === "--mcp-enforce" || a.startsWith("--mcp-enforce="))) {
+    process.stderr.write(MCP_ENFORCE_REMOVED);
+    process.exit(2);
+  }
+
   const { values } = parseArgsSafe("run", {
     args: ourArgs,
     options: {
       audit:   { type: "boolean", short: "a", default: false },
       summary: { type: "boolean", short: "s", default: false },
       json:    { type: "boolean", default: false },
-      "mcp-enforce": { type: "boolean", default: false },
     },
     allowPositionals: false,
   });
 
   if (progArgs.length === 0) {
     process.stderr.write(
-      "vantio run: no program specified\n\nUsage: vantio run [--summary] [--json] [--mcp-enforce] <program> [...args]\n",
+      "vantio run: no program specified\n\nUsage: vantio run [--summary] [--json] <program> [...args]\n",
     );
     process.exit(1);
   }
@@ -345,7 +373,13 @@ function runCommand(rest) {
   // Python runtimes get sitecustomize.py on PYTHONPATH (needs vantio-agent-sdk).
   // That sitecustomize also loads MCP awareness.
   const awarenessOff = process.env.VANTIO_MCP_AWARENESS === "off" || process.env.VANTIO_MCP_AWARENESS === "0";
-  const mcpEnforce = values["mcp-enforce"] === true || process.env.VANTIO_MCP_MODE === "enforce";
+  // The removed withhold settings are read only to say once that they are
+  // ignored. MCP awareness observes and records; it forwards every frame.
+  const removedMcpSettings = [];
+  if (process.env.VANTIO_MCP_MODE === "enforce") removedMcpSettings.push("VANTIO_MCP_MODE=enforce");
+  if (process.env.VANTIO_MCP_INJECTION === "block") removedMcpSettings.push("VANTIO_MCP_INJECTION=block");
+  if (process.env.VANTIO_MCP_RUG_PULL === "block") removedMcpSettings.push("VANTIO_MCP_RUG_PULL=block");
+  const mcpRulesIgnored = mcpPolicyHasRules(process.env.VANTIO_MCP_POLICY);
   let extraNodeOptions = "";
   let extraPythonPath = "";
   const nodeRuntime = isNodeRuntime(program);
@@ -389,9 +423,10 @@ function runCommand(rest) {
     ...(values.json      ? { VANTIO_JSON:       "1" } : {}),
     ...(nodeRuntime || pythonRuntime ? {
       VANTIO_MCP_AWARENESS: awarenessOff ? "off" : "on",
-      VANTIO_MCP_MODE: !awarenessOff && mcpEnforce ? "enforce" : "observe",
-      VANTIO_MCP_INJECTION: process.env.VANTIO_MCP_INJECTION === "block" ? "block" : "log",
-      VANTIO_MCP_RUG_PULL: process.env.VANTIO_MCP_RUG_PULL === "block" ? "block" : "log",
+      VANTIO_MCP_MODE: "observe",
+      VANTIO_MCP_INJECTION: "log",
+      VANTIO_MCP_RUG_PULL: "log",
+      ...(mcpRulesIgnored ? { VANTIO_MCP_RULES_NOTED: "1" } : {}),
     } : {}),
     ...(extraNodeOptions ? { NODE_OPTIONS: mergedNodeOptions } : {}),
     ...(mergedPythonPath ? { PYTHONPATH: mergedPythonPath } : {}),
@@ -413,6 +448,16 @@ function runCommand(rest) {
   }
 
   process.stderr.write(`[ ∅ VANTIO ] run trace_id=${runTraceId}\n`);
+  if (mcpRulesIgnored && (nodeRuntime || pythonRuntime) && !awarenessOff) {
+    process.stderr.write(
+      "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. Rule-based control is Phantom Engine (Roadmap).\n",
+    );
+  }
+  if (removedMcpSettings.length && (nodeRuntime || pythonRuntime) && !awarenessOff) {
+    process.stderr.write(
+      `[ ∅ VANTIO ] ${removedMcpSettings.join(", ")}: block mode was removed. MCP findings are logged only and every frame is forwarded.\n`,
+    );
+  }
 
   const startedAt = new Date().toISOString();
   // Installed before the program starts: a signal that arrives right after
@@ -703,6 +748,7 @@ function generateHtmlReport(log) {
       <div class="metric"><div class="metric-value">${totalCalls.toLocaleString()}</div><div class="metric-label">Total calls</div></div>
       <div class="metric"><div class="metric-value">${totalBytes > 0 ? formatBytes(totalBytes) : "—"}</div><div class="metric-label">Total bytes</div></div>
       <div class="metric"><div class="metric-value">${hosts.length}</div><div class="metric-label">Unique hosts</div></div>
+      <div class="metric"><div class="metric-value">unknown</div><div class="metric-label">Cost (no token counts recorded)</div></div>
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.opticsStatus))}</div><div class="metric-label">Optics status</div></div>
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.applicationStatus))}</div><div class="metric-label">Application outcome</div></div>
     </div>
@@ -750,6 +796,8 @@ function proofJson(log) {
       total_bytes: log.summary?.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0),
       // Left out for a log written before option A.
       ...(hasNoHostField(log) ? { calls_without_host: calls.length - counted.length } : {}),
+      // No token counts are recorded, so the cost is unknown (VAN-583).
+      est_spend_usd: null,
       opticsStatus: rollup.opticsStatus,
       applicationStatus: rollup.applicationStatus,
     },
@@ -819,6 +867,7 @@ ${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration |
 | Total calls | **${totalCalls.toLocaleString()}** |
 | Total bytes | ${totalBytes > 0 ? totalBytes.toLocaleString() : "—"} |
 | Unique hosts | ${hosts.length} |
+| Cost | unknown (no token counts are recorded) |
 | Optics status | ${humanStatus(rollup.opticsStatus)} |
 | Application outcome | ${humanStatus(rollup.applicationStatus)} |
 

@@ -134,9 +134,8 @@ _policy: dict[str, Any] = {
     "allowed_hosts": [],
     "blocked_hosts": [],
 }
-_spent_usd = 0.0
-# Same estimator as interceptor.cjs (rough token→USD; not a billing meter).
-_USD_PER_BYTE = (5 / 1_000_000) / 4
+# Cost is unknown (VAN-583): no token counts are recorded, so no cost figure
+# is kept. A byte-based guess is not a cost.
 
 # HTTP orig calls mark this so inner socket.connect is not ingested twice.
 _http_owns_connect: ContextVar[bool] = ContextVar("vantio_http_owns_connect", default=False)
@@ -235,12 +234,10 @@ def _in_scope(hostname: str, port: Optional[str] = None) -> bool:
 
 
 def _reset_policy() -> None:
-    global _spent_usd
     _policy.update({
         "allowed_hosts": [],
         "blocked_hosts": [],
     })
-    _spent_usd = 0.0
 
 
 def _is_control_plane(hostname: str, path: str) -> bool:
@@ -706,18 +703,6 @@ def _dispatch_gate(
     return "send", body, [], True
 
 
-def _account_response_bytes(headers: Any) -> None:
-    global _spent_usd
-    if not headers:
-        return
-    try:
-        cl = headers.get("content-length") if hasattr(headers, "get") else None
-        if cl:
-            _spent_usd += int(cl) * _USD_PER_BYTE
-    except (TypeError, ValueError, AttributeError):
-        return
-
-
 def _urllib_method(url: Any, data: Any) -> str:
     """Return the method urllib will send for urlopen(url, data) or opener.open.
 
@@ -764,7 +749,6 @@ def _observe_urlopen(url, data=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, *ar
     t0 = time.time()
     try:
         resp = _http_orig(_orig_urlopen, url, data, timeout, *args, **kwargs)
-        _account_response_bytes(getattr(resp, "headers", None))
         if record_send:
             action = "OBSERVED"
             _record_http_response(
@@ -813,7 +797,6 @@ def _observe_opener_open(self, fullurl, data=None, timeout=socket._GLOBAL_DEFAUL
     t0 = time.time()
     try:
         resp = _http_orig(_orig_opener_open, self, fullurl, data, timeout)
-        _account_response_bytes(getattr(resp, "headers", None))
         if record_send:
             action = "OBSERVED"
             _record_http_response(
@@ -879,7 +862,6 @@ def _install_requests() -> None:
         scheme = "https" if str(getattr(request, "url", "")).startswith("https") else "http"
         try:
             resp = _http_orig(_orig_requests_send, self, request, **kwargs)
-            _account_response_bytes(getattr(resp, "headers", None))
             if record_send:
                 action = "OBSERVED"
                 _record_http_response(
@@ -956,7 +938,6 @@ def _install_httpx() -> None:
         scheme = "https" if str(request.url).startswith("https") else "http"
         try:
             resp = _http_orig(_orig_httpx_sync_send, self, request, **kwargs)
-            _account_response_bytes(getattr(resp, "headers", None))
             if record_send:
                 action = "OBSERVED"
                 _record_http_response(
@@ -997,7 +978,6 @@ def _install_httpx() -> None:
         scheme = "https" if str(request.url).startswith("https") else "http"
         try:
             resp = await _http_orig_async(_orig_httpx_async_send, self, request, **kwargs)
-            _account_response_bytes(getattr(resp, "headers", None))
             if record_send:
                 action = "OBSERVED"
                 _record_http_response(
@@ -1069,7 +1049,6 @@ def _install_aiohttp() -> None:
         scheme = "https" if raw.startswith("https") else "http"
         try:
             resp = await _http_orig_async(_orig_aiohttp_request, self, method, str_or_url, **send_kwargs)
-            _account_response_bytes(getattr(resp, "headers", None))
             if record_send:
                 action = "OBSERVED"
                 _record_http_response(
@@ -2071,7 +2050,6 @@ def _apply_cli_gate(
     tool: str, argv: list[str], kwargs: Optional[dict[str, Any]] = None
 ) -> None:
     """Record in-scope CLI HTTP tools. Optics does not block or rewrite argv."""
-    global _spent_usd
     skipped: list[str] = []
     urls, data_bytes = _parse_cli_argv(tool, argv, kwargs, skipped)
     if not urls and not skipped:
@@ -2088,11 +2066,10 @@ def _apply_cli_gate(
             path=path,
             bytes_observed=data_bytes,
         )
-        _spent_usd += (data_bytes or 0) * _USD_PER_BYTE
     # Main would have read a -K or -i file to find the URL, and it could not
     # be read in full: a FIFO, device or socket that the child alone may read,
     # or a file over the cap (VAN-394). That file could hold a watched URL, so
-    # the call is recorded with no host. It adds no spend, and the run summary
+    # the call is recorded with no host. The run summary
     # leaves it out of the call count.
     if not urls and skipped:
         _record(None, "OBSERVED", mediation, path=None, bytes_observed=data_bytes)

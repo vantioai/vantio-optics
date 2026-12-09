@@ -5,7 +5,6 @@
  */
 
 import { createHash } from "node:crypto";
-import { foldKey } from "./parse.js";
 import {
   MAX_CANON,
   MAX_NAME,
@@ -355,7 +354,7 @@ export function readEnvelope(value, flags) {
   }
   // A frame that carries a method is a request (or a notification) whatever
   // else it carries: some readers run it even when `result` or `error` is
-  // there too. `mixed` marks that frame; the policy refuses it in enforce.
+  // there too. `mixed` marks that frame; the record judges it a deny.
   const answer = Object.prototype.hasOwnProperty.call(map, "error") ? "error" : Object.prototype.hasOwnProperty.call(map, "result") ? "result" : null;
   let kind = "malformed";
   if (typeof method === "string") kind = hasId ? "request" : "notification";
@@ -440,23 +439,6 @@ export function callParts(map) {
   const params = map && map.params && map.params.t === "object" ? map.params : null;
   if (!params) return { nameNode: undefined, args: undefined };
   return { nameNode: params.map.name, args: params.map.arguments };
-}
-
-export function retainValues(args, keys) {
-  const retained = Object.create(null);
-  let truncated = false;
-  if (!args || args.t !== "object") return { retained, truncated, present: false };
-  for (const key of keys) {
-    if (!Object.prototype.hasOwnProperty.call(args.map, key)) continue;
-    const node = args.map[key];
-    if (node.t !== "string") continue;
-    if (node.bytes > 512) {
-      truncated = true;
-      continue;
-    }
-    retained[key] = node.v;
-  }
-  return { retained, truncated, present: true };
 }
 
 export function upsertPending(session, key, method) {

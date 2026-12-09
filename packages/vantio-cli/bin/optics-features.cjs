@@ -470,6 +470,13 @@ function listRunLogs(roots) {
   return { logs };
 }
 
+// VAN-583: the observe label WOULD_BLOCK was renamed WOULD_FLAG. A record
+// written before the rename reads as WOULD_FLAG.
+function normalizeMcpRecord(record) {
+  if (!record || !record.decision || record.decision.action !== "WOULD_BLOCK") return record;
+  return { ...record, decision: { ...record.decision, action: "WOULD_FLAG" } };
+}
+
 function listMcpRecords(roots) {
   const records = [];
   const seen = new Set();
@@ -493,7 +500,7 @@ function listMcpRecords(roots) {
       } catch (err) {
         return { error: `could not read ${path}:${i + 1}: ${detailOf(err)}` };
       }
-      if (json && json.schema === "vantio.mcp_observation.v1") records.push(json);
+      if (json && json.schema === "vantio.mcp_observation.v1") records.push(normalizeMcpRecord(json));
     }
   }
   return { records };
@@ -2501,9 +2508,11 @@ module.exports = {
   formatJsonLines,
   formatLiveAlert,
   formatSyslogLines,
+  listMcpRecords,
   liveJournalPath,
   localClock,
   noteLiveCall,
+  normalizeMcpRecord,
   noteWrappedSocket,
   otlpPayloads,
   parseAllowlist,

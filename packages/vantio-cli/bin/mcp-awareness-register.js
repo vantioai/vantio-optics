@@ -2,9 +2,10 @@
  * In-process MCP awareness for `vantio run`.
  *
  * This module is not Phantom Engine and it does not open a socket, listen,
- * or spawn a proxy. Observe copies bytes the process already holds and
- * forwards them. Enforce is opt-in and withholds inside this process.
- * Records keep the library's closed fields. Payload text is not a field.
+ * or spawn a proxy. It observes only (VAN-583): it reads a copy of bytes the
+ * process already holds, and every frame is forwarded unchanged. Injection
+ * and rug-pull detection are findings in the record. Records keep the
+ * library's closed fields. Payload text is not a field.
  */
 
 import { createRequire } from "node:module";
@@ -18,7 +19,8 @@ const MAX_FRAME = 256 * 1024;
 const MAX_LOG = 1024 * 1024;
 const MAX_POLICY = 64 * 1024;
 const ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
-const REASON_RE = /^[a-z0-9_]{1,64}$/;
+const RULES_NOTE =
+  "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. Rule-based control is Phantom Engine (Roadmap).\n";
 
 const enabled = process.env.VANTIO_MCP_AWARENESS === "on" || process.env.VANTIO_MCP_AWARENESS === "1";
 
@@ -42,17 +44,32 @@ async function boot() {
 function install(runtime) {
   const policy = loadPolicy();
   const writeLog = openLog();
-  process.stderr.write(
-    `[ ∅ VANTIO ] mcp awareness mode=${policy.mode} injection=${policy.injection} rug_pull=${policy.rug_pull}\n`,
-  );
+  process.stderr.write(`[ ∅ VANTIO ] mcp awareness mode=observe injection=log rug_pull=log\n`);
+  const removed = removedSettings();
+  if (removed.length) {
+    process.stderr.write(
+      `[ ∅ VANTIO ] ${removed.join(", ")}: block mode was removed. MCP findings are logged only and every frame is forwarded.\n`,
+    );
+  }
+  // `vantio run` says this once and sets VANTIO_MCP_RULES_NOTED for its children.
+  if (process.env.VANTIO_MCP_RULES_NOTED !== "1" && runtime.normalizePolicy(policy).rules_ignored) {
+    process.stderr.write(RULES_NOTE);
+  }
   patchFetch(runtime, policy, writeLog);
   patchSpawn(runtime, policy, writeLog);
 }
 
+// `vantio run` already says this once and passes observe and log to the
+// child. This note covers a process that loads the register by itself.
+function removedSettings() {
+  const out = [];
+  if (process.env.VANTIO_MCP_MODE === "enforce") out.push("VANTIO_MCP_MODE=enforce");
+  if (process.env.VANTIO_MCP_INJECTION === "block") out.push("VANTIO_MCP_INJECTION=block");
+  if (process.env.VANTIO_MCP_RUG_PULL === "block") out.push("VANTIO_MCP_RUG_PULL=block");
+  return out;
+}
+
 function loadPolicy() {
-  const mode = process.env.VANTIO_MCP_MODE === "enforce" ? "enforce" : "observe";
-  const injection = process.env.VANTIO_MCP_INJECTION === "block" ? "block" : "log";
-  const rugPull = process.env.VANTIO_MCP_RUG_PULL === "block" ? "block" : "log";
   let servers = {};
   const file = process.env.VANTIO_MCP_POLICY;
   if (file) {
@@ -68,13 +85,7 @@ function loadPolicy() {
       servers = {};
     }
   }
-  return {
-    schema: "vantio.mcp_policy.v1",
-    mode,
-    injection,
-    rug_pull: rugPull,
-    servers,
-  };
+  return { schema: "vantio.mcp_policy.v1", mode: "observe", injection: "log", rug_pull: "log", servers };
 }
 
 function openLog() {
@@ -102,12 +113,7 @@ function patchFetch(runtime, policy, writeLog) {
   function vantioMcpFetch(input, init) {
     const body = bufferedBody(init);
     const mcp = body ? looksLikeJsonRpc(body) : false;
-    if (policy.mode === "enforce" && mcp) {
-      const judged = judgeRequest(runtime, policy, writeLog, input, body);
-      if (judged.blocked) return Promise.resolve(blockedResponse(judged));
-    } else if (mcp) {
-      judgeRequest(runtime, policy, writeLog, input, body);
-    }
+    if (mcp) observeRequest(runtime, policy, writeLog, input, body);
     const pending = orig.apply(this, arguments);
     if (mcp && pending && typeof pending.then === "function") {
       pending.then((response) => observeResponse(runtime, policy, writeLog, input, response), () => {});
@@ -118,7 +124,7 @@ function patchFetch(runtime, policy, writeLog) {
   globalThis.fetch = vantioMcpFetch;
 }
 
-function judgeRequest(runtime, policy, writeLog, input, body) {
+function observeRequest(runtime, policy, writeLog, input, body) {
   try {
     const out = runtime.inspectExchange({
       policy,
@@ -128,13 +134,8 @@ function judgeRequest(runtime, policy, writeLog, input, body) {
     });
     const records = out && Array.isArray(out.records) ? out.records : [];
     for (const record of records) writeLog(record);
-    const blocked = policy.mode === "enforce" && records.some((record) => {
-      const action = record && record.decision && record.decision.action;
-      return action === "BLOCK" || action === "GAP";
-    });
-    return { blocked, records };
   } catch {
-    return { blocked: policy.mode === "enforce", records: [] };
+    // Request logging stays off the caller path.
   }
 }
 
@@ -199,165 +200,7 @@ function attachChild(runtime, policy, writeLog, child, command) {
   if (!child) return;
   const serverId = serverIdFromCommand(command);
   const meta = { transport: "stdio", serverId, policy, pending: Buffer.alloc(0) };
-  if (policy.mode === "enforce" && canWrite(child.stdin)) {
-    if (canRead(child.stdout) && installPairGate(runtime, writeLog, child, meta)) return;
-    if (canRead(child.stdout)) writeLog(gapRecord(serverId, "gate_unavailable", "client_to_server", "stdio"));
-    attachEnforceLines(runtime, writeLog, child, meta);
-    return;
-  }
   attachObserve(runtime, writeLog, child, meta);
-}
-
-function installPairGate(runtime, writeLog, child, meta) {
-  const realStdin = child.stdin;
-  const realStdout = child.stdout;
-  const gate = runtime.createStdioPairGate({
-    fromChild: realStdout,
-    toChild: realStdin,
-    serverId: meta.serverId,
-    policy: meta.policy,
-    onRecord: writeLog,
-  });
-  if (!gate || !gate.ok || !gate.stdin || !gate.stdout) return false;
-  gate.stdin.on("finish", () => {
-    try {
-      realStdin.end();
-    } catch {
-      // The child pipe is already closed.
-    }
-  });
-  child.stdin = gate.stdin;
-  child.stdout = gate.stdout;
-  if (Array.isArray(child.stdio)) {
-    child.stdio[0] = gate.stdin;
-    child.stdio[1] = gate.stdout;
-  }
-  return true;
-}
-
-function attachEnforceLines(runtime, writeLog, child, meta) {
-  const stdin = child.stdin;
-  const origWrite = stdin.write.bind(stdin);
-  const origEnd = stdin.end.bind(stdin);
-  function take(extra, final) {
-    if (extra && extra.length) {
-      if (meta.pending.length + extra.length > MAX_FRAME) {
-        meta.pending = Buffer.alloc(0);
-        writeLog(gapRecord(meta.serverId, "oversize", "client_to_server", "stdio"));
-        if (final) return;
-        extra = Buffer.alloc(0);
-      } else {
-        meta.pending = Buffer.concat([meta.pending, extra]);
-      }
-    }
-    // Walk forward through pending; cut it once at the end.
-    let pos = 0;
-    let cut = lineEnd(meta.pending, 0);
-    while (cut > 0) {
-      decideLine(runtime, writeLog, child, meta, meta.pending.subarray(pos, cut), origWrite);
-      pos = cut;
-      cut = lineEnd(meta.pending, pos);
-    }
-    meta.pending = pos > 0 ? Buffer.from(meta.pending.subarray(pos)) : meta.pending;
-    if (final && meta.pending.length) {
-      const tail = meta.pending;
-      meta.pending = Buffer.alloc(0);
-      decideLine(runtime, writeLog, child, meta, tail, origWrite);
-    }
-  }
-  stdin.write = function vantioMcpEnforceWrite(chunk, encoding, cb) {
-    try {
-      take(asBuffer(chunk, encoding), false);
-    } catch {
-      // Enforce must not throw into the workload.
-    }
-    const done = typeof encoding === "function" ? encoding : cb;
-    if (typeof done === "function") done();
-    return true;
-  };
-  stdin.end = function vantioMcpEnforceEnd(chunk, encoding, cb) {
-    try {
-      if (chunk != null && typeof chunk !== "function") take(asBuffer(chunk, encoding), true);
-      else take(Buffer.alloc(0), true);
-    } catch {
-      // Same rule as write.
-    }
-    const ended = origEnd();
-    const done = typeof cb === "function" ? cb : typeof encoding === "function" ? encoding : typeof chunk === "function" ? chunk : null;
-    if (done) done();
-    return ended;
-  };
-}
-
-// End offset of the line that starts at `from` in `pending`, or 0 when it is
-// not complete. A line ends at LF, at CRLF, or at a lone CR. A CR in the last
-// byte waits for the next chunk so that a CRLF is judged whole. The bytes keep
-// their CR and LF. One forward scan.
-function lineEnd(pending, from) {
-  for (let i = from; i < pending.length; i += 1) {
-    const b = pending[i];
-    if (b === 0x0a) return i + 1;
-    if (b === 0x0d) {
-      if (i + 1 >= pending.length) return 0;
-      return pending[i + 1] === 0x0a ? i + 2 : i + 1;
-    }
-  }
-  return 0;
-}
-
-function decideLine(runtime, writeLog, child, meta, line, origWrite) {
-  let records = [];
-  try {
-    const out = runtime.observeBuffer(line, {
-      transport: "stdio",
-      direction: "client_to_server",
-      serverId: meta.serverId,
-      policy: meta.policy,
-    });
-    records = out && Array.isArray(out.records) ? out.records : [];
-  } catch {
-    records = [gapRecord(meta.serverId, "malformed_frame", "client_to_server", "stdio")];
-  }
-  for (const record of records) writeLog(record);
-  const blocked = records.some((record) => {
-    const action = record && record.decision && record.decision.action;
-    return action === "BLOCK" || action === "GAP";
-  });
-  if (!blocked) {
-    try {
-      origWrite(line);
-    } catch {
-      // The child pipe is already closed.
-    }
-    return;
-  }
-  if (child.stdout && typeof child.stdout.write === "function") {
-    try {
-      child.stdout.write(policyError(records));
-    } catch {
-      // A missing return path does not turn the withhold into a forward.
-    }
-  }
-}
-
-function policyError(records) {
-  let id = null;
-  let finding = "policy";
-  for (const record of records) {
-    if (record && record.id_type === "number" && Number.isSafeInteger(record.id_number)) id = record.id_number;
-    const reason = record && record.decision && record.decision.reason;
-    if (typeof reason === "string" && REASON_RE.test(reason)) finding = reason;
-  }
-  const idJson = id === null ? "null" : String(id);
-  return `{"jsonrpc":"2.0","id":${idJson},"error":{"code":-32001,"message":"vantio_mcp_policy_block","data":{"finding":${JSON.stringify(finding)}}}}\n`;
-}
-
-function canWrite(stream) {
-  return Boolean(stream && typeof stream.write === "function" && typeof stream.end === "function");
-}
-
-function canRead(stream) {
-  return Boolean(stream && typeof stream.on === "function");
 }
 
 function attachObserve(runtime, writeLog, child, meta) {
@@ -497,31 +340,4 @@ function gapRecord(serverId, reason, direction, transport) {
     decision: { action: "GAP", reason },
     retention: { payload: false, values: false },
   };
-}
-
-function blockedResponse(judged) {
-  const id = numericId(judged);
-  const finding = findingToken(judged.records);
-  const payload = JSON.stringify({
-    jsonrpc: "2.0",
-    id,
-    error: { code: -32001, message: "vantio_mcp_policy_block", data: { finding } },
-  });
-  return new Response(payload, { status: 200, headers: { "content-type": "application/json" } });
-}
-
-function numericId(judged) {
-  const records = judged && Array.isArray(judged.records) ? judged.records : [];
-  for (const record of records) {
-    if (record && record.id_type === "number" && Number.isSafeInteger(record.id_number)) return record.id_number;
-  }
-  return null;
-}
-
-function findingToken(records) {
-  for (const record of records || []) {
-    const reason = record && record.decision && record.decision.reason;
-    if (typeof reason === "string" && REASON_RE.test(reason)) return reason;
-  }
-  return "policy";
 }
