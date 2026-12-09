@@ -41,6 +41,7 @@ const {
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
 const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
+const { buildNodeOptions } = require("./node-options.cjs");
 
 const USAGE = `\
 Vantio Optics | Free Observability for AI Agents
@@ -404,15 +405,20 @@ function runCommand(rest) {
   let extraPythonPath = "";
   const nodeRuntime = isNodeRuntime(program);
   const pythonRuntime = isPythonRuntime(program);
+  let nodeAwarenessSkipped = false;
   if (nodeRuntime) {
-    const binDir = dirname(fileURLToPath(import.meta.url));
-    const interceptorPath = join(binDir, "interceptor.cjs");
-    const requirePath = /\s/.test(interceptorPath) ? `"${interceptorPath}"` : interceptorPath;
-    extraNodeOptions = `--require ${requirePath}`;
-    if (!awarenessOff) {
-      const registerPath = join(binDir, "mcp-awareness-register.js");
-      const importPath = /\s/.test(registerPath) ? `"${registerPath}"` : registerPath;
-      extraNodeOptions += ` --import ${importPath}`;
+    const built = buildNodeOptions({
+      binDir: dirname(fileURLToPath(import.meta.url)),
+      awarenessWanted: !awarenessOff,
+      nodeVersion: process.versions.node,
+    });
+    extraNodeOptions = built.nodeOptions;
+    if (!awarenessOff && !built.importSupported) {
+      // --import needs Node 18.18 or 19.0. Without it the child would not start.
+      nodeAwarenessSkipped = true;
+      process.stderr.write(
+        `vantio run: MCP awareness is off because Node ${process.versions.node} has no --import (needs 18.18 or newer).\n`,
+      );
     }
   } else if (isPythonRuntime(program)) {
     extraPythonPath = join(dirname(fileURLToPath(import.meta.url)), "python-wrap");
@@ -444,8 +450,8 @@ function runCommand(rest) {
     ...(values.summary   ? { VANTIO_SUMMARY:    "1" } : {}),
     ...(values.json      ? { VANTIO_JSON:       "1" } : {}),
     ...(nodeRuntime || pythonRuntime ? {
-      VANTIO_MCP_AWARENESS: awarenessOff ? "off" : "on",
-      VANTIO_MCP_MODE: !awarenessOff && mcpEnforce ? "enforce" : "observe",
+      VANTIO_MCP_AWARENESS: awarenessOff || nodeAwarenessSkipped ? "off" : "on",
+      VANTIO_MCP_MODE: !awarenessOff && !nodeAwarenessSkipped && mcpEnforce ? "enforce" : "observe",
       VANTIO_MCP_INJECTION: process.env.VANTIO_MCP_INJECTION === "block" ? "block" : "log",
       VANTIO_MCP_RUG_PULL: process.env.VANTIO_MCP_RUG_PULL === "block" ? "block" : "log",
     } : {}),
