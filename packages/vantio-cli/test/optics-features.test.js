@@ -1029,9 +1029,20 @@ describe("live destination, follow, proc, and grpc", () => {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let tailOut = "";
+    let tailErr = "";
+    let exportErr = "";
     tail.stdout.on("data", (chunk) => { tailOut += chunk; });
+    tail.stderr.on("data", (chunk) => { tailErr += chunk; });
+    exporter.stderr.on("data", (chunk) => { exportErr += chunk; });
     try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Each follower skips lines already in live.jsonl when it starts, so
+      // wait until both say they are following before writing the line.
+      const readyBy = Date.now() + 30000;
+      while (!(tailErr.includes("Following live records") && exportErr.includes("Following live events"))) {
+        assert.ok(tail.exitCode === null && exporter.exitCode === null, `a follower exited early\n${tailErr}\n${exportErr}`);
+        assert.ok(Date.now() < readyBy, `followers did not report ready\n${tailErr}\n${exportErr}`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
       const event = {
         schema: "vantio.optics.live.v1",
         kind: "new_destination",
@@ -1048,7 +1059,7 @@ describe("live destination, follow, proc, and grpc", () => {
         origin: "real",
       };
       writeFileSync(join(home, ".vantio", "live.jsonl"), `${JSON.stringify(event)}\n`);
-      const deadline = Date.now() + 2000;
+      const deadline = Date.now() + 30000;
       while ((!tailOut.includes("14:02:07") || hits.length < 1) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }

@@ -1778,7 +1778,6 @@ async function tailCommand(args) {
 
   if (!values.follow) return;
 
-  process.stderr.write("[ ∅ VANTIO ] Following live records (Ctrl+C to stop)…\n");
   let lastCount = log ? readCallsFromLog(log).length : 0;
   const traceFilter = values.run && log ? log.trace_id : null;
   const stopLive = watchLiveJournal((event) => {
@@ -1795,6 +1794,9 @@ async function tailCommand(args) {
     if (traceFilter && event.trace_id !== traceFilter) return;
     process.stdout.write(formatLiveAlert(event));
   });
+  // Printed after watchLiveJournal has taken the journal's starting offset,
+  // so a reader of stderr knows later lines will be followed.
+  process.stderr.write("[ ∅ VANTIO ] Following live records (Ctrl+C to stop)…\n");
 
   const refresh = () => {
     if (!logPath) return;
