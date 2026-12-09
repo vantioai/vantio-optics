@@ -54,6 +54,21 @@ The package changelog in this tree records 3.1.1 as a publication of the 3.1.0 b
 
 As of 2026-11-19 the two versions below are also on the registries. The notes under them describe this tree.
 
+### `vantio export --otlp` and `--otlp-grpc` payload change (VAN-594)
+
+`packages/vantio-cli`. Not released. A collector that reads the earlier payload will see these changes:
+
+- Each run now also sends one root span (kind internal). Call spans (kind client) carry `parentSpanId`. Span counts per run go up by one.
+- Runs recorded by this tree have random W3C trace and span ids, so `traceId` is no longer a digest of the Optics trace id for them. A valid `TRACEPARENT`, or a valid `traceparent` header on the call, is reused. Older records keep the digest ids. `otel_trace_id` in `--jsonl`, `--syslog`, and `--webhook` events follows the same rule.
+- `url.path` is masked: id-like segments, and the segment after `projects`, become `{id}`.
+- `gen_ai.provider.name` uses the OpenTelemetry well-known value (for example `gcp.gemini`, `aws.bedrock`, `azure.ai.openai`, `x_ai`) and is not sent for `unknown`, `other`, or `local`. `vantio.provider` keeps the Optics label.
+- `http.request.method` is `_OTHER` for a method that is not an HTTP method (`REQUEST`, `CURL`, `WS`), with `http.request.method_original`.
+- MCP tool spans send `mcp.method.name`, `gen_ai.tool.name`, and `gen_ai.operation.name` instead of `http.request.method` and `server.address`. The tool name is also `vantio.destination`.
+- Span names follow the conventions for calls they recognize, for example `chat`, `generate_content gemini-2.0-flash`, or `tools/call read_file`.
+- New attributes: `server.port`, `gen_ai.operation.name`, `gen_ai.request.model` (only when the URL path names the model), `error.type`. The scope has a version, `schemaUrl` `https://opentelemetry.io/schemas/1.45.0`, and `vantio.semconv.*` attributes. The GenAI and MCP conventions are in Development status upstream.
+- The new-destination log record points at the span of the call it is about.
+- gRPC export now encodes `parentSpanId`, the scope version and attributes, `schemaUrl`, and boolean attributes such as `vantio.no_host`.
+
 ### `@vantio/cli` 0.3.26
 
 `packages/vantio-cli/package.json`. Not the npm release.

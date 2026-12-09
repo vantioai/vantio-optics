@@ -800,6 +800,8 @@ File name: the trace id, characters outside `[A-Za-z0-9_-]` replaced with `_`, t
 
 `trace_id` is the id for that `vantio run` or that Python install. It is not a W3C trace id and not a per-call span. The CLI parent uses `0x` plus 16 hex digits when `VANTIO_TRACE_ID` is unset. If the Node interceptor starts without that variable, it falls back to `randomUUID()` with no `0x` prefix. Python uses `uuid4` when the variable is missing.
 
+This source tree's Node interceptor also writes W3C ids for `vantio export`. They are not in npm 0.3.27. The run object gets `otel` with `trace_id` (32 hex), `span_id` (16 hex, the run's root span), and `parent_span_id`. A valid `TRACEPARENT` in the run's environment sets `otel.trace_id` and `otel.parent_span_id`. An invalid one is ignored. Each call gets `span_id` and, when known, `port`. When the call's own request carried a valid `traceparent` header, the call gets `otel_parent` with that header's `trace_id` and `span_id`. No other header value is read, and the header text itself is not stored. Python and `/proc` records do not have these fields yet.
+
 ## Write
 
 Calls sit in memory for the life of the process. Python appends under a thread lock. Node relies on the single thread of the event loop and hooks `Array.push` so the telemetry gate can see the first call. Nothing writes the run file per call.
