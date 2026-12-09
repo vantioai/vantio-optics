@@ -90,7 +90,7 @@ function reportCompleteness(log, nowMs, runStateOf) {
   const state = runStateOf ? runStateOf(src, nowMs).state : (src.run_state == null ? "finished" : "running");
   if (state !== "finished") return unknown(`run ${state}`);
   const signal = exitSignal(src);
-  if (signal) return unknown(`the program was ended by ${signal}; calls made after the hook's last write are not in the record`);
+  if (signal) return unknown(`program ended by ${signal}; calls made after the hook's last write are not in the record`);
   if (runOrigin(src) === "unknown") return unknown("the record does not say where it came from");
   if (reportScope(src).proc_sampling_only === true) {
     return unknown("/proc sampling only; no runtime hook attached, so calls between samples are not seen");

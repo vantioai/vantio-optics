@@ -110,7 +110,7 @@ Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
 
 A run with no recorded call says "No supported calls were recorded." in Node and Python. A path with no record was not observed. It was not blocked, and it is not shown to be safe.
 
-`vantio demo` writes a file in `runs/` with `origin` `"demo"`. `vantio export` leaves demo and unknown-origin files out unless you pass `--include-demo` or `--include-unknown`. `discover`, `coverage` and `destinations` leave demo files out unless you pass `--include-demo`; `discover` counts unknown-origin files apart.
+`vantio demo` writes a file in `runs/` with `origin` `"demo"`. `vantio export` leaves demo and unknown-origin files out unless you pass `--include-demo` or `--include-unknown`. `discover`, `search`, `coverage` and `destinations` leave demo files out unless you pass `--include-demo` (`search --run` still searches a demo run it names); `discover` counts unknown-origin files apart.
 
 ## Read-only MCP
 

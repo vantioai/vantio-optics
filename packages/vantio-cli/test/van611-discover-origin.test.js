@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,6 +58,33 @@ test("negative: --include-demo counts the demo run and labels it", () => {
     const text = cli(["discover", "--include-demo"]);
     assert.doesNotMatch(text.stderr, /left out/);
     assert.match(text.stdout, /Demo runs from vantio demo are included/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("search leaves the demo run out by default; --include-demo and --run bring it back", () => {
+  const { home, cli } = setup();
+  try {
+    const plain = cli(["search", "--json", "v1"]);
+    assert.equal(plain.status, 0, plain.stderr);
+    const json = JSON.parse(plain.stdout);
+    assert.ok(!json.calls.some((c) => c.host === "optics-demo.invalid"));
+    assert.ok(json.calls.some((c) => c.host === "api.openai.com"));
+    assert.equal(json.demo_runs_skipped, 1);
+    const text = cli(["search", "v1"]);
+    assert.match(text.stderr, /^vantio search: left out 1 demo run\(s\) from vantio demo\. Show them with --include-demo\.$/m);
+    assert.doesNotMatch(text.stdout, /optics-demo\.invalid/);
+    // Negative: --include-demo shows it and prints no left-out line.
+    const withDemo = cli(["search", "--json", "--include-demo", "v1"]);
+    assert.ok(JSON.parse(withDemo.stdout).calls.some((c) => c.host === "optics-demo.invalid"));
+    assert.equal(JSON.parse(withDemo.stdout).demo_runs_skipped, 0);
+    assert.doesNotMatch(cli(["search", "--include-demo", "v1"]).stderr, /left out/);
+    // Negative: a demo run named by --run is searched.
+    const demoFile = readdirSync(join(home, ".vantio", "runs")).find((f) => !f.startsWith("0x611"));
+    const demoTrace = JSON.parse(readFileSync(join(home, ".vantio", "runs", demoFile), "utf8")).trace_id;
+    const named = JSON.parse(cli(["search", "--json", `--run=${demoTrace}`, "v1"]).stdout);
+    assert.ok(named.calls.some((c) => c.host === "optics-demo.invalid"));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

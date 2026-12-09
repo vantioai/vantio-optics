@@ -57,8 +57,8 @@ As of 2026-11-19 the two versions below are also on the registries. The notes un
 ### Unreleased: reports never read complete when Optics could not see the whole run (VAN-611, source only)
 
 - Completeness is `unknown`, with the reason, when the program was ended by a signal, the record's origin is unknown, or `/proc` sampling was the only source. Every report format and the MCP `optics_prove` add a Program exit row; `prove --json` adds `exit_code` and `exit_signal`.
-- `vantio run --json` adds `scope` (for example `/proc sampling only`) and `completeness_reason`. `optics_status` is `SUCCESS` only for a complete record, `PARTIAL` otherwise, and `OPTICS_ERROR` on a signal as before.
-- `vantio discover` and MCP `optics_discover_local` leave `vantio demo` runs out unless `--include-demo` (`include_demo`) is given, and count unknown-origin runs apart (`demo_runs_skipped`, `unknown_origin_runs`).
+- `vantio run --json` adds `scope` (for example `/proc sampling only`) and `completeness_reason`. `optics_status` is `SUCCESS` only for a complete record and `PARTIAL` otherwise, including a program ended by a signal (`completeness_reason` names it). `OPTICS_ERROR` now means only Optics' own failure (no run record written); before, a signal set it.
+- `vantio discover`, `vantio search` and MCP `optics_discover_local` leave `vantio demo` runs out unless `--include-demo` (`include_demo`) is given, and count unknown-origin runs apart (`demo_runs_skipped`, `unknown_origin_runs`).
 - `vantio coverage` lists each process ID once per run.
 - Run record schema v3 minor 1 documents `origin`, `scope`, `truncated`, `calls_limit`, `calls_dropped`, `calls_deferred` and `journal_lines_dropped`.
 - Optics output has no prices. Phantom Engine wording is "in development (Roadmap)"; observation reports are not called proofs.

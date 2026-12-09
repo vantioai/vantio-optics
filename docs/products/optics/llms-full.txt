@@ -256,7 +256,7 @@ Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
 
 A run with no recorded call says "No supported calls were recorded." in Node and Python. A path with no record was not observed. It was not blocked, and it is not shown to be safe.
 
-`vantio demo` writes a file in `runs/` with `origin` `"demo"`. `vantio export` leaves demo and unknown-origin files out unless you pass `--include-demo` or `--include-unknown`. `discover`, `coverage` and `destinations` leave demo files out unless you pass `--include-demo`; `discover` counts unknown-origin files apart.
+`vantio demo` writes a file in `runs/` with `origin` `"demo"`. `vantio export` leaves demo and unknown-origin files out unless you pass `--include-demo` or `--include-unknown`. `discover`, `search`, `coverage` and `destinations` leave demo files out unless you pass `--include-demo` (`search --run` still searches a demo run it names); `discover` counts unknown-origin files apart.
 
 ## Read-only MCP
 
@@ -311,7 +311,7 @@ There is no `https://vantio.ai/install.sh` installer. Node.js 18.3 or newer is r
 
 ## 2. See one local demo record
 
-`vantio demo` writes one stub call and does not use the network. The stub host is `optics-demo.invalid`. `search`, `tail`, `diff`, and `prove` list that file. In this source tree the file carries `origin` `"demo"`, `prove` says so, and `discover`, `coverage`, `destinations` and `vantio export` leave it out unless you pass `--include-demo`.
+`vantio demo` writes one stub call and does not use the network. The stub host is `optics-demo.invalid`. `tail`, `diff`, and `prove` list that file. In this source tree the file carries `origin` `"demo"`, `prove` says so, and `discover`, `search`, `coverage`, `destinations` and `vantio export` leave it out unless you pass `--include-demo`.
 
 ```bash
 # Example status: illustrative
@@ -505,7 +505,7 @@ Node runtimes are `node`, `npx`, `tsx`, and `ts-node` (and the `.exe` / `.cmd` f
 
 The CLI sets `VANTIO_TRACE_ID` to the parent's value, or to `0x` plus 16 hex characters. One id covers that `vantio run` process. There is no per-call span id.
 
-`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. The child's own stdout goes to stderr, so stdout holds only that object. A signal sets `optics_status` to `OPTICS_ERROR` on that stdout object. That field is not written inside the run file.
+`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. The child's own stdout goes to stderr, so stdout holds only that object. A program ended by a signal sets `optics_status` to `PARTIAL` on that stdout object, and `completeness_reason` names the signal. `OPTICS_ERROR` means Optics wrote no run record. That field is not written inside the run file.
 
 `--audit` sets `VANTIO_AUDIT_MODE=1` on the child. It is not a column in the local proof.
 
@@ -979,7 +979,7 @@ CLI 0.3.24 through 0.3.27 prints two different ideas. `bin/optics-cx.cjs`, which
 | `UNSUPPORTED` | Unsupported | `vantio status` when a provider package does not resolve from the current directory. |
 | `UNAVAILABLE` | Unavailable | Application outcome when no usable HTTP status was stored. Also registry lookup failure. |
 | `APPLICATION_ERROR` | Application error | Application outcome for HTTP 400–599. |
-| `OPTICS_ERROR` | Optics error | CLI `--json` when the child dies on a signal. Also `vantio status` when local data or a run file cannot be read. |
+| `OPTICS_ERROR` | Optics error | Optics' own failure: `vantio run --json` when no run record was written, and `vantio status` when local data or a run file cannot be read. A program ended by a signal is not an Optics error. |
 | `PARTIAL` | Partial | Application rollup when the calls in one run do not share one application status. |
 | `UNKNOWN` | (no separate CLI human label) | Keep this token if you already have it from an older file or a reviewer note. Do not relabel it as success or as a block. |
 
@@ -1007,7 +1007,7 @@ Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the cl
 | --- | --- |
 | Run file `action` | `OBSERVED` for free Optics. The file is not rewritten into the display tokens. |
 | `vantio tail`, `search`, `prove`, `demo` | Optics status and application outcome columns or JSON fields. |
-| `vantio run --json` | CLI stdout object: `optics_status` is `SUCCESS` only when the record is complete, `PARTIAL` when it is not (for example `/proc` sampling only, or calls left out), and `OPTICS_ERROR` when the program was ended by a signal. `application_status` rolls up the recorded calls, and is `NOT_OBSERVED` when none was recorded. `scope`, `completeness` and `completeness_reason` say what Optics could see. |
+| `vantio run --json` | CLI stdout object: `optics_status` is `SUCCESS` only when the record is complete, `PARTIAL` when it is not (for example `/proc` sampling only, calls left out, or the program ended by a signal, which `completeness_reason` names), and `OPTICS_ERROR` when no run record was written. `application_status` rolls up the recorded calls, and is `NOT_OBSERVED` when none was recorded. `scope`, `completeness` and `completeness_reason` say what Optics could see. |
 | `vantio status` | Install, telemetry posture, data directory, run scan, and provider-SDK resolve. `--json` includes `schema_status` `unstable-pre-1.0` and the vocabulary list. |
 | `vantio demo` | One stub HTTP 200. Optics status Successful. Application outcome Successful. Duration 0. No network. |
 
@@ -1024,7 +1024,7 @@ Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the cl
 
 ## What the tokens exclude
 
-`SUCCESS` is not an allow decision. `APPLICATION_ERROR` is not an Optics block. `NOT_OBSERVED` is not proof the call was prevented. `OPTICS_ERROR` on a signal means the CLI parent saw a signal; it does not repair a missing run file.
+`SUCCESS` is not an allow decision. `APPLICATION_ERROR` is not an Optics block. `NOT_OBSERVED` is not proof the call was prevented. `OPTICS_ERROR` means Optics failed (for example no run record was written); it does not repair a missing run file.
 
 There is no stored lifecycle of `COMPLETE`, `INTERRUPTED`, `ABANDONED`, or `RECOVERED`.
 

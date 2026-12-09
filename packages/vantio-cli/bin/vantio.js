@@ -201,8 +201,12 @@ Options:
   --action=<label>    Filter by stored action (e.g. OBSERVED)
   --run=<trace-id>    Limit to one run (trace ID or prefix)
   --since=24h|7d|30d  Only runs newer than this window (default: all)
+  --include-demo      Also search runs written by vantio demo
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   -h, --help          Show this help
+
+Runs written by \`vantio demo\` are left out unless --include-demo is given or
+--run names one, and stderr names how many were left out.
 
 Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
 
@@ -543,8 +547,10 @@ function runCommand(rest) {
     const record = finalLog ? describeRecord(finalLog, Date.now(), runStateOf) : null;
     const completeness = record ? record.completeness : { state: "unknown", reason: "no run record was written" };
     // VAN-611: SUCCESS only when the record is complete. A record Optics
-    // could only partly see (no hook attached, calls left out) is PARTIAL.
-    const opticsStatus = signal ? "OPTICS_ERROR" : completeness.state === "complete" ? "SUCCESS" : "PARTIAL";
+    // could only partly see (no hook attached, calls left out, the program
+    // ended by a signal) is PARTIAL; completeness_reason names the signal.
+    // OPTICS_ERROR is kept for Optics' own failure: no record was written.
+    const opticsStatus = !record ? "OPTICS_ERROR" : completeness.state === "complete" ? "SUCCESS" : "PARTIAL";
     process.stdout.write(JSON.stringify(withSchema({
       command: "run",
       trace_id: runTraceId,
@@ -1640,6 +1646,7 @@ async function searchCommand(args) {
       run:      { type: "string" },
       since:    { type: "string" },
       json:     { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
       help:     { type: "boolean", short: "h", default: false },
     },
     allowPositionals: true,
@@ -1672,6 +1679,19 @@ async function searchCommand(args) {
       skippedRecords++;
       if (!values.json) process.stderr.write(skippedLine("search", p, kind));
     });
+  }
+  // VAN-516 / VAN-611: the origin rule, as in discover. A run named by --run
+  // is searched even when it is a demo run.
+  let demoRunsSkipped = 0;
+  if (!values.run && !values["include-demo"]) {
+    entries = entries.filter(({ log }) => {
+      if (runOrigin(log) !== "demo") return true;
+      demoRunsSkipped++;
+      return false;
+    });
+  }
+  if (demoRunsSkipped > 0 && !values.json) {
+    process.stderr.write(`vantio search: left out ${demoRunsSkipped} demo run(s) from vantio demo. Show them with --include-demo.\n`);
   }
 
   if (entries.length === 0) {
@@ -1711,6 +1731,7 @@ async function searchCommand(args) {
       query: query || null,
       matches: hits.length,
       skipped_records: skippedRecords,
+      demo_runs_skipped: demoRunsSkipped,
       // A hit with no known host is listed, but it is not counted for the
       // status (VAN-394), as in prove and discover.
       optics_status: countedHits.length ? "SUCCESS" : "NOT_OBSERVED",

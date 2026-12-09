@@ -147,7 +147,9 @@ describe("VAN-611 kill -9 of the program mid-run", { skip: process.platform === 
         const runJson = JSON.parse(ended.stdout.trim().split("\n").pop());
         assert.equal(runJson.signal, "SIGKILL");
         assert.notEqual(runJson.completeness, "complete");
-        assert.notEqual(runJson.optics_status, "SUCCESS");
+        // The program was killed, not Optics: PARTIAL with the signal named.
+        assert.equal(runJson.optics_status, "PARTIAL");
+        assert.match(runJson.completeness_reason, /^program ended by SIGKILL/);
       });
       const proved = cli(home, ["prove", "--run=van611kill", "--json"]);
       assert.equal(proved.status, 0, proved.stderr);
