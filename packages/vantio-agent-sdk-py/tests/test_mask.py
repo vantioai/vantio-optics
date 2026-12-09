@@ -27,7 +27,7 @@ from vantio import _mask
 _HERE = Path(__file__).resolve().parent
 _SDK_ROOT = str(_HERE.parent)
 _DOC = json.loads((_HERE / "mask_cases.json").read_text(encoding="utf-8"))
-_WARNING = "VANTIO_UNMASK_PATHS=1: recorded paths are stored without masking"
+_WARNING = "VANTIO_UNMASK=1: recorded paths, hosts, errors and MCP names are not masked"
 
 # Fake values, assembled so this file holds no key prefix next to its body.
 FAKE_KEY = "".join(["sk", "-", "FAKEfake0123456789abcdef"])
@@ -86,7 +86,7 @@ class OptOutTests(unittest.TestCase):
     def _run(self, value):
         env = {"PATH": os.environ.get("PATH", "")}
         if value is not None:
-            env["VANTIO_UNMASK_PATHS"] = value
+            env["VANTIO_UNMASK"] = value
         return subprocess.run(
             [sys.executable, "-I", "-c", _UNMASK_SCRIPT, _SDK_ROOT, FAKE_KEY, FAKE_EMAIL],
             capture_output=True, text=True, env=env, timeout=30,
@@ -128,7 +128,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 class WrittenRecordTests(unittest.TestCase):
     KEYS = ("VANTIO_HOME", "VANTIO_EXTRA_LLM_HOSTS", "VANTIO_RUN_RECORD_OWNER_PID", "VANTIO_API_KEY",
-            "VANTIO_INGEST_URL", "VANTIO_UNMASK_PATHS")
+            "VANTIO_INGEST_URL", "VANTIO_UNMASK")
 
     def setUp(self) -> None:
         self.home = tempfile.mkdtemp()
@@ -136,7 +136,7 @@ class WrittenRecordTests(unittest.TestCase):
         self._saved = {k: os.environ.get(k) for k in self.KEYS}
         os.environ["VANTIO_HOME"] = self.home
         os.environ["VANTIO_EXTRA_LLM_HOSTS"] = "127.0.0.1"
-        for key in ("VANTIO_RUN_RECORD_OWNER_PID", "VANTIO_API_KEY", "VANTIO_INGEST_URL", "VANTIO_UNMASK_PATHS"):
+        for key in ("VANTIO_RUN_RECORD_OWNER_PID", "VANTIO_API_KEY", "VANTIO_INGEST_URL", "VANTIO_UNMASK"):
             os.environ.pop(key, None)
         _Handler.seen = []
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)

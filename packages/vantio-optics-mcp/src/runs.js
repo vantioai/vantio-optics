@@ -3,8 +3,17 @@
  * Mirrors ~/.vantio/runs written by `vantio run` / interceptor.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+// Same file as @vantio/cli bin/optics-mask.cjs (a test checks the bytes).
+// Records written before VAN-592 were not masked, so they are masked on read.
+const { maskRunLog } = createRequire(import.meta.url)("./optics-mask.cjs");
+
+function readRunLog(path) {
+  return maskRunLog(JSON.parse(readFileSync(path, "utf8")));
+}
 
 export function runsDir(root = process.env.VANTIO_HOME || join(homedir(), ".vantio")) {
   return join(root, "runs");
@@ -35,8 +44,7 @@ export function listRunLogs(dir = runsDir()) {
   for (const name of names) {
     const path = join(dir, name);
     try {
-      const raw = readFileSync(path, "utf8");
-      const log = JSON.parse(raw);
+      const log = readRunLog(path);
       if (log?.vantio_run_log !== "1") continue;
       const st = statSync(path);
       const calls = logCountedCalls(log);
@@ -91,7 +99,7 @@ export function loadRun(traceOrPrefix, dir = runsDir()) {
   if (!entries.length) return { error: "no_runs", message: "No Optics run logs in ~/.vantio/runs/. Run: vantio run <agent>" };
 
   if (!traceOrPrefix || traceOrPrefix === "latest") {
-    return { log: JSON.parse(readFileSync(entries[0].path, "utf8")), path: entries[0].path };
+    return { log: readRunLog(entries[0].path), path: entries[0].path };
   }
 
   const needle = String(traceOrPrefix).replace(/^0x/i, "").toLowerCase();
@@ -113,9 +121,9 @@ export function loadRun(traceOrPrefix, dir = runsDir()) {
         candidates: matches.slice(0, 8).map((m) => m.trace_id),
       };
     }
-    return { log: JSON.parse(readFileSync(exact.path, "utf8")), path: exact.path };
+    return { log: readRunLog(exact.path), path: exact.path };
   }
-  return { log: JSON.parse(readFileSync(matches[0].path, "utf8")), path: matches[0].path };
+  return { log: readRunLog(matches[0].path), path: matches[0].path };
 }
 
 export function proveMarkdown(log) {
@@ -199,7 +207,7 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
     if ((entry.mtime_ms || 0) < cutoff) continue;
     let log;
     try {
-      log = JSON.parse(readFileSync(entry.path, "utf8"));
+      log = readRunLog(entry.path);
     } catch {
       continue;
     }

@@ -15,7 +15,7 @@ whole:
   base64url run that mixes character classes the way random text does
 
 Short IDs, UUIDs (8-4-4-4-12), model names and normal words stay readable.
-VANTIO_UNMASK_PATHS=1 turns masking off for local debugging and prints one
+VANTIO_UNMASK=1 turns masking off for local debugging and prints one
 warning on stderr.
 """
 
@@ -60,14 +60,14 @@ _warned = False
 
 def _unmasked() -> bool:
     global _warned
-    if os.environ.get("VANTIO_UNMASK_PATHS") != "1":
+    if os.environ.get("VANTIO_UNMASK") != "1":
         return False
-    if not _warned and os.environ.get("VANTIO_UNMASK_PATHS_WARNED") != "1":
+    if not _warned and os.environ.get("VANTIO_UNMASK_WARNED") != "1":
         _warned = True
-        os.environ["VANTIO_UNMASK_PATHS_WARNED"] = "1"
+        os.environ["VANTIO_UNMASK_WARNED"] = "1"
         try:
             sys.stderr.write(
-                "[ ∅ VANTIO ] VANTIO_UNMASK_PATHS=1: recorded paths are stored without masking. "
+                "[ ∅ VANTIO ] VANTIO_UNMASK=1: recorded paths, hosts, errors and MCP names are not masked. "
                 "Use this for local debugging only.\n"
             )
         except Exception:

@@ -1040,7 +1040,7 @@ The query string is dropped. The path is not. A secret, token, or identifier pla
 
 Roadmap. This is source in this repository and is not in a published release. The published packages store the path as described above.
 
-Before a run record or `live.jsonl` is written, each path segment is checked. A segment that matches is replaced as a whole:
+Paths are masked by pattern; masking may miss some secrets. Do not treat a stored path as secret-free. Before a run record or `live.jsonl` is written, each path segment is checked. A segment that matches is replaced as a whole:
 
 | Placeholder | What it replaces |
 | --- | --- |
@@ -1048,11 +1048,13 @@ Before a run record or `live.jsonl` is written, each path segment is checked. A 
 | `{email}` | An email address, plain or percent-encoded |
 | `{id}` | 24 or more hex characters, or a run of 24 or more base64 or base64url characters that mixes letters, digits and case the way random text does |
 
-For example, `/v1/keys/sk-…` is stored as `/v1/keys/{secret}` and `/users/jane@example.com` as `/users/{email}`. Normal paths such as `/v1/chat/completions`, `/v1/models/gpt-4o-mini` and `/repos/org/name`, model names, short IDs and UUIDs (`8-4-4-4-12`) stay readable. UUIDs are kept because they are usually resource IDs; a UUID used as a bearer secret is stored.
+For example, `/v1/keys/sk-…` is stored as `/v1/keys/{secret}` and `/users/jane@example.com` as `/users/{email}`. Normal paths such as `/v1/chat/completions`, `/v1/models/gpt-4o-mini` and `/repos/org/name`, model names, short IDs and UUIDs (`8-4-4-4-12`) stay readable. UUIDs are kept because they are usually resource IDs; a UUID used as a bearer secret is stored. Git commit SHAs (40 hex characters) are masked as `{id}`.
 
 The same rules apply to the host (`user:password@` is removed), to `error` and `error_class`, and to MCP `server_id` and `tool_name`. Node and Python use one rule set and one shared test case list.
 
-The long-ID rule is a heuristic. A short or low-variety random value can still be stored, and a segment such as `logo@2x.png` can be masked as `{email}`. Masking is on by default. `VANTIO_UNMASK_PATHS=1` turns it off for local debugging and prints one warning on stderr. Masking changes only the stored record. The request that is sent is not changed.
+The long-ID rule is a heuristic. A short or low-variety random value can still be stored, and a segment such as `logo@2x.png` can be masked as `{email}`. Masking is on by default. `VANTIO_UNMASK=1` turns it off for local debugging, for paths, hosts, errors and MCP names alike, and prints one warning on stderr. Masking changes only the stored record. The request that is sent is not changed.
+
+Records written before masking, or by an older CLI or SDK, are masked again when they are read. That covers `prove`, `search`, `tail`, `diff`, `discover`, `coverage`, the optics MCP server, and every `vantio export` sink (OTLP, syslog, webhook, JSON lines). A stored path that cannot be handled safely (not starting with `/`, longer than 512 characters, or holding a space, control or non-ASCII character) is omitted from that output, not passed through. The file on disk is left as it is until the run record is rewritten.
 
 Exception text on the unpublished 3.1.0 transport classifier is reduced to a fixed phrase. That behavior is not the published 3.0.14 package. Do not assume 3.0.14 dropped every exception string until you inspect the file.
 

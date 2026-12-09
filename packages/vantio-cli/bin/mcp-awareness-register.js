@@ -98,11 +98,7 @@ function openLog() {
 
 // Server and tool names pass the same mask as recorded paths (VAN-592).
 function maskMcpRecord(record) {
-  const { maskText } = require("./optics-mask.cjs");
-  const out = { ...record };
-  if (typeof out.server_id === "string") out.server_id = maskText(out.server_id);
-  if (typeof out.tool_name === "string") out.tool_name = maskText(out.tool_name);
-  return out;
+  return require("./optics-mask.cjs").maskMcpRecord(record);
 }
 
 function patchFetch(runtime, policy, writeLog) {

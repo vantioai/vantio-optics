@@ -15,7 +15,7 @@
 //             base64 / base64url run that mixes character classes the way
 //             random text does (see randomRun)
 // Short IDs, UUIDs (8-4-4-4-12), model names and normal words stay readable.
-// VANTIO_UNMASK_PATHS=1 turns masking off for local debugging and prints one
+// VANTIO_UNMASK=1 turns masking off for local debugging and prints one
 // warning on stderr.
 
 const KEY_RE = new RegExp(
@@ -43,12 +43,12 @@ const TOKEN_RE = /[A-Za-z0-9._%+=~@-]+/g;
 let warned = false;
 
 function unmasked() {
-  if (process.env.VANTIO_UNMASK_PATHS !== "1") return false;
-  if (!warned && process.env.VANTIO_UNMASK_PATHS_WARNED !== "1") {
+  if (process.env.VANTIO_UNMASK !== "1") return false;
+  if (!warned && process.env.VANTIO_UNMASK_WARNED !== "1") {
     warned = true;
-    process.env.VANTIO_UNMASK_PATHS_WARNED = "1";
+    process.env.VANTIO_UNMASK_WARNED = "1";
     try {
-      process.stderr.write("[ ∅ VANTIO ] VANTIO_UNMASK_PATHS=1: recorded paths are stored without masking. Use this for local debugging only.\n");
+      process.stderr.write("[ ∅ VANTIO ] VANTIO_UNMASK=1: recorded paths, hosts, errors and MCP names are not masked. Use this for local debugging only.\n");
     } catch { /* a warning must never affect the program */ }
   }
   return true;
@@ -132,4 +132,65 @@ function maskHost(host) {
   return host.slice(at + 1);
 }
 
-module.exports = { maskPath, maskText, maskHost, maskSegment };
+// A path read back from a stored record. A path that cannot be handled
+// safely (not a string, not starting with "/", over 512 characters, or with a
+// space, control or non-ASCII character) is omitted: null, never passed on.
+const STORED_PATH_RE = /^\/[\x21-\x7e]*$/;
+const MAX_STORED_PATH = 512;
+
+function maskStoredPath(path) {
+  if (typeof path !== "string") return null;
+  const bare = path.split("#")[0].split("?")[0];
+  if (bare.length > MAX_STORED_PATH || !STORED_PATH_RE.test(bare)) return null;
+  return maskPath(bare);
+}
+
+function maskCall(call) {
+  if (!call || typeof call !== "object") return call;
+  const out = { ...call };
+  if (typeof out.hostname === "string") out.hostname = maskHost(out.hostname);
+  if (out.path != null) out.path = maskStoredPath(out.path);
+  if (typeof out.error === "string") out.error = maskText(out.error);
+  if (typeof out.error_class === "string") out.error_class = maskText(out.error_class);
+  return out;
+}
+
+// A run record read from disk. Records written before VAN-592 were not
+// masked, so every reader applies the same rules again. Anything that is not
+// a run record is returned as it is.
+function maskRunLog(log) {
+  if (!log || typeof log !== "object" || log.vantio_run_log !== "1") return log;
+  const out = { ...log };
+  if (Array.isArray(out.calls)) out.calls = out.calls.map(maskCall);
+  if (out.summary && typeof out.summary === "object") {
+    const summary = { ...out.summary };
+    if (Array.isArray(summary.hosts)) summary.hosts = summary.hosts.map((h) => (typeof h === "string" ? maskHost(h) : h));
+    if (summary.by_host && typeof summary.by_host === "object") {
+      const byHost = {};
+      for (const [host, value] of Object.entries(summary.by_host)) byHost[maskHost(host)] = value;
+      summary.by_host = byHost;
+    }
+    out.summary = summary;
+  }
+  return out;
+}
+
+// One live.jsonl event read from disk.
+function maskLiveEvent(event) {
+  if (!event || typeof event !== "object") return event;
+  const out = { ...event };
+  if (out.path != null) out.path = maskStoredPath(out.path);
+  if (typeof out.destination === "string") out.destination = maskHost(out.destination);
+  return out;
+}
+
+// One MCP observation record, written or read.
+function maskMcpRecord(record) {
+  if (!record || typeof record !== "object") return record;
+  const out = { ...record };
+  if (typeof out.server_id === "string") out.server_id = maskText(out.server_id);
+  if (typeof out.tool_name === "string") out.tool_name = maskText(out.tool_name);
+  return out;
+}
+
+module.exports = { maskPath, maskText, maskHost, maskSegment, maskStoredPath, maskRunLog, maskLiveEvent, maskMcpRecord };

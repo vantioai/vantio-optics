@@ -21,7 +21,7 @@ const FIXTURE_PATH = join(__dirname, "fixtures", "mask-cases.json");
 const PY_FIXTURE = join(__dirname, "..", "..", "vantio-agent-sdk-py", "tests", "mask_cases.json");
 const doc = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
 const joined = (input) => (Array.isArray(input) ? input.join("") : input);
-const WARNING = "VANTIO_UNMASK_PATHS=1: recorded paths are stored without masking";
+const WARNING = "VANTIO_UNMASK=1: recorded paths, hosts, errors and MCP names are not masked";
 
 // Fake values, assembled so this file holds no key prefix next to its body.
 const FAKE_KEY = ["sk", "-", "FAKEfake0123456789abcdef"].join("");
@@ -59,7 +59,7 @@ describe("mask rules (shared case list)", () => {
   });
 });
 
-describe("VANTIO_UNMASK_PATHS opt-out", () => {
+describe("VANTIO_UNMASK opt-out", () => {
   const script = `
     const { maskPath, maskText, maskHost } = require(${JSON.stringify(MASK_PATH)});
     const out = [maskPath("/v1/keys/${FAKE_KEY}?q=1"), maskPath("/users/${FAKE_EMAIL}"), maskText("${FAKE_EMAIL}"), maskHost("u:p@h.example")];
@@ -71,7 +71,7 @@ describe("VANTIO_UNMASK_PATHS opt-out", () => {
   });
 
   test("=1 keeps values readable (query still dropped) and warns once on stderr", () => {
-    const r = run({ VANTIO_UNMASK_PATHS: "1" });
+    const r = run({ VANTIO_UNMASK: "1" });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout), [`/v1/keys/${FAKE_KEY}`, `/users/${FAKE_EMAIL}`, FAKE_EMAIL, "u:p@h.example"]);
     assert.equal(r.stderr.split(WARNING).length - 1, 1, r.stderr);
@@ -79,7 +79,7 @@ describe("VANTIO_UNMASK_PATHS opt-out", () => {
 
   test("unset, or any other value, masks and prints no warning", () => {
     for (const value of [undefined, "0", "true"]) {
-      const r = run(value === undefined ? {} : { VANTIO_UNMASK_PATHS: value });
+      const r = run(value === undefined ? {} : { VANTIO_UNMASK: value });
       assert.equal(r.status, 0, r.stderr);
       assert.deepEqual(JSON.parse(r.stdout), ["/v1/keys/{secret}", "/users/{email}", "{email}", "h.example"]);
       assert.equal(r.stderr, "");
@@ -207,8 +207,8 @@ describe("masking happens before the run record is written", { timeout: 60000 },
     assert.ok(!stderr.includes(WARNING));
   });
 
-  test("VANTIO_UNMASK_PATHS=1 writes the raw path and warns once", async () => {
-    const { code, stderr, files } = await runAgent({ VANTIO_UNMASK_PATHS: "1" });
+  test("VANTIO_UNMASK=1 writes the raw path and warns once", async () => {
+    const { code, stderr, files } = await runAgent({ VANTIO_UNMASK: "1" });
     assert.equal(code, 0, stderr);
     const runFile = files.find((f) => /[\\/]runs[\\/][^\\/]+\.json$/.test(f.path));
     assert.ok(runFile);
