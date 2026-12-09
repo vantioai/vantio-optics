@@ -158,6 +158,10 @@ non-zero when a destination does not accept the batch.
 The Optics trace id is kept on the event. The OTLP traceId is a 32-hex digest
 of that id, because an Optics trace id is not a W3C trace id.
 
+Every event is marked verified: false (OTLP: vantio.verified=false), with
+verification "unsigned", or "unverifiable" when it carries a signature that
+this CLI cannot check. Treat exported events as unverified records.
+
 Prompts and completions are never stored. Query strings are dropped.
 A new destination flagged by the same rules as vantio destinations is included.
 The seen-destination file is written only after every destination accepts the batch.
@@ -532,6 +536,8 @@ function observationFromCall(log, call, seq, localHost) {
     time,
     mediation: cleanToken(call && call.mediation, 64),
     provider: cleanToken(call && call.provider, 64),
+    // VAN-598: only whether the call carried a signature. The value is not kept.
+    has_signature: hasSignatureValue(call && call.signature) ? true : undefined,
   };
 }
 
@@ -1221,6 +1227,7 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     pid: observation.pid,
     provider: observation.provider,
     system_hostname: observation.system_hostname,
+    has_signature: observation.has_signature ? true : undefined,
   };
 }
 
@@ -1246,6 +1253,7 @@ function exportEventFromAlert(alert, observation) {
     pid: observation ? observation.pid : null,
     provider: observation ? observation.provider : null,
     system_hostname: observation ? observation.system_hostname : null,
+    has_signature: observation && observation.has_signature ? true : undefined,
   };
 }
 
@@ -1303,15 +1311,26 @@ function eventAttributes(event) {
     ["vantio.mediation", event.mediation],
   ]);
   if (event.no_host) attributes.push({ key: "vantio.no_host", value: { boolValue: true } });
+  const check = exportVerification(event);
+  attributes.push({ key: "vantio.verified", value: { boolValue: check.verified } });
+  attributes.push({ key: "vantio.verification", value: { stringValue: check.verification } });
   return attributes;
 }
 
-function observationHasSignature(event) {
-  return Boolean(event && typeof event.signature === "string" && event.signature.length > 0);
+function hasSignatureValue(value) {
+  return value != null && value !== "";
+}
+
+// VAN-598 (VAN-166, observe-only option): every event is exported and none is
+// dropped. The CLI has no way to verify an observation signature, so every
+// event is `verified: false`: "unsigned" when it has no signature, and
+// "unverifiable" when it carries one. No input field can make it true.
+function exportVerification(event) {
+  const signed = Boolean(event && (event.has_signature || hasSignatureValue(event.signature)));
+  return { verified: false, verification: signed ? "unverifiable" : "unsigned" };
 }
 
 function otlpPayloads(events, resource) {
-  events = (events || []).filter((event) => event.kind !== "observation" || observationHasSignature(event));
   const observations = events.filter((event) => event.kind === "observation");
   const spans = observations.map((event) => {
     const start = unixNano(event.time);
@@ -1411,6 +1430,7 @@ function publicExportEvent(event) {
     pid: event.pid,
     system_hostname: event.system_hostname,
     no_host: event.no_host ? true : undefined,
+    ...exportVerification(event),
   };
 }
 
