@@ -844,6 +844,8 @@ test("OTLP export: a known-host run is unchanged", { timeout: 60000 }, async () 
   assert.equal(spans.length, 1);
   assert.equal(attr(spans[0].attributes, "server.address").value.stringValue, "llm.example.test");
   assert.equal(attr(spans[0].attributes, "vantio.no_host"), undefined);
+  // VAN-598: exported, and marked unverified (no signature).
+  assert.deepEqual(attr(spans[0].attributes, "vantio.verified").value, { boolValue: false });
   assert.deepEqual(points.map((p) => [attr(p.attributes, "server.address").value.stringValue, p.asInt]), [["llm.example.test", "300"]]);
 });
 
