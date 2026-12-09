@@ -11,6 +11,7 @@ import {
   proveMarkdown,
   discoverLocal,
   UPGRADE_PATH,
+  runMachine,
   runsDir,
 } from "./runs.js";
 
@@ -73,7 +74,7 @@ export function createOpticsMcpServer() {
         vantio_run_log: log.vantio_run_log,
         trace_id: log.trace_id,
         pid: log.pid,
-        machine: log.machine,
+        machine: runMachine(log),
         started_at: log.started_at,
         generated_at: log.generated_at,
         duration_ms: log.duration_ms,
