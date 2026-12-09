@@ -32,6 +32,8 @@ const {
   runRecordIntervalMs,
   runStateOf,
   watchLiveJournal,
+  isJournalGap,
+  journalGapText,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
 
@@ -1509,6 +1511,10 @@ async function tailCommand(args) {
     if (!event || event.error) {
       const detail = event && event.error && event.error.message ? event.error.message.split("\n")[0] : "failed";
       process.stderr.write(`vantio tail: could not read a live record: ${detail}\n`);
+      return;
+    }
+    if (isJournalGap(event)) {
+      process.stderr.write(`vantio tail: ${journalGapText(event)}\n`);
       return;
     }
     if (event.flag !== "new_destination") return;

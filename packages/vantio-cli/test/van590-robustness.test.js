@@ -122,6 +122,8 @@ describe("live journal", () => {
         features.noteLiveCall({ hostname: "api.openai.com", method: "POST", path: `/v1/${i}`, ts: "2026-12-08T00:00:00.000Z" },
           { program: "agent.js", trace_id: "0x590", pid: 1 });
       }
+      // Known destinations' lines are batched (VAN-584); write them out.
+      features.flushLiveJournal(0);
       const live = join(home, "live.jsonl");
       assert.ok(existsSync(`${live}.1`), "the full journal was kept as live.jsonl.1");
       // The size is checked before each append, so a journal passes the
@@ -140,6 +142,8 @@ describe("live journal", () => {
         features.noteLiveCall({ hostname: "api.openai.com", method: "POST", path: `/v1/${i}`, ts: "2026-12-08T00:00:00.000Z" },
           { program: "agent.js", trace_id: "0x590", pid: 1 });
       }
+      // Known destinations' lines are batched (VAN-584); write them out.
+      features.flushLiveJournal(0);
       assert.equal(existsSync(join(home, "live.jsonl.1")), false);
       assert.equal(readFileSync(join(home, "live.jsonl"), "utf8").trim().split("\n").length, 5);
     });
@@ -249,6 +253,38 @@ if (mode === "idle") {
     assert.equal(rec.truncated, false);
     assert.equal("calls_limit" in rec, false);
     assert.equal(rec.summary.total_calls, 2);
+  });
+
+  // VAN-584 + VAN-590: the run record counts first sightings that waited for
+  // a busy seen lock and live journal lines that were not written.
+  test("the record carries calls_deferred and journal_lines_dropped, 0 when none", async () => {
+    const h = newHome();
+    const r = await run(h, ["node", join(work, "calls.mjs"), String(port), "4"]);
+    assert.equal(r.status, 0, r.stderr);
+    const rec = onlyRecord(h);
+    assert.equal(rec.calls_deferred, 0);
+    assert.equal(rec.journal_lines_dropped, 0);
+  });
+
+  test("a busy seen lock counts calls_deferred; a busy journal lock counts journal_lines_dropped", async () => {
+    const held = (h, name) => {
+      mkdirSync(join(h.vantioHome, name), { recursive: true });
+      // Held by this test process, which is alive, so it is not taken over.
+      writeFileSync(join(h.vantioHome, name, "owner"), String(process.pid));
+    };
+    const seen = newHome();
+    held(seen, "seen.lock");
+    const a = await run(seen, ["node", join(work, "calls.mjs"), String(port), "4"]);
+    assert.equal(a.status, 0, a.stderr);
+    assert.equal(onlyRecord(seen).calls_deferred, 4);
+    const journal = newHome();
+    held(journal, "journal.lock");
+    const b = await run(journal, ["node", join(work, "calls.mjs"), String(port), "4"]);
+    assert.equal(b.status, 0, b.stderr);
+    const rec = onlyRecord(journal);
+    assert.equal(rec.calls_deferred, 0);
+    assert.equal(rec.journal_lines_dropped, 4);
+    assert.match(b.stderr, /live journal: 4 line\(s\) not written \(exit_timeout=4\)/);
   });
 
   test("an unchanged running record is not rewritten; a new call is", async () => {

@@ -430,22 +430,56 @@ def _allowlist_suppresses(destination: str, allowlist: dict[str, Any]) -> bool:
 _SEEN_LOCK_STALE_S = 10.0
 
 
-def _take_stale_seen_lock(lock: str) -> bool:
-    """Return True when the caller should retry mkdir at once."""
+# With a live owner pid, a lock is taken over only after this long, in case
+# the pid was reused. Same rule as the Node CLI.
+_LOCK_OWNER_STALE_S = 60.0
+
+
+def _lock_owner(lock: str) -> Optional[str]:
+    """The pid in the lock's `owner` file (Node and Python write it), or None."""
     try:
-        mtime = os.stat(lock).st_mtime
+        with open(os.path.join(lock, "owner"), encoding="ascii") as handle:
+            text = handle.read().strip()
+    except (OSError, ValueError):
+        return None
+    return text if text.isascii() and text.isdigit() else None
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
     except OSError:
         return True
-    if time.time() - mtime <= _SEEN_LOCK_STALE_S:
-        return False
+    return True
+
+
+def _take_stale_seen_lock(lock: str) -> bool:
+    """Return True when the caller should retry mkdir at once. A lock is stale
+    when its owner pid is not running, or, with no owner file, when it is older
+    than _SEEN_LOCK_STALE_S (VAN-386). Used for seen.lock and journal.lock."""
+    owner = _lock_owner(lock)
+    owner_dead = owner is not None and int(owner) != os.getpid() and not _pid_alive(int(owner))
+    limit = _LOCK_OWNER_STALE_S if owner is not None else _SEEN_LOCK_STALE_S
+    if not owner_dead:
+        try:
+            mtime = os.stat(lock).st_mtime
+        except OSError:
+            return True
+        if time.time() - mtime <= limit:
+            return False
     aside = f"{lock}.stale-{os.getpid()}-{time.time_ns()}"
     try:
         os.rename(lock, aside)
     except OSError:
         return True
     try:
-        # Another process may have taken over between our stat and rename.
-        if time.time() - os.stat(aside).st_mtime <= _SEEN_LOCK_STALE_S:
+        # Another process may have taken over between our check and rename.
+        still = _lock_owner(aside) == owner and (owner_dead or time.time() - os.stat(aside).st_mtime > limit)
+        if not still:
             try:
                 os.rename(aside, lock)
             except OSError:
@@ -460,6 +494,17 @@ def _take_stale_seen_lock(lock: str) -> bool:
     return True
 
 
+def _release_lock(lock: str) -> None:
+    try:
+        os.unlink(os.path.join(lock, "owner"))
+    except OSError:
+        pass
+    try:
+        os.rmdir(lock)
+    except OSError:
+        pass
+
+
 # Per-process state for live calls (VAN-584). A destination this process has
 # already recorded takes no seen lock and does not rewrite
 # seen-destinations.json. A first sighting tries the lock once; when it is
@@ -470,6 +515,9 @@ _live_known: set[tuple[str, str, str, str]] = set()
 # (key, record, home, program, host, queued at monotonic)
 _live_pending: list[tuple[tuple[str, str, str, str], dict[str, Any], str, str, str, float]] = []
 _live_pending_keys: set[tuple[str, str, str, str]] = set()
+# Keys a drain has taken off the queue and not finished. A call to one of them
+# goes to the queue too, so it cannot pass the drained lines (call order).
+_live_draining: set[tuple[str, str, str, str]] = set()
 _live_wake = threading.Event()
 _live_worker: Optional[threading.Thread] = None
 # One drain round at a time (worker or exit), so the exit flush waits for
@@ -489,14 +537,24 @@ def _live_home() -> str:
 
 
 def _try_seen_lock(lock: str) -> bool:
-    """One attempt, no waiting. True when this process now holds the lock."""
+    """One attempt, no waiting. True when this process now holds the lock. Its
+    pid goes in `owner`, so a killed holder's lock is taken over at once."""
     for _ in range(3):
         try:
             os.mkdir(lock, 0o700)
-            return True
         except FileExistsError:
             if not _take_stale_seen_lock(lock):
                 return False
+            continue
+        try:
+            fd = os.open(os.path.join(lock, "owner"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, str(os.getpid()).encode("ascii"))
+            finally:
+                os.close(fd)
+        except OSError:
+            pass  # the age rule still applies
+        return True
     return False
 
 
@@ -517,19 +575,179 @@ def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool) -> di
     }
 
 
-def _write_journal(home: str, text: str) -> None:
-    journal = os.path.join(home, "live.jsonl")
+# live.jsonl: one lock for every append and every rotation (VAN-584 +
+# VAN-590), the same as the Node CLI. Lines are appended, and the journal is
+# rotated, only under <home>/journal.lock, so no line lands in a file already
+# renamed to live.jsonl.1. A writer does not rotate over a live.jsonl.1 that a
+# running reader (live.readers/<pid>.json) has not finished, up to
+# four times the limit and at least 4 MiB (as the CLI); past that it rotates and writes a
+# journal_gap line with the count the reader missed. A full queue also writes
+# a journal_gap line, and every dropped line is reported on stderr at exit.
+_JOURNAL_QUEUE_MAX = 10000
+_JOURNAL_RETRY_S = 0.005
+_JOURNAL_EXIT_BUDGET_S = 2.0
+_LIVE_JOURNAL_HOLD_FACTOR = 4
+_LIVE_JOURNAL_HOLD_MIN_BYTES = 4 * 1024 * 1024
+_journal_gaps: dict[str, int] = {}  # home -> lines dropped, not yet noted in its journal
+_journal_dropped = {"queue_full": 0, "exit_timeout": 0, "write_error": 0, "sighting_failed": 0}
+# First sightings queued because the seen lock was busy.
+_live_deferred = [0]
+
+
+def _live_journal_counts() -> dict[str, int]:
+    """Run-record fields (VAN-584 + VAN-590, read by VAN-600). 0 when none."""
+    d = _journal_dropped
+    return {
+        "calls_deferred": _live_deferred[0],
+        "journal_lines_dropped": d["queue_full"] + d["exit_timeout"] + d["write_error"],
+    }
+
+
+def _journal_gap_line(reason: str, count: int) -> str:
+    return json.dumps({
+        "schema": "vantio.optics.live.v1",
+        "kind": "journal_gap",
+        "reason": reason,
+        "lines_dropped": count,
+        "time": datetime.now(timezone.utc).isoformat(),
+        "pid": os.getpid(),
+    }) + "\n"
+
+
+def _take_journal_lock(home: str, budget_s: float) -> Optional[str]:
+    if not os.path.isdir(home):
+        os.makedirs(home, mode=0o700, exist_ok=True)
+    lock = os.path.join(home, "journal.lock")
+    started = time.monotonic()
+    while not _try_seen_lock(lock):
+        if budget_s <= 0 or time.monotonic() - started > budget_s:
+            return None
+        time.sleep(0.002)
+    return lock
+
+
+def _live_readers(home: str) -> list[tuple[int, str, int]]:
+    """(pid, ino, offset) of readers following this journal now."""
+    folder = os.path.join(home, "live.readers")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    readers = []
+    for name in names:
+        stem, dot, ext = name.partition(".")
+        if ext != "json" or not (stem.isascii() and stem.isdigit()):
+            continue
+        pid = int(stem)
+        if not _pid_alive(pid):
+            try:
+                os.unlink(os.path.join(folder, name))
+            except OSError:
+                pass
+            continue
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                cursor = json.load(handle)
+            if isinstance(cursor.get("ino"), str) and isinstance(cursor.get("offset"), int):
+                readers.append((pid, cursor["ino"], cursor["offset"]))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return readers
+
+
+def _count_newlines(path: str, start: int) -> int:
+    count = 0
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(max(0, start))
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                count += block.count(b"\n")
+    except OSError:
+        pass
+    return count
+
+
+def _rotate_journal_locked(home: str, journal: str, size: int) -> int:
+    """Caller holds the journal lock. Returns the new file's size, or -1 when
+    the rotation is held for a reader that has not finished live.jsonl.1."""
+    older = journal + ".1"
+    try:
+        older_ino: Optional[str] = str(os.stat(older).st_ino)
+    except OSError:
+        older_ino = None
+    lost = 0
+    behind: list[tuple[int, str, int]] = []
+    if older_ino is not None:
+        behind = [reader for reader in _live_readers(home) if reader[1] == older_ino]
+        if behind:
+            if size < max(_live_journal_max_bytes() * _LIVE_JOURNAL_HOLD_FACTOR, _LIVE_JOURNAL_HOLD_MIN_BYTES):
+                return -1
+            lost = _count_newlines(older, min(offset for _pid, _ino, offset in behind))
+    os.replace(journal, older)
+    if not lost:
+        return 0
+    # The readers left behind now start at the top of the new live.jsonl.1, so
+    # it is held for them again, and they reach the gap line after it.
+    try:
+        moved = str(os.stat(older).st_ino)
+    except OSError:
+        moved = None
+    for pid, _ino, _offset in behind if moved is not None else []:
+        cursor = os.path.join(home, "live.readers", f"{pid}.json")
+        temporary = f"{cursor}.{os.getpid()}.{os.urandom(6).hex()}.tmp"
+        try:
+            with open(temporary, "w", encoding="utf-8") as handle:
+                json.dump({"pid": pid, "ino": moved, "offset": 0}, handle)
+            os.replace(temporary, cursor)
+        except OSError:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+    gap = _journal_gap_line("rotation_forced", lost)
     with open(journal, "a", encoding="utf-8") as handle:
-        handle.write(text)
+        handle.write(gap)
+    return len(gap.encode("utf-8"))
+
+
+def _write_journal(home: str, text: str) -> None:
+    """Caller holds the journal lock of `home`. Appends the lines in `text` in
+    order; the size is checked before each line, so a file passes the limit by
+    at most one line."""
+    journal = os.path.join(home, "live.jsonl")
+    limit = _live_journal_max_bytes()
+    try:
+        size = os.stat(journal).st_size
+    except OSError:
+        size = 0
+    held = False
+    chunk: list[str] = []
+    for line in text.splitlines(keepends=True):
+        if not held and size >= limit:
+            if chunk:
+                with open(journal, "a", encoding="utf-8") as handle:
+                    handle.write("".join(chunk))
+                chunk = []
+            after = _rotate_journal_locked(home, journal, size)
+            if after < 0:
+                held = True
+            else:
+                size = after
+        chunk.append(line)
+        size += len(line.encode("utf-8"))
+    if chunk:
+        with open(journal, "a", encoding="utf-8") as handle:
+            handle.write("".join(chunk))
     try:
         os.chmod(journal, 0o600)
     except OSError:
         pass
 
 
-# Journal lines for known destinations are buffered per process and written by
-# a background thread every _JOURNAL_FLUSH_S, at once when _JOURNAL_BATCH lines
-# wait, and at exit (VAN-584). The caller's thread never writes them.
+# Journal lines are buffered per process and written by a background thread
+# every _JOURNAL_FLUSH_S, at once when _JOURNAL_BATCH lines wait, and at exit
+# (VAN-584). A known destination's caller thread never writes them. A first
+# sighting tries to write at once, without waiting for any lock.
 _JOURNAL_FLUSH_S = 0.25
 _JOURNAL_BATCH = 64
 _journal_buf: list[tuple[str, str]] = []  # (home, line), in call order
@@ -540,36 +758,70 @@ _journal_wake = threading.Event()
 _journal_flusher: Optional[threading.Thread] = None
 
 
-def _flush_journal() -> None:
-    with _journal_write_lock:
+def _flush_journal_locked(budget_s: float) -> bool:
+    """Caller holds _journal_write_lock. Returns False when a journal lock was
+    busy and lines are still buffered."""
+    while True:
         with _journal_buf_lock:
-            lines = list(_journal_buf)
-            _journal_buf.clear()
-        start = 0
-        while start < len(lines):
-            home = lines[start][0]
-            end = start
-            while end < len(lines) and lines[end][0] == home:
-                end += 1
+            if _journal_buf:
+                home = _journal_buf[0][0]
+                count = 0
+                while count < len(_journal_buf) and _journal_buf[count][0] == home:
+                    count += 1
+            elif _journal_gaps:
+                home, count = next(iter(_journal_gaps)), 0
+            else:
+                return True
+        try:
+            lock = _take_journal_lock(home, budget_s)
+        except OSError:
+            with _journal_buf_lock:
+                del _journal_buf[:count]
+                _journal_gaps.pop(home, None)
+                _journal_dropped["write_error"] += count
+            continue
+        if lock is None:
+            return False
+        try:
+            with _journal_buf_lock:
+                lines = [line for _home, line in _journal_buf[:count]]
+                del _journal_buf[:count]
+                gap = _journal_gaps.pop(home, 0)
+            if gap:
+                lines.append(_journal_gap_line("queue_full", gap))
             try:
-                _write_journal(home, "".join(line for _home, line in lines[start:end]))
-            except OSError as exc:
-                sys.stderr.write(f"[ ∅ VANTIO ] could not record the live destination: {exc}\n")
-            start = end
+                _write_journal(home, "".join(lines))
+            except OSError:
+                with _journal_buf_lock:
+                    _journal_dropped["write_error"] += count
+        finally:
+            _release_lock(lock)
+
+
+def _flush_journal(budget_s: float = _JOURNAL_EXIT_BUDGET_S) -> bool:
+    with _journal_write_lock:
+        return _flush_journal_locked(budget_s)
 
 
 def _journal_flusher_loop() -> None:
+    wait = _JOURNAL_FLUSH_S
     while True:
-        _journal_wake.wait(_JOURNAL_FLUSH_S)
+        _journal_wake.wait(wait)
         _journal_wake.clear()
-        _flush_journal()
+        with _journal_write_lock:
+            done = _flush_journal_locked(0)
+        wait = _JOURNAL_FLUSH_S if done else _JOURNAL_RETRY_S
 
 
 def _buffer_journal(home: str, event: dict[str, Any]) -> None:
     global _journal_flusher
     start = None
     with _journal_buf_lock:
-        _journal_buf.append((home, json.dumps(event) + "\n"))
+        if len(_journal_buf) >= _JOURNAL_QUEUE_MAX:
+            _journal_dropped["queue_full"] += 1
+            _journal_gaps[home] = _journal_gaps.get(home, 0) + 1
+        else:
+            _journal_buf.append((home, json.dumps(event) + "\n"))
         full = len(_journal_buf) >= _JOURNAL_BATCH
         if _journal_flusher is None or not _journal_flusher.is_alive():
             start = threading.Thread(target=_journal_flusher_loop, name="vantio-live-journal", daemon=True)
@@ -581,23 +833,37 @@ def _buffer_journal(home: str, event: dict[str, Any]) -> None:
 
 
 def _append_journal(home: str, event: dict[str, Any]) -> None:
-    """A first sighting's line: buffered lines go first, so the file keeps call order."""
-    with _journal_write_lock:
-        with _journal_buf_lock:
-            lines = list(_journal_buf)
-            _journal_buf.clear()
-        lines.append((home, json.dumps(event) + "\n"))
-        start = 0
-        while start < len(lines):
-            target = lines[start][0]
-            end = start
-            while end < len(lines) and lines[end][0] == target:
-                end += 1
-            _write_journal(target, "".join(line for _home, line in lines[start:end]))
-            start = end
+    """A first sighting's line: queued behind earlier lines, so the file keeps
+    call order, and written now when no flush is running and the journal lock
+    is free. Otherwise the background thread writes it soon. Never waits."""
+    _buffer_journal(home, event)
+    _try_flush_journal_now()
 
 
-def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], home: str, program: str, host: str) -> None:
+def _try_flush_journal_now() -> None:
+    if _journal_write_lock.acquire(blocking=False):
+        try:
+            done = _flush_journal_locked(0)
+        finally:
+            _journal_write_lock.release()
+        if done:
+            return
+    _journal_wake.set()
+
+
+def _report_journal_drops() -> None:
+    counts = [(reason, n) for reason, n in _journal_dropped.items() if n > 0]
+    if not counts:
+        return
+    total = sum(n for _reason, n in counts)
+    detail = ", ".join(f"{reason}={n}" for reason, n in counts)
+    try:
+        sys.stderr.write(f"[ ∅ VANTIO ] live journal: {total} line(s) not written ({detail})\n")
+    except Exception:
+        pass
+
+
+def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], home: str, program: str, host: str, flush: bool = True) -> None:
     """Caller holds the seen lock of `home`."""
     allow_path = os.path.join(home, "allowlist.json")
     allowlist: dict[str, Any] = {}
@@ -648,8 +914,10 @@ def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], 
     with _live_lock:
         _live_known.add(key)
     event = _live_event(rec, program, host, fresh)
-    _rotate_live_journal(os.path.join(home, "live.jsonl"))
-    _append_journal(home, event)
+    if flush:
+        _append_journal(home, event)
+    else:
+        _buffer_journal(home, event)
     if fresh:
         sys.stderr.write(
             "New destination\n"
@@ -659,12 +927,14 @@ def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], 
         )
 
 
-def _take_live_pending(home: str) -> list[tuple[tuple[str, str, str, str], dict[str, Any], str, str, str, float]]:
+def _take_live_pending(home: str, draining: bool = False) -> list[tuple[tuple[str, str, str, str], dict[str, Any], str, str, str, float]]:
     global _live_pending, _live_pending_keys
     with _live_lock:
         items = [item for item in _live_pending if item[2] == home]
         _live_pending = [item for item in _live_pending if item[2] != home]
         _live_pending_keys = {item[0] for item in _live_pending}
+        if draining:
+            _live_draining.update(item[0] for item in items)
     return items
 
 
@@ -686,24 +956,36 @@ def _drain_live_round_locked(budget_s: float) -> bool:
             held = _try_seen_lock(lock)
         except OSError as exc:
             for _item in _take_live_pending(home):
+                _journal_dropped["sighting_failed"] += 1
                 sys.stderr.write(f"[ ∅ VANTIO ] could not record the live destination: {exc}\n")
             continue
         if not held:
             if now - oldest > budget_s:
                 for _item in _take_live_pending(home):
+                    _journal_dropped["sighting_failed"] += 1
                     sys.stderr.write("[ ∅ VANTIO ] could not record the live destination: seen destination file is busy\n")
             continue
+        taken = []
         try:
-            for key, rec, item_home, program, host, _queued in _take_live_pending(home):
+            taken = _take_live_pending(home, draining=True)
+            for key, rec, item_home, program, host, _queued in taken:
                 try:
-                    _record_first_sighting(key, rec, item_home, program, host)
+                    with _live_lock:
+                        known = key in _live_known
+                    if known:
+                        # Recorded earlier in this drain: no second seen-file read or write.
+                        _buffer_journal(item_home, _live_event(rec, program, host, False))
+                        continue
+                    _record_first_sighting(key, rec, item_home, program, host, flush=False)
                 except Exception as exc:
+                    _journal_dropped["sighting_failed"] += 1
                     sys.stderr.write(f"[ ∅ VANTIO ] could not record the live destination: {exc}\n")
+            # The drained lines in one journal write (never waits for the lock).
+            _try_flush_journal_now()
         finally:
-            try:
-                os.rmdir(lock)
-            except OSError:
-                pass
+            with _live_lock:
+                _live_draining.difference_update(item[0] for item in taken)
+            _release_lock(lock)
     with _live_lock:
         return bool(_live_pending)
 
@@ -742,7 +1024,13 @@ def _flush_live_at_exit() -> None:
         for index, item in enumerate(_live_pending):
             _live_pending[index] = item[:5] + (time.monotonic(),)
     _drain_live_pending(_LIVE_EXIT_BUDGET_S)
-    _flush_journal()
+    with _journal_write_lock:
+        if not _flush_journal_locked(_JOURNAL_EXIT_BUDGET_S):
+            with _journal_buf_lock:
+                _journal_dropped["exit_timeout"] += len(_journal_buf)
+                _journal_buf.clear()
+                _journal_gaps.clear()
+    _report_journal_drops()
 
 
 atexit.register(_flush_live_at_exit)
@@ -752,9 +1040,13 @@ def _live_after_fork_in_child() -> None:
     """The parent's worker thread and its lock state do not exist in a child (VAN-492)."""
     global _live_lock, _live_worker, _live_wake, _live_pending, _live_pending_keys, _live_drain_lock
     global _journal_buf, _journal_buf_lock, _journal_write_lock, _journal_wake, _journal_flusher
+    global _journal_gaps, _journal_dropped, _live_deferred
     _live_lock = threading.Lock()
     # The parent writes its own buffered lines; the child starts empty.
     _journal_buf = []
+    _journal_gaps = {}
+    _journal_dropped = {reason: 0 for reason in _journal_dropped}
+    _live_deferred = [0]
     _journal_buf_lock = threading.Lock()
     _journal_write_lock = threading.Lock()
     _journal_wake = threading.Event()
@@ -765,6 +1057,7 @@ def _live_after_fork_in_child() -> None:
     # The parent still owns its queued sightings; the child does not repeat them.
     _live_pending = []
     _live_pending_keys = set()
+    _live_draining.clear()
 
 
 if hasattr(os, "register_at_fork"):
@@ -785,16 +1078,6 @@ def _live_journal_max_bytes(value: Optional[str] = None) -> int:
     return max(_LIVE_JOURNAL_MAX_BYTES_MIN, int(raw))
 
 
-def _rotate_live_journal(journal: str) -> None:
-    """Called under the seen lock. A full live.jsonl becomes live.jsonl.1 (VAN-590)."""
-    try:
-        size = os.stat(journal).st_size
-    except OSError:
-        return
-    if size >= _live_journal_max_bytes():
-        os.replace(journal, journal + ".1")
-
-
 def _note_live(rec: dict[str, Any]) -> None:
     """Record the destination while the call is happening. Does not stop the call."""
     try:
@@ -805,7 +1088,7 @@ def _note_live(rec: dict[str, Any]) -> None:
         program = _program_label()
         key = (home, "connection", program, host)
         with _live_lock:
-            known = key in _live_known and key not in _live_pending_keys
+            known = key in _live_known and key not in _live_pending_keys and key not in _live_draining
             waiting = any(item[2] == home for item in _live_pending)
         if known:
             # Seen by this process already: no seen lock, no seen-file write.
@@ -817,14 +1100,12 @@ def _note_live(rec: dict[str, Any]) -> None:
             try:
                 _record_first_sighting(key, rec, home, program, host)
             finally:
-                try:
-                    os.rmdir(lock)
-                except OSError:
-                    pass
+                _release_lock(lock)
             return
         # The lock is busy (or sightings for this home are already waiting,
         # to keep their order): hand it to the background thread. Never sleep here.
         with _live_lock:
+            _live_deferred[0] += 1
             _live_pending.append((key, dict(rec), home, program, host, time.monotonic()))
             _live_pending_keys.add(key)
         _ensure_live_worker()
@@ -2869,6 +3150,9 @@ def _write_run_log(running: bool = False) -> None:
             # VAN-590: `calls` lists at most calls_limit calls. The summary counts all.
             "truncated": over_calls > 0,
             **({"calls_limit": _run_max_calls, "calls_dropped": over_calls} if over_calls > 0 else {}),
+            # VAN-584 + VAN-590: first sightings that waited for a busy seen
+            # lock, and live.jsonl lines not written. 0 when none.
+            **_live_journal_counts(),
             "calls": calls_now,
             "summary": {
                 "total_calls": len(counted) + (over_calls - over_no_host),
@@ -2910,6 +3194,18 @@ def _write_run_log(running: bool = False) -> None:
 
 def _finish_run_log() -> None:
     """Stop the running record, then write the final record that replaces it."""
+    # Buffered live lines are written first, so the final record has the
+    # final counts. Lines the journal lock still blocks after the exit budget
+    # are dropped and counted here (exit_timeout), as at process exit.
+    try:
+        with _journal_write_lock:
+            if not _flush_journal_locked(_JOURNAL_EXIT_BUDGET_S):
+                with _journal_buf_lock:
+                    _journal_dropped["exit_timeout"] += len(_journal_buf)
+                    _journal_buf.clear()
+                    _journal_gaps.clear()
+    except Exception:
+        pass
     global _run_closed, _run_owner_pid
     _stop_running_record()
     with _run_write_lock:

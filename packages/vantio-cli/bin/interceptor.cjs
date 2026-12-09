@@ -39,6 +39,8 @@ const {
 const {
   formatLiveAlert,
   noteLiveCall,
+  flushLiveAtExit,
+  liveJournalStats,
   programLabelFromArgv,
   runRecordHeartbeatMs,
   runRecordIntervalMs,
@@ -2248,6 +2250,15 @@ function runTotals() {
   };
 }
 
+function liveJournalCounts() {
+  try {
+    const stats = liveJournalStats();
+    return { calls_deferred: stats.calls_deferred, journal_lines_dropped: stats.journal_lines_dropped };
+  } catch {
+    return { calls_deferred: 0, journal_lines_dropped: 0 };
+  }
+}
+
 function writeRunLogFile(running) {
   // Only the owner of the run writes its record, running or final.
   if (!ownsRunRecord) return;
@@ -2311,6 +2322,10 @@ function writeRunLogFile(running) {
       // VAN-590: `calls` lists at most calls_limit calls. The summary counts all.
       truncated:     _overflow.calls > 0,
       ...(_overflow.calls > 0 ? { calls_limit: RUN_MAX_CALLS, calls_dropped: _overflow.calls } : {}),
+      // VAN-584 + VAN-590: first sightings that waited for a busy seen lock,
+      // and live.jsonl lines not written (full queue, lock busy at exit,
+      // write error). 0 when none.
+      ...liveJournalCounts(),
       calls: _calls.map((call) => ({
         hostname:      call.hostname,
         provider:      call.provider || guessProvider(call.hostname),
@@ -2426,6 +2441,9 @@ process.on("exit", () => {
   // draining), so the ping is emitted once after the first completed in-scope
   // call is recorded. This handler only prints the local summary.
 
+  // Live journal lines are written (or counted as dropped) first, so the
+  // final record carries the final counts.
+  try { flushLiveAtExit(); } catch { /* counted inside; never stops the exit */ }
   // The final record replaces the running one. It has no run_state.
   writeRunLogFile(false);
 

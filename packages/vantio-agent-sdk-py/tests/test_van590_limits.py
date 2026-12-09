@@ -190,6 +190,8 @@ class LiveJournalRotationTests(_Base):
         for i in range(n):
             obs._note_live({"hostname": "api.openai.com", "method": "POST", "path": f"/v1/{i}",
                             "bytes": 1, "ts": "2026-12-08T00:00:00+00:00"})
+        # Known destinations' lines are batched (VAN-584); write them out.
+        obs._flush_journal()
 
     def test_full_journal_is_rotated(self) -> None:
         os.environ["VANTIO_LIVE_JOURNAL_MAX_BYTES"] = "4096"
