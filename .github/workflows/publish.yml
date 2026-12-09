@@ -78,9 +78,9 @@ jobs:
       - name: Publish allowlisted packages
         run: |
           set -euo pipefail
-          npm publish --access public ./packages/vantio-cli
-          npm publish --access public ./packages/vantio-agent-sdk
-          npm publish --access public ./packages/vantio-optics-mcp
+          npm publish --provenance --access public ./packages/vantio-cli
+          npm publish --provenance --access public ./packages/vantio-agent-sdk
+          npm publish --provenance --access public ./packages/vantio-optics-mcp
 
   publish-pypi:
     name: Publish vantio-agent-sdk to PyPI

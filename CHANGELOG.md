@@ -62,6 +62,17 @@ As of 2026-11-19 the two versions below are also on the registries. The notes un
 
 `packages/vantio-agent-sdk-py`. Not the PyPI release. The package changelog says a recorded call can append a live event and flag a first connection to a destination that is not on the allowlist. That heading does not upload a wheel or sdist.
 
+### `@vantio/optics-mcp` 0.1.3 (release candidate, not published)
+
+`packages/vantio-optics-mcp`. Security patch. Not on npm. Publishing waits for an owner's go.
+
+- `zod` moves from `^3.25.0` to `^4.6.6`. A fresh install of 0.1.2 resolves zod 3.25.76, which `npm audit` reports as GHSA-mrhx-c7xc-m3w5 (zod before 4.6.6, high).
+- `@modelcontextprotocol/sdk` moves from `^1.29.0` to `^1.32.0`. The 0.1.2 range allows SDK versions with GHSA-22jm-h49p-29qw, GHSA-46jr-4wx8-v453, GHSA-rvq5-wwqv-78pq, GHSA-f897-62hf-6gxq, GHSA-6prh-2h8m-c8cw and GHSA-6qxp-vccf-f47h (all before 1.32.0).
+- Node.js `>=20` (was `>=18.3.0`).
+- The MCP `initialize` reply reports the package version. 0.1.2 reported `0.1.0`.
+- The `optics_upgrade_path` text, two tool notes, the package description and the repository links differ from 0.1.2. These came from earlier changes in this tree, not from this patch.
+- `.github/workflows/publish.yml` passes `--provenance` to `npm publish`. That job stays disabled.
+
 ### Editor extension 0.1.0
 
 `extensions/vantio-optics`. Commands call the `vantio` binary. Not published as an npm package.
