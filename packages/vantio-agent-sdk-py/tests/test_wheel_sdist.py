@@ -115,3 +115,15 @@ class WheelSdistEquivalenceTests(unittest.TestCase):
                 hashlib.sha256(wheel_license_bytes).hexdigest(),
                 hashlib.sha256(sdist_license_bytes).hexdigest(),
             )
+            # PEP 561: the py.typed marker ships in both, so type checkers
+            # read the installed package's annotations.
+            with zipfile.ZipFile(wheel) as archive:
+                self.assertIn("vantio/py.typed", archive.namelist())
+            with tarfile.open(sdist, "r:gz") as archive:
+                self.assertTrue(
+                    any(m.isfile() and m.name.endswith("/vantio/py.typed") for m in archive.getmembers()),
+                    "sdist has no vantio/py.typed",
+                )
+
+    def test_py_typed_marker_is_in_the_source_tree(self) -> None:
+        self.assertTrue((ROOT / "vantio" / "py.typed").is_file())
