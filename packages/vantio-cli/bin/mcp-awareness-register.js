@@ -96,7 +96,7 @@ function openLog() {
       if (!record || record.schema !== "vantio.mcp_observation.v1") return;
       const reason = record.decision && record.decision.reason;
       if (reason === "ignored_non_json" || reason === "empty") return;
-      const line = `${JSON.stringify(record)}\n`;
+      const line = `${JSON.stringify(maskMcpRecord(record))}\n`;
       mkdirSync(root, { recursive: true });
       const size = existsSync(file) ? statSync(file).size : 0;
       if (size >= MAX_LOG) return;
@@ -105,6 +105,11 @@ function openLog() {
       // The log is not an availability dependency.
     }
   };
+}
+
+// Server and tool names pass the same mask as recorded paths (VAN-592).
+function maskMcpRecord(record) {
+  return require("./optics-mask.cjs").maskMcpRecord(record);
 }
 
 function patchFetch(runtime, policy, writeLog) {

@@ -24,6 +24,7 @@ const {
   parseArgsErrorLine,
   publicCallView,
 } = require("./optics-cx.cjs");
+const { maskRunLog } = require("./optics-mask.cjs");
 const {
   coverageCommand,
   destinationsCommand,
@@ -1095,7 +1096,8 @@ function readJsonFile(path) {
     return { unreadable: true, error: err };
   }
   try {
-    return { json: JSON.parse(text) };
+    // A run record from before VAN-592 is masked on read.
+    return { json: maskRunLog(JSON.parse(text)) };
   } catch (err) {
     return { corrupt: true, error: err };
   }

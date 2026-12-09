@@ -46,6 +46,7 @@ from typing import Any, Iterator, Optional
 from urllib.parse import urlparse
 
 from . import _terminal
+from ._mask import mask_host, mask_path, mask_text
 from ._outcome import (
     SCHEMA_STATUS,
     apply_customer_outcome,
@@ -569,7 +570,7 @@ def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool) -> di
         "destination": host,
         "trace_id": _trace_id or None,
         "method": rec.get("method"),
-        "path": str(rec.get("path") or "").split("?", 1)[0] or None,
+        "path": mask_path(str(rec.get("path") or "").split("?", 1)[0]) or None,
         "bytes": rec.get("bytes") if isinstance(rec.get("bytes"), int) else rec.get("bytes_observed"),
     }
 
@@ -1297,6 +1298,13 @@ def _record(
         "ts": datetime.now(timezone.utc).isoformat(),
         **extra,
     }
+    # Every record passes here before it is stored or written (VAN-592).
+    rec["hostname"] = mask_host(rec["hostname"])
+    if "path" in rec:
+        rec["path"] = mask_path(rec["path"])
+    for key in ("error", "error_class"):
+        if key in rec:
+            rec[key] = mask_text(rec[key])
     optics = "SUCCESS"
     application = _application_status(rec.get("status"))
     rec["opticsStatus"] = optics

@@ -62,6 +62,7 @@ const c = {
 };
 
 const { parseIngestUrl } = require("./ingest-url.cjs");
+const { maskPath, maskText, maskHost } = require("./optics-mask.cjs");
 const _parsedIngest = parseIngestUrl(process.env.VANTIO_INGEST_URL);
 const INGEST_URL = _parsedIngest.ok ? _parsedIngest.href : (process.env.VANTIO_INGEST_URL || "https://vantio.ai");
 // Keep the path. Do not reduce the URL to its origin.
@@ -115,7 +116,7 @@ for (const h of String(process.env.VANTIO_EXTRA_LLM_HOSTS || "").split(",")) {
   if (t) LLM_HOSTS.add(t);
 }
 
-/** Safe URL metadata — path only, never query string (may contain keys). */
+/** Safe URL metadata — path only, never query string (may contain keys). Secret-looking segments are masked (VAN-592). */
 function extractRequestMeta(input, init) {
   let href = "";
   let method = (init && init.method) || "GET";
@@ -133,7 +134,7 @@ function extractRequestMeta(input, init) {
   let scheme = "https";
   try {
     const u = new URL(href);
-    path = u.pathname || "/";
+    path = maskPath(u.pathname || "/");
     scheme = u.protocol.replace(":", "") || "https";
   } catch {
     /* keep defaults */
@@ -277,6 +278,8 @@ function recordHttpError(record, err, startedMs) {
 
 _calls.push = function vantioRecordCall(...items) {
   for (const item of items) {
+    // A host never keeps user:password@ (VAN-592).
+    if (item && typeof item === "object" && typeof item.hostname === "string") item.hostname = maskHost(item.hostname);
     if (_calls.length < RUN_MAX_CALLS) _pushCall(item);
     else noteOverflowCall(item);
   }
@@ -1055,7 +1058,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       if (req && typeof req.on === "function") {
         try {
           if (typeof req.method === "string" && req.method) record.method = req.method;
-          if (typeof req.path === "string" && req.path) record.path = req.path.split("?")[0];
+          if (typeof req.path === "string" && req.path) record.path = maskPath(req.path);
         } catch { /* ignore */ }
         req.on("response", (res) => {
           try {
@@ -1329,7 +1332,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       try {
         if (headers && typeof headers[":method"] === "string") record.method = headers[":method"];
         else record.method = "GET";
-        if (headers && typeof headers[":path"] === "string") record.path = headers[":path"].split("?")[0];
+        if (headers && typeof headers[":path"] === "string") record.path = maskPath(headers[":path"]);
       } catch { /* ignore */ }
       _calls.push(record);
       reportH2(hostname, "OBSERVED");
@@ -2321,10 +2324,11 @@ function writeRunLogFile(running) {
       // write error). 0 when none.
       ...liveJournalCounts(),
       calls: _calls.map((call) => ({
-        hostname:      call.hostname,
+        hostname:      maskHost(call.hostname),
         provider:      call.provider || guessProvider(call.hostname),
         method:        call.method || null,
-        path:          call.path || null,
+        // Masked again here: every path in the record passes this rule (VAN-592).
+        path:          maskPath(call.path) || null,
         scheme:        call.scheme || null,
         request_bytes: call.request_bytes != null ? call.request_bytes : null,
         bytes:         call.bytes || 0,
@@ -2336,8 +2340,8 @@ function writeRunLogFile(running) {
         ts:            call.ts || null,
         mediation:     call.mediation || null,
         redactions:    call.redactions || 0,
-        error:         call.error || null,
-        error_class:   call.error_class || null,
+        error:         maskText(call.error) || null,
+        error_class:   maskText(call.error_class) || null,
       })),
       summary: {
         total_calls:   totalCalls,

@@ -31,6 +31,7 @@ const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, parseA
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
 const { discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
+const { maskLiveEvent, maskMcpRecord, maskRunLog, maskStoredPath, maskText } = require("./optics-mask.cjs");
 const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
 
 let CLI_VERSION = null;
@@ -299,9 +300,8 @@ function normalizeHost(value) {
 
 function stripPath(value) {
   if (typeof value !== "string" || !value.trim()) return null;
-  const path = value.split("#")[0].split("?")[0];
-  if (!path) return null;
-  return path.length > 512 ? path.slice(0, 512) : path;
+  // Masked by pattern; a path that cannot be handled safely is omitted (VAN-592).
+  return maskStoredPath(value) || null;
 }
 
 function cleanBytes(value) {
@@ -408,7 +408,8 @@ function readJsonObject(path) {
     return { error: err, missing: err && err.code === "ENOENT" };
   }
   try {
-    return { json: JSON.parse(text) };
+    // A run record from before VAN-592 is masked on read.
+    return { json: maskRunLog(JSON.parse(text)) };
   } catch (err) {
     return { error: err, corrupt: true };
   }
@@ -537,7 +538,7 @@ function listMcpRecords(roots) {
       } catch (err) {
         return { error: `could not read ${path}:${i + 1}: ${detailOf(err)}` };
       }
-      if (json && json.schema === "vantio.mcp_observation.v1") records.push(normalizeMcpRecord(json));
+      if (json && json.schema === "vantio.mcp_observation.v1") records.push(maskMcpRecord(normalizeMcpRecord(json)));
     }
   }
   return { records };
@@ -3151,9 +3152,9 @@ function readLiveLines(fd, start, end, events, limit) {
     newline = buf.indexOf(0x0a, consumed);
     if (!line) continue;
     try {
-      events.push(JSON.parse(line));
+      events.push(maskLiveEvent(JSON.parse(line)));
     } catch (err) {
-      events.push({ error: err, raw: line.slice(0, 80) });
+      events.push({ error: err, raw: maskText(line.slice(0, 80)) });
     }
   }
   if (consumed === 0 && got === LIVE_READ_BYTES) {

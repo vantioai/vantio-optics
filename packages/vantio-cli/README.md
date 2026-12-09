@@ -314,6 +314,7 @@ Prompts, completions, header values, and query strings are not export fields.
 | `VANTIO_RUN_RECORD_INTERVAL_MS` | Milliseconds between updates of the running record of a program that has not exited. Default `5000`. Values below `1000` become `1000`. `0` or `off` writes only the final record. |
 | `VANTIO_RUN_RECORD_MAX_CALLS` | Most calls one run record lists. Default `100000`. A positive whole number; anything else gives the default. Node and Python. |
 | `VANTIO_LIVE_JOURNAL_MAX_BYTES` | Size at which `live.jsonl` becomes `live.jsonl.1`. Default `67108864` (64 MiB). Values below `4096` become `4096`. |
+| `VANTIO_UNMASK` | Roadmap, source only. Set to `1` to turn masking off for local debugging: recorded paths, hosts, errors and MCP names are written and shown as recorded. Prints one warning on stderr. See "Path masking" in `docs/products/optics/PRIVACY-AND-SECURITY.md`. |
 | `VANTIO_EXPORT_JSONL` | JSON-lines path used by `vantio export` when `--jsonl` is omitted. |
 | `VANTIO_EXPORT_OTLP` | OTLP/HTTP base URL used when `--otlp` is omitted. |
 | `VANTIO_EXPORT_OTLP_GRPC` | OTLP/gRPC URL used when `--otlp-grpc` is omitted. |
