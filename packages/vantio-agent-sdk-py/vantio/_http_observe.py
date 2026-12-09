@@ -424,22 +424,13 @@ def _take_stale_seen_lock(lock: str) -> bool:
     return True
 
 
-def _vantio_home() -> str:
-    """Directory for run logs. A blank VANTIO_HOME is unset, same as the CLI."""
-    raw = os.environ.get("VANTIO_HOME") or ""
-    home = raw.strip()
-    if home:
-        return home
-    return os.path.join(os.path.expanduser("~"), ".vantio")
-
-
 def _note_live(rec: dict[str, Any]) -> None:
     """Record the destination while the call is happening. Does not stop the call."""
     try:
         host = str(rec.get("hostname") or "").strip().lower()
         if not host or "/" in host or " " in host:
             return
-        home = _vantio_home()
+        home = os.environ.get("VANTIO_HOME") or os.path.join(os.path.expanduser("~"), ".vantio")
         os.makedirs(home, mode=0o700, exist_ok=True)
         lock = os.path.join(home, "seen.lock")
         started = time.time()
@@ -2482,7 +2473,7 @@ def _write_run_log(running: bool = False) -> None:
     if not calls_now or not _trace_id:
         return
     try:
-        home = _vantio_home()
+        home = os.environ.get("VANTIO_HOME") or os.path.join(os.path.expanduser("~"), ".vantio")
         runs = os.path.join(home, "runs")
         os.makedirs(runs, mode=0o700, exist_ok=True)
         now = datetime.now(timezone.utc)
