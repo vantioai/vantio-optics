@@ -15,6 +15,10 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const CLI_PATH = join(__dirname, "..", "bin", "vantio.js");
 export const PY_SDK_DIR = join(__dirname, "..", "..", "vantio-agent-sdk-py");
+// True when this CLI attaches the Node or Python hook to a script launched by
+// name whose first line names node or python (VAN-597 follow-up). Without it,
+// such a launch gets /proc sampling only.
+export const SHEBANG_ATTACH = existsSync(join(__dirname, "..", "bin", "run-shebang.cjs"));
 
 // A stub provider. It reads the request, waits, then answers 200 with JSON.
 // The wait keeps a socket open long enough for the /proc sampler to see it.

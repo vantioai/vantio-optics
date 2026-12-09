@@ -4,23 +4,29 @@
 
 ## Command
 
-When Claude Code was installed with npm, start it through `node`:
+```bash
+vantio run claude
+```
+
+This needs the `vantio run` change in vantio-optics #106. That change is not in a published release yet. With it, `vantio run` reads the first line of `claude`, sees that it is a Node script, and loads the interceptor exactly as `vantio run node <script>` would.
+
+Fallback, for a CLI without that change, or if you want to be explicit:
 
 ```bash
 vantio run node "$(command -v claude)"
 ```
 
-Arguments after the path go to Claude Code, for example `vantio run node "$(command -v claude)" -p "summarize README.md"`.
+Without that change, `vantio run claude` runs but does not load the interceptor, because the CLI then only loads it for a program named `node`, `npx`, `tsx`, or `ts-node`.
 
-Check first that `claude` is a Node script. This should print a line that ends in `node`:
+Arguments go to Claude Code, for example `vantio run claude -p "summarize README.md"`.
+
+Check that `claude` is a Node script. This should print a line that ends in `node`:
 
 ```bash
 head -1 "$(readlink -f "$(command -v claude)")"
 ```
 
-If it prints something else, your `claude` is not a Node script (for example, a build from a native installer). Not verified: whether such a build reads `NODE_OPTIONS`. Treat it as a native binary and use `vantio run claude`, which on Linux gives the `/proc` sampling described in [codex.md](codex.md).
-
-`vantio run claude` on an npm install also runs, but it does not load the interceptor, because `vantio run` only loads it for a program named `node`, `npx`, `tsx`, or `ts-node`.
+If it prints something else, your `claude` is not a Node script (for example, a build from a native installer). Not verified: whether such a build reads `NODE_OPTIONS`. `vantio run claude` then gets only the Linux `/proc` sampling described in [codex.md](codex.md).
 
 ## What Optics records
 
@@ -52,4 +58,4 @@ vantio run node "$(command -v claude)"
 
 ## If the run shows 0 calls
 
-Check that you started `node "$(command -v claude)"`, not `claude`, and that the base URL host is in the catalog or in `VANTIO_EXTRA_LLM_HOSTS`. The smoke test shows both cases give 0 rows.
+Check that the base URL host is in the catalog or in `VANTIO_EXTRA_LLM_HOSTS`. If your `vantio` does not have the change in vantio-optics #106, use the fallback `vantio run node "$(command -v claude)"`. Without that change, `vantio run claude` gives 0 rows for calls to a loopback address. The smoke test covers both cases.

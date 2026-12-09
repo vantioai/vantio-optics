@@ -9,11 +9,11 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const RECIPES_DIR = path.join(repoRoot, "docs", "products", "optics", "recipes");
 const RECIPES = {
-  "claude-code.md": { test: "recipe-claude-code.test.js", command: 'vantio run node "$(command -v claude)"' },
-  "gemini-cli.md": { test: "recipe-gemini-cli.test.js", command: 'vantio run node "$(command -v gemini)"' },
-  "codex.md": { test: "recipe-codex.test.js", command: "vantio run codex" },
-  "aider.md": { test: "recipe-aider.test.js", command: 'vantio run "$AIDER_PY" "$(command -v aider)"' },
-  "openhands.md": { test: "recipe-openhands.test.js", command: 'vantio run "$OH_PY" "$(command -v openhands)"' },
+  "claude-code.md": { test: "recipe-claude-code.test.js", command: "vantio run claude", fallback: 'vantio run node "$(command -v claude)"' },
+  "gemini-cli.md": { test: "recipe-gemini-cli.test.js", command: "vantio run gemini", fallback: 'vantio run node "$(command -v gemini)"' },
+  "codex.md": { test: "recipe-codex.test.js", command: "vantio run codex", fallback: null },
+  "aider.md": { test: "recipe-aider.test.js", command: "vantio run aider", fallback: 'vantio run "$AIDER_PY" "$(command -v aider)"' },
+  "openhands.md": { test: "recipe-openhands.test.js", command: "vantio run openhands", fallback: 'vantio run "$OH_PY" "$(command -v openhands)"' },
 };
 // Optics observes. These pages make no claim of control.
 const CONTROL_WORDS = /\b(enforc\w*|withh\w*|protect\w*|prevent\w*|guard\w*|Phantom Engine)\b/i;
@@ -24,6 +24,8 @@ export function recipeProblems(name, text, spec) {
   if (!/^# /.test(lines[0] || "")) problems.push(`${name}: first line is not a title`);
   if (!/^> \*\*Roadmap\.\*\*/.test(lines[1] || "")) problems.push(`${name}: not labelled Roadmap under the title`);
   if (spec && !text.includes(spec.command)) problems.push(`${name}: missing command ${spec.command}`);
+  if (spec && spec.fallback && !text.includes(spec.fallback)) problems.push(`${name}: missing fallback ${spec.fallback}`);
+  if (/PRNUM_/.test(text)) problems.push(`${name}: unfilled PR placeholder`);
   if (spec && !text.includes(`packages/vantio-cli/test/${spec.test}`)) problems.push(`${name}: does not name its smoke test`);
   if (spec && !/was not installed or run/.test(lines[1] || "")) problems.push(`${name}: does not say the real agent was not run`);
   if (spec && !/^## If the run shows 0 calls$/m.test(text)) problems.push(`${name}: no "0 calls" section`);

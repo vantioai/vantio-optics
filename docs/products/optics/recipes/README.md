@@ -2,11 +2,24 @@
 
 > **Roadmap.** Every page in this folder is labelled Roadmap. Each page has a smoke test in `packages/vantio-cli/test/recipe-*.test.js`, and those tests have not run in CI yet. The smoke tests run a small stand-in program with the same runtime and launch shape as the agent against a local stub server. The real agents were not installed or run for these pages.
 
-These pages show how to start a coding agent under `vantio run` so Optics records what the agent sends: destination, process, size, and timing. Optics observes. It does not block, change, or approve a call. Prompts, completions, and request bodies are never recorded.
+This folder shows how to start a coding agent under `vantio run` so Optics records what the agent sends: destination, process, size, and timing. Optics observes. It does not block, change, or approve a call. Prompts, completions, and request bodies are never recorded.
+
+## Start here: Claude Code
+
+[claude-code.md](claude-code.md) is the main recipe. The command is the one you would type anyway:
+
+```bash
+vantio run claude
+```
+
+Its smoke test runs that command, by name from `PATH`, with a stand-in for an npm-installed `claude`. Claude Code itself was not run.
+
+## Other agents: Roadmap notes
+
+The pages below are untested Roadmap notes. They are not a list of supported agents and they do not promise that Optics works with these agents. Each one says what the code should do for that agent's runtime, and has a smoke test with a stand-in program only.
 
 | Agent | Runtime | How Optics attaches | Page |
 | --- | --- | --- | --- |
-| Claude Code | Node (npm install) | `NODE_OPTIONS --require` interceptor | [claude-code.md](claude-code.md) |
 | Gemini CLI | Node (npm install) | `NODE_OPTIONS --require` interceptor | [gemini-cli.md](gemini-cli.md) |
 | Codex CLI | Native binary started by a Node launcher | `/proc` socket sampling, Linux only | [codex.md](codex.md) |
 | Aider | Python | `sitecustomize` on `PYTHONPATH`, needs `vantio-agent-sdk` | [aider.md](aider.md) |
@@ -14,13 +27,14 @@ These pages show how to start a coding agent under `vantio run` so Optics record
 
 ## How `vantio run` chooses what to attach
 
-`vantio run` looks only at the name of the program you give it.
+`vantio run` looks at the program you give it.
 
 - `node`, `npx`, `tsx`, or `ts-node`: it adds the Node interceptor to `NODE_OPTIONS` with `--require`, and MCP awareness with `--import`. Node child processes inherit `NODE_OPTIONS`.
 - `python`, `python3`, `py`, or `python3.N`: it puts a `sitecustomize.py` on `PYTHONPATH`. That file records calls only when `vantio-agent-sdk` is installed for that interpreter.
-- Any other name, such as `claude`, `gemini`, `codex`, or `aider`: nothing is loaded into the program. On Linux, `vantio run` samples the sockets of the program and its children from `/proc` every 20 ms.
+- A script found on `PATH` whose first line names `node` or `python`, such as an npm bin or a pip console script: the same as the two cases above. This needs the change in vantio-optics #106, which is not in a published release yet. Without it, such a script falls into the next case.
+- Anything else, such as a native binary or a shell script: nothing is loaded into the program. On Linux, `vantio run` samples the sockets of the program and its children from `/proc` every 20 ms.
 
-So `vantio run claude` and `vantio run node "$(command -v claude)"` do different things. The second loads the interceptor. The first gets only `/proc` sampling.
+With that change, `vantio run claude` is the same as `vantio run node "$(command -v claude)"`. Each page gives the explicit form as a fallback.
 
 ## Two kinds of row
 

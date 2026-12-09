@@ -1,20 +1,26 @@
 # Optics recipe: OpenHands
 
-> **Roadmap.** This recipe has a smoke test, `packages/vantio-cli/test/recipe-openhands.test.js`, that has not run in CI yet. The test runs a stand-in Python console script against a local stub server. It does not use Docker. OpenHands itself was not installed or run for this page.
+> **Roadmap.** This recipe has a smoke test, `packages/vantio-cli/test/recipe-openhands.test.js`, that has not run in CI yet. The test runs a stand-in Python console script against a local stub server. It does not use Docker. OpenHands itself was not installed or run for this page. This page is a Roadmap note, not a claim that Optics supports this agent.
 
 OpenHands is a Python program. It is often run in Docker. Where it runs decides what Optics can see.
 
 ## Command: OpenHands installed with pip on the host
 
-Not verified: the name of the OpenHands command and its entry point in your version. If it is installed as a console script called `openhands`, start it through the interpreter named on that script's first line, with `vantio-agent-sdk` installed in the same environment:
+Not verified: the name of the OpenHands command and its entry point in your version. If it is installed as a console script called `openhands`, install `vantio-agent-sdk` into the interpreter named on that script's first line:
 
 ```bash
 OH_PY="$(head -1 "$(command -v openhands)" | sed 's/^#!//')"
 "$OH_PY" -m pip install 'vantio-agent-sdk==3.1.2'
+vantio run openhands
+```
+
+`vantio run openhands` needs the `vantio run` change in vantio-optics #106. That change is not in a published release yet. With it, `vantio run` reads the script's first line and attaches the Python hook. Fallback, for a CLI without that change:
+
+```bash
 vantio run "$OH_PY" "$(command -v openhands)"
 ```
 
-`vantio run openhands` also runs, but it loads nothing into OpenHands.
+Without that change, `vantio run openhands` runs but loads nothing into OpenHands.
 
 ## Command: OpenHands in Docker
 
@@ -49,4 +55,4 @@ VANTIO_EXTRA_LLM_HOSTS=llm-gateway.internal.example vantio run "$OH_PY" "$(comma
 
 ## If the run shows 0 calls
 
-If OpenHands runs in Docker, that is expected; see above. Otherwise, look for `Python wrap needs vantio-agent-sdk on this interpreter` in the output, check that you started the interpreter and not `openhands`, and check that the host is in the catalog or in `VANTIO_EXTRA_LLM_HOSTS`.
+If OpenHands runs in Docker, that is expected; see above. Otherwise, look for `Python wrap needs vantio-agent-sdk on this interpreter` in the output, use the fallback `vantio run "$OH_PY" "$(command -v openhands)"` if your `vantio` does not have the change in vantio-optics #106, and check that the host is in the catalog or in `VANTIO_EXTRA_LLM_HOSTS`.

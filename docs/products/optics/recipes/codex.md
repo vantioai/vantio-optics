@@ -1,6 +1,6 @@
 # Optics recipe: Codex CLI
 
-> **Roadmap.** This recipe has a smoke test, `packages/vantio-cli/test/recipe-codex.test.js`, that has not run in CI yet. The test runs a stand-in with the same launch shape (a Node bin script that starts a native binary, here `curl`) against a local stub server. Codex CLI itself was not installed or run for this page.
+> **Roadmap.** This recipe has a smoke test, `packages/vantio-cli/test/recipe-codex.test.js`, that has not run in CI yet. The test runs a stand-in with the same launch shape (a Node bin script that starts a native binary, here `curl`) against a local stub server. Codex CLI itself was not installed or run for this page. This page is a Roadmap note, not a claim that Optics supports this agent.
 
 Codex CLI is a native (Rust) binary. The npm package starts it from a small Node launcher script. Optics has no in-process hook for a native binary. On Linux, `vantio run` samples the program's sockets from `/proc`. On macOS and Windows, Optics records nothing for Codex CLI.
 
@@ -12,7 +12,7 @@ vantio run codex
 
 Arguments after `codex` go to Codex CLI. Linux only.
 
-`vantio run node "$(command -v codex)"` gives no more detail. The interceptor loads into the Node launcher, but the native binary does not use Node's network stack.
+`vantio run node "$(command -v codex)"` gives no more detail. The interceptor loads into the Node launcher, but the native binary does not use Node's network stack. With the change in vantio-optics #106 (not in a published release yet), `vantio run codex` does the same thing, because the npm `codex` command is a Node script. The rows for the native binary are the same either way.
 
 ## What Optics records
 

@@ -5,7 +5,8 @@
 // The real Gemini CLI is not installed or run here.
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { callsTo, cleanup, makeNodeBin, makeWorkdir, NODE_STDIO_MCP_CHILD, runVantio, startStub } from "./recipe-harness.js";
+import { dirname } from "node:path";
+import { callsTo, cleanup, makeNodeBin, makeWorkdir, NODE_STDIO_MCP_CHILD, runVantio, SHEBANG_ATTACH, startStub } from "./recipe-harness.js";
 
 const CANARY = "CANARY_RECIPE_GEMINI_41b9";
 
@@ -62,15 +63,19 @@ describe("recipe: Gemini CLI (Node bin)", { timeout: 60000 }, () => {
     assert.equal(result.files.includes(CANARY), false, "key, prompt, or MCP argument text reached a file");
   });
 
-  test("negative: vantio run <gemini bin> by name records 0 calls to a loopback stub", async () => {
+  test(SHEBANG_ATTACH
+    ? "vantio run gemini (by name on PATH) records three calls"
+    : "without the shebang change, vantio run gemini (by name on PATH) records 0 calls to a loopback stub", async () => {
     stub.seen.length = 0;
-    const result = await runVantio(dir, [bin], {
+    const result = await runVantio(dir, ["gemini"], {
+      PATH: `${dirname(bin)}:${process.env.PATH}`,
       STUB_BASE_URL: stub.origin,
       VANTIO_EXTRA_LLM_HOSTS: stub.host,
       CANARY,
     });
     assert.equal(result.code, 0, result.stderr);
     assert.equal(stub.seen.length, 3);
-    assert.equal(callsTo(result.record, stub.host).length, 0);
+    assert.equal(callsTo(result.record, stub.host).length, SHEBANG_ATTACH ? 3 : 0);
+    assert.equal(result.files.includes(CANARY), false);
   });
 });

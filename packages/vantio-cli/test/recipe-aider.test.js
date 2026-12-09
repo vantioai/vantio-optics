@@ -6,7 +6,8 @@ import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { callsTo, cleanup, makePythonConsoleScript, makeWorkdir, PY_SDK_DIR, runVantio, startStub } from "./recipe-harness.js";
+import { dirname } from "node:path";
+import { callsTo, cleanup, makePythonConsoleScript, makeWorkdir, PY_SDK_DIR, runVantio, SHEBANG_ATTACH, startStub } from "./recipe-harness.js";
 
 const CANARY = "CANARY_RECIPE_AIDER_5e62";
 
@@ -69,12 +70,14 @@ describe("recipe: Aider (Python console script)", { timeout: 60000 }, () => {
     assert.equal(result.files.includes(CANARY), false, "prompt text reached a file");
   });
 
-  test("negative: vantio run <aider script> by name records 0 calls to a loopback stub", async () => {
+  test(SHEBANG_ATTACH
+    ? "vantio run aider (by name on PATH) records three calls"
+    : "without the shebang change, vantio run aider (by name on PATH) records 0 calls to a loopback stub", async () => {
     stub.seen.length = 0;
-    const result = await runVantio(dir, [script], env());
+    const result = await runVantio(dir, ["aider"], { ...env(), PATH: `${dirname(script)}:${process.env.PATH}` });
     assert.equal(result.code, 0, result.stderr);
     assert.equal(stub.seen.length, 3);
-    assert.equal(callsTo(result.record, stub.host).length, 0);
+    assert.equal(callsTo(result.record, stub.host).length, SHEBANG_ATTACH ? 3 : 0);
   });
 
   test("negative: without vantio-agent-sdk on that interpreter, the wrap warns and records 0 calls", { skip: SDK_INSTALLED ? "vantio-agent-sdk is installed on python3" : false }, async () => {

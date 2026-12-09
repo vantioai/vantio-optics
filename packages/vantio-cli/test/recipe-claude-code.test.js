@@ -4,7 +4,8 @@
 // The real Claude Code is not installed or run here.
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { callsTo, cleanup, makeNodeBin, makeWorkdir, NODE_STDIO_MCP_CHILD, runVantio, startStub } from "./recipe-harness.js";
+import { dirname } from "node:path";
+import { callsTo, cleanup, makeNodeBin, makeWorkdir, NODE_STDIO_MCP_CHILD, runVantio, SHEBANG_ATTACH, startStub } from "./recipe-harness.js";
 
 const CANARY = "CANARY_RECIPE_CLAUDE_7d1e";
 
@@ -68,17 +69,21 @@ describe("recipe: Claude Code (Node bin)", { timeout: 60000 }, () => {
     assert.equal(result.files.includes(CANARY), false, "prompt, query, or MCP argument text reached a file");
   });
 
-  test("negative: vantio run <claude bin> by name loads no interceptor and records 0 calls to a loopback stub", async () => {
+  test(SHEBANG_ATTACH
+    ? "vantio run claude (by name on PATH) loads the interceptor and records each call"
+    : "without the shebang change, vantio run claude (by name on PATH) records 0 calls to a loopback stub", async () => {
     stub.seen.length = 0;
-    const result = await runVantio(dir, [bin], {
+    const result = await runVantio(dir, ["claude"], {
+      PATH: `${dirname(bin)}:${process.env.PATH}`,
       ANTHROPIC_BASE_URL: stub.origin,
       VANTIO_EXTRA_LLM_HOSTS: stub.host,
       CANARY,
     });
     assert.equal(result.code, 0, result.stderr);
-    assert.equal(stub.seen.length, 2, "the stand-in still reached the stub");
-    assert.equal(callsTo(result.record, stub.host).length, 0);
-    assert.equal(result.mcp.length, 0);
+    assert.equal(stub.seen.length, 2, "the stand-in reached the stub");
+    assert.equal(callsTo(result.record, stub.host).length, SHEBANG_ATTACH ? 2 : 0);
+    assert.equal(result.mcp.length > 0, SHEBANG_ATTACH);
+    assert.equal(result.files.includes(CANARY), false);
   });
 
   test("negative: a base URL host outside the catalog and VANTIO_EXTRA_LLM_HOSTS records 0 calls", async () => {

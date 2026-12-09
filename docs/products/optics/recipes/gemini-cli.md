@@ -1,24 +1,28 @@
 # Optics recipe: Gemini CLI
 
-> **Roadmap.** This recipe has a smoke test, `packages/vantio-cli/test/recipe-gemini-cli.test.js`, that has not run in CI yet. The test runs a stand-in Node script installed the way npm installs a package bin, against a local stub server. Gemini CLI itself was not installed or run for this page.
+> **Roadmap.** This recipe has a smoke test, `packages/vantio-cli/test/recipe-gemini-cli.test.js`, that has not run in CI yet. The test runs a stand-in Node script installed the way npm installs a package bin, against a local stub server. Gemini CLI itself was not installed or run for this page. This page is a Roadmap note, not a claim that Optics supports this agent.
 
 ## Command
 
-When Gemini CLI was installed with npm, start it through `node`:
+```bash
+vantio run gemini
+```
+
+This needs the `vantio run` change in vantio-optics #106. That change is not in a published release yet. With it, `vantio run` reads the first line of `gemini`, sees that it is a Node script, and loads the interceptor exactly as `vantio run node <script>` would.
+
+Fallback, for a CLI without that change, or if you want to be explicit:
 
 ```bash
 vantio run node "$(command -v gemini)"
 ```
 
-Arguments after the path go to Gemini CLI.
+Without that change, `vantio run gemini` runs but does not load the interceptor.
 
-Check first that `gemini` is a Node script. This should print a line that ends in `node`:
+Check that `gemini` is a Node script. This should print a line that ends in `node`:
 
 ```bash
 head -1 "$(readlink -f "$(command -v gemini)")"
 ```
-
-`vantio run gemini` also runs, but it does not load the interceptor, because `vantio run` only loads it for a program named `node`, `npx`, `tsx`, or `ts-node`.
 
 ## What Optics records
 
@@ -47,4 +51,4 @@ VANTIO_EXTRA_LLM_HOSTS=llm-gateway.internal.example vantio run node "$(command -
 
 ## If the run shows 0 calls
 
-Check that you started `node "$(command -v gemini)"`, not `gemini`, and that the host it calls is in the catalog or in `VANTIO_EXTRA_LLM_HOSTS`. A Google sign-in may use a host outside the catalog (see above).
+If your `vantio` does not have the change in vantio-optics #106, use the fallback `vantio run node "$(command -v gemini)"`. Check that the host it calls is in the catalog or in `VANTIO_EXTRA_LLM_HOSTS`. A Google sign-in may use a host outside the catalog (see above).
