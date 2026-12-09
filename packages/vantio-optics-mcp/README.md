@@ -1,25 +1,25 @@
 # @vantio/optics-mcp
 
-**Vantio Optics** MCP server — read-only **Observe** for AI and editors.
+**Vantio Optics** MCP server — read-only **Observe** / **Sight Loop** for AI agents and IDEs.
 
-This MCP lists local run logs, inspects traffic metadata, exports proofs, and discovers destinations. It **cannot** enforce policy. When you need to block, redact, or cap spend on the wrapped path, upgrade to **Vantio Phantom Engine**. When you need protection on Linux systems you enroll, Phantom Engine covers both Enforce and Control.
+This MCP lets hosts list local run logs, inspect traffic metadata, export proofs, and discover hosts. It **cannot** enforce policy. When agents need to block, redact, or cap spend on the wrapped path, upgrade to **Vantio Gate**. When you need protection on Linux machines you own, upgrade to **Vantio Phantom Engine**.
 
 > Blind by design: no prompts or completions. Fence: observe only.
 
 ## Install
 
 ```bash
-# from this repository
+# from vantio-open-core monorepo
 pnpm install --filter @vantio/optics-mcp
 
-# published package, npm latest on 2026-10-21
-npm install -g @vantio/optics-mcp@0.1.2
+# or globally (when published)
+npm install -g @vantio/optics-mcp
 ```
 
 Generate Optics traffic first (optional but recommended):
 
 ```bash
-npm install -g @vantio/cli@0.3.27
+npm install -g @vantio/cli
 vantio run node your-agent.js
 ```
 
@@ -44,7 +44,7 @@ Local checkout:
     "vantio-optics": {
       "command": "node",
       "args": [
-        "/absolute/path/to/vantio-optics/packages/vantio-optics-mcp/bin/vantio-optics-mcp.js"
+        "/absolute/path/to/vantio-open-core/packages/vantio-optics-mcp/bin/vantio-optics-mcp.js"
       ]
     }
   }
@@ -60,13 +60,13 @@ Local checkout:
 | `optics_prove` | Markdown Sight Loop proof |
 | `optics_discover_local` | Aggregate hosts from local logs |
 | `optics_explain` | Optics privacy + fence |
-| `optics_upgrade_path` | Ladder → Phantom Engine → Enterprise |
+| `optics_upgrade_path` | Ladder → Gate → Phantom Engine |
 
 ## Upgrade path
 
-1. **Optics** (free, this MCP) — observe only
-2. **Phantom Engine** (Contact Vantio) — Observe, Enforce, and Control in one purchase
-3. **Enterprise** (Contact Vantio) — governance add-on
+1. **Optics** (this MCP) — see
+2. **Gate** — rules that stick / enforce
+3. **Phantom Engine** — protect machines you own  
 
 https://vantio.ai/pricing
 

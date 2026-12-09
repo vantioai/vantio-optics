@@ -1,8 +1,7 @@
 /**
  * Vantio Optics MCP — observe / explain only.
- * No enforcement tools in this MCP. Upgrade path is explicit in tool copy + optics_upgrade_path.
+ * No Gate enforcement tools. Upgrade path is explicit in tool copy + optics_upgrade_path.
  */
-import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
@@ -13,9 +12,6 @@ import {
   UPGRADE_PATH,
   runsDir,
 } from "./runs.js";
-
-// The handshake version comes from this package's own package.json (VAN-310).
-const PACKAGE_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 function text(data) {
   const body = typeof data === "string" ? data : JSON.stringify(data, null, 2);
@@ -29,7 +25,7 @@ function err(message) {
 export function createOpticsMcpServer() {
   const server = new McpServer({
     name: "vantio-optics",
-    version: PACKAGE_VERSION,
+    version: "0.1.0",
   });
 
   server.tool(
@@ -50,7 +46,7 @@ export function createOpticsMcpServer() {
         note: runs.length
           ? "Use optics_get_run or optics_prove with a trace_id."
           : "No runs yet. Instrument an agent: vantio run <command>",
-        upgrade: "Enforcement requires Vantio Phantom Engine — see optics_upgrade_path.",
+        upgrade: "Enforcement is Vantio Gate — see optics_upgrade_path.",
       });
     },
   );
@@ -133,9 +129,8 @@ export function createOpticsMcpServer() {
         brand: "Vantio Optics",
         since_days: days,
         host_count: hosts.length,
-        calls_without_host: hosts.calls_without_host || 0,
         hosts,
-        note: "Fleet-wide Shadow AI Discover with enforce status requires Vantio Phantom Engine.",
+        note: "Fleet-wide Shadow AI Discover with enforce status requires Vantio Gate (Pro).",
         upgrade: UPGRADE_PATH.next[0],
       });
     },
@@ -164,7 +159,7 @@ export function createOpticsMcpServer() {
         ],
         does_not: [
           "Capture prompts or completions (blind by design)",
-          "Block, redact, or cap spend (that is Vantio Phantom Engine)",
+          "Block, redact, or cap spend (that is Vantio Gate)",
           "Provide host protection / Rogue Reconciliation (that is Phantom Engine)",
         ],
         fence: UPGRADE_PATH.fence,
@@ -186,7 +181,7 @@ export function createOpticsMcpServer() {
 
   server.tool(
     "optics_upgrade_path",
-    "Return the Vantio ladder from Optics (this MCP) → Phantom Engine (Observe, Enforce, and Control) → Vantio Enterprise (governance). Use when the user needs policy or host protection.",
+    "Return the Vantio ladder from Optics (this MCP) → Gate (enforce) → Phantom Engine (protect machines you own). Use when the user needs policy or host protection.",
     {},
     async () => text(UPGRADE_PATH),
   );

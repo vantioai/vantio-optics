@@ -5,7 +5,7 @@
   "description": "Vantio Optics — read-only Sight Loop observe for agents. Proofs, hosts, upgrade path.",
   "websiteUrl": "https://vantio.ai/optics",
   "repository": {
-    "url": "https://github.com/vantioai/vantio-optics",
+    "url": "https://github.com/vantioai/vantio-open-core",
     "source": "github",
     "subdirectory": "packages/vantio-optics-mcp"
   },

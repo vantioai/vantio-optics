@@ -2,17 +2,17 @@
   "name": "@vantio/optics-mcp",
   "version": "0.1.2",
   "mcpName": "io.github.vantioai/vantio-optics",
-  "description": "Vantio Optics MCP — read-only observe/explain for AI agents. Sight Loop via Model Context Protocol. Upgrade path to Phantom Engine and Enterprise.",
+  "description": "Vantio Optics MCP — read-only observe/explain for AI agents. Sight Loop via Model Context Protocol. Upgrade path to Gate and Phantom Engine.",
   "license": "MIT",
   "author": "Vantio AI, Inc.",
   "homepage": "https://vantio.ai/optics",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vantioai/vantio-optics.git",
+    "url": "https://github.com/vantioai/vantio-open-core.git",
     "directory": "packages/vantio-optics-mcp"
   },
   "bugs": {
-    "url": "https://github.com/vantioai/vantio-optics/issues"
+    "url": "https://github.com/vantioai/vantio-open-core/issues"
   },
   "keywords": [
     "vantio",

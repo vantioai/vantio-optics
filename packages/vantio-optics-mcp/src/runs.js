@@ -10,19 +10,6 @@ export function runsDir(root = process.env.VANTIO_HOME || join(homedir(), ".vant
   return join(root, "runs");
 }
 
-// Same rule as the CLI (runStateOf in @vantio/cli). A record with run_state
-// "running" is a program that has not exited. If its last update is older than
-// 3 intervals (at least 15 s), it is "unfinished": the program may have crashed
-// or been killed, and the record is its last update. Any other run_state value
-// is read like "running": an unknown marker is never taken as finished.
-export function runStateOf(log, nowMs = Date.now()) {
-  if (!log || log.run_state == null || log.run_state === "finished") return "finished";
-  const interval = Number(log.update_interval_ms) > 0 ? Number(log.update_interval_ms) : 5000;
-  const stamp = Date.parse(log.generated_at);
-  if (Number.isNaN(stamp)) return "unfinished";
-  return Math.max(0, nowMs - stamp) <= Math.max(15000, interval * 3) ? "running" : "unfinished";
-}
-
 export function listRunLogs(dir = runsDir()) {
   let names;
   try {
@@ -39,7 +26,7 @@ export function listRunLogs(dir = runsDir()) {
       const log = JSON.parse(raw);
       if (log?.vantio_run_log !== "1") continue;
       const st = statSync(path);
-      const calls = logCountedCalls(log);
+      const calls = Array.isArray(log.calls) ? log.calls : [];
       const summary = log.summary || {};
       entries.push({
         path,
@@ -49,7 +36,6 @@ export function listRunLogs(dir = runsDir()) {
         started_at: log.started_at ?? null,
         generated_at: log.generated_at ?? null,
         duration_ms: log.duration_ms ?? null,
-        run_state: runStateOf(log),
         total_calls: summary.total_calls ?? calls.length,
         total_bytes: summary.total_bytes ?? calls.reduce((a, c) => a + (c.bytes || 0), 0),
         hosts: Array.isArray(summary.hosts)
@@ -64,26 +50,6 @@ export function listRunLogs(dir = runsDir()) {
 
   entries.sort((a, b) => (b.mtime_ms || 0) - (a.mtime_ms || 0));
   return entries;
-}
-
-// Owner decision, option A (VAN-394): a call with no known host is listed,
-// but it is left out of the call count and the byte totals. This package
-// does not depend on @vantio/cli, so this is a copy of countedCalls in the
-// CLI's optics-cx.cjs. A test in the CLI keeps the two in step.
-export function countedCalls(calls) {
-  return calls.filter((c) => c && c.hostname);
-}
-
-// A log written before option A has no `calls_without_host` in its summary.
-// It is read as main read it: every call counts, and no no-host count or line
-// is shown. Copies of hasNoHostField and logCountedCalls in optics-cx.cjs.
-export function hasNoHostField(log) {
-  return typeof log?.summary?.calls_without_host === "number";
-}
-
-export function logCountedCalls(log) {
-  const calls = Array.isArray(log?.calls) ? log.calls : [];
-  return hasNoHostField(log) ? countedCalls(calls) : calls;
 }
 
 export function loadRun(traceOrPrefix, dir = runsDir()) {
@@ -120,12 +86,9 @@ export function loadRun(traceOrPrefix, dir = runsDir()) {
 
 export function proveMarkdown(log) {
   const calls = Array.isArray(log.calls) ? log.calls : [];
-  const counted = logCountedCalls(log);
   const summary = log.summary || {};
-  // For a log from before option A every call counts, so there is no note.
-  const noHost = calls.length - counted.length;
-  const totalCalls = summary.total_calls ?? counted.length;
-  const totalBytes = summary.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0);
+  const totalCalls = summary.total_calls ?? calls.length;
+  const totalBytes = summary.total_bytes ?? calls.reduce((a, c) => a + (c.bytes || 0), 0);
   const hosts = Array.isArray(summary.hosts)
     ? summary.hosts
     : [...new Set(calls.map((c) => c.hostname).filter(Boolean))];
@@ -159,7 +122,6 @@ export function proveMarkdown(log) {
     `| Node | ${log.node_version || "—"} |`,
     `| Platform | ${log.platform || "—"} ${log.arch || ""} |`,
     `| Started | ${log.started_at || "—"} |`,
-    `| Run state | ${runStateOf(log)} |`,
     `| Duration | ${log.duration_ms != null ? `${log.duration_ms} ms` : "—"} |`,
     `| CLI | ${log.cli_version || "—"} |`,
     `| Schema | ${log.schema_version ?? 1} |`,
@@ -172,16 +134,15 @@ export function proveMarkdown(log) {
     `- Providers: ${providers.length ? providers.map((p) => `\`${p}\``).join(", ") : "—"}`,
     `- Errors / non-OK: **${summary.errors ?? 0}**`,
     "",
-    `## Calls (${calls.length})`,
+    "## Calls",
     "",
     "| # | Host | Provider | Method path | Status | Duration ms | Action | Bytes | Timestamp |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     rows || "| — | — | — | — | — | — | — | — | — |",
     "",
-    ...(noHost > 0 ? [`Calls with no known host: ${noHost} (listed above, not counted in the summary)`, ""] : []),
     "## Residual (honest)",
     "",
-    "Optics fills your data log on the attach path. Ungoverned paths (curl, raw sockets, unwrapped processes) stay silent. Upgrade to **Vantio Phantom Engine** ($799/node/mo) for Observe, Enforce, and Control on enrolled Linux hosts. [Enterprise](https://vantio.ai/enterprise) adds governance for larger teams.",
+    "Optics fills your data log on the attach path. Ungoverned paths (curl, raw sockets, unwrapped processes) stay silent. Upgrade to **Vantio Gate** to apply the rules you set, then **Vantio Phantom Engine** when you need protection on Linux machines you own.",
     "",
     "https://vantio.ai/optics · https://vantio.ai/pricing",
     "",
@@ -191,9 +152,6 @@ export function proveMarkdown(log) {
 export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()) {
   const cutoff = Date.now() - sinceMs;
   const hostMap = new Map();
-  // A call with no known host gets no row. It is counted on its own, and the
-  // count is returned as `calls_without_host` on the list (VAN-394).
-  let noHostCalls = 0;
 
   for (const entry of listRunLogs(dir)) {
     if ((entry.mtime_ms || 0) < cutoff) continue;
@@ -204,13 +162,7 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
       continue;
     }
     const calls = Array.isArray(log.calls) ? log.calls : [];
-    const optionA = hasNoHostField(log);
     for (const c of calls) {
-      if (!c || (!c.hostname && optionA)) {
-        noHostCalls += 1;
-        continue;
-      }
-      // A log from before option A: a call with no host is `unknown`, as before.
       const host = c.hostname || "unknown";
       const row = hostMap.get(host) || {
         hostname: host,
@@ -235,9 +187,7 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
     }
   }
 
-  const hosts = [...hostMap.values()].sort((a, b) => b.calls - a.calls);
-  hosts.calls_without_host = noHostCalls;
-  return hosts;
+  return [...hostMap.values()].sort((a, b) => b.calls - a.calls);
 }
 
 export const UPGRADE_PATH = {
@@ -247,17 +197,17 @@ export const UPGRADE_PATH = {
   fence: "This MCP is read-only. It cannot block, redact, cap spend, or change policy.",
   next: [
     {
-      brand: "Vantio Phantom Engine",
-      sku: "$799 / enrolled Linux node / month",
-      workflow: "Rogue Reconciliation",
-      unlocks: "Observe, Enforce, and Control on enrolled Linux hosts in one purchase — Rogue Reconciliation (patent pending)",
-      url: "https://vantio.ai/phantom",
+      tier: "Pro",
+      brand: "Vantio Gate",
+      workflow: "Rules that stick",
+      unlocks: "Dry-run → enforce (block / redact / caps), residual-risk report",
+      url: "https://vantio.ai/gate",
     },
     {
-      brand: "Enterprise",
-      sku: "Talk to sales",
-      workflow: "Governance + proof at scale",
-      unlocks: "Governance, compliance controls, and dedicated support for larger teams",
+      tier: "Enterprise",
+      brand: "Vantio Phantom Engine",
+      workflow: "Rogue Reconciliation",
+      unlocks: "Protect machines you own — enforce and control together; Rogue Reconciliation (patent pending)",
       url: "https://vantio.ai/enterprise",
     },
   ],
