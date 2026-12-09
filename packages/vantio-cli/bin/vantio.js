@@ -463,6 +463,13 @@ function runCommand(rest) {
           const event = noteWrappedSocket(conn, {
             trace_id: runTraceId,
             system_hostname: hostname(),
+          }, (later, err) => {
+            if (err) {
+              const detail = err.message ? String(err.message).split("\n")[0] : "failed";
+              process.stderr.write(`vantio run: could not record the live destination: ${detail}\n`);
+            } else if (later && later.flag === "new_destination") {
+              process.stderr.write(formatLiveAlert(later));
+            }
           });
           if (event && event.flag === "new_destination") process.stderr.write(formatLiveAlert(event));
         } catch (err) {
