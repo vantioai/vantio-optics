@@ -822,7 +822,10 @@ async function otlpPayloads(logs) {
     server.close();
   }
   const attr = (list, key) => (list || []).find((a) => a.key === key);
-  const spans = got["/v1/traces"].resourceSpans[0].scopeSpans[0].spans;
+  // VAN-594: each run also has one root span (kind 1). The call spans are kind 3.
+  const allSpans = got["/v1/traces"].resourceSpans[0].scopeSpans[0].spans;
+  assert.equal(allSpans.filter((sp) => sp.kind === 1).length, 1);
+  const spans = allSpans.filter((sp) => sp.kind === 3);
   const records = got["/v1/logs"].resourceLogs[0].scopeLogs[0].logRecords;
   const points = got["/v1/metrics"].resourceMetrics[0].scopeMetrics[0].metrics[0].gauge.dataPoints;
   return { spans, records, points, attr, raw: JSON.stringify(got) };

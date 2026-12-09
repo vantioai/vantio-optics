@@ -256,7 +256,7 @@ vantio export --webhook=https://collector.example/optics
 
 `vantio export` sends the recorded events. Use one or more of `--otlp`, `--jsonl`, `--syslog`, and `--webhook`.
 
-- `--otlp` is a base URL. The command POSTs OTLP/HTTP JSON to `/v1/traces`, `/v1/metrics`, and `/v1/logs`. The metric is a gauge, `vantio.optics.bytes`, summed for that batch. It is not a token count. The Optics trace id is attribute `vantio.trace_id`. The OTLP `traceId` is a 32-hex digest of that id, because an Optics trace id is not a W3C trace id.
+- `--otlp` is a base URL. The command POSTs OTLP/HTTP JSON to `/v1/traces`, `/v1/metrics`, and `/v1/logs`. The metric is a gauge, `vantio.optics.bytes`, summed for that batch. It is not a token count. The Optics trace id is attribute `vantio.trace_id`. Each recorded call is one span. Each run is one trace with a root span, and its calls are child spans. A run recorded by this source tree has random W3C trace and span ids, and a valid `TRACEPARENT` or `traceparent` request header is reused so the spans join the app's trace. An older record gets ids derived from its Optics trace id. Attributes follow the OpenTelemetry GenAI and MCP conventions, which are in Development status upstream. See `docs/optics-otel-mapping.md`.
 - `--jsonl` appends one JSON object per line. `-` writes to stdout.
 - `--syslog` appends RFC 5424 lines whose message is the same JSON. A file path, `-`, `udp://host:port`, or `tcp://host:port` are accepted.
 - `--webhook` POSTs `{"schema":"vantio.optics.export.v1","events":[...]}`.

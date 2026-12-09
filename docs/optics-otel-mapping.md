@@ -32,13 +32,21 @@ Prompts and completions are never stored. Do not map Optics records onto `gen_ai
 
 | Optics record | OTel attribute | Note |
 |---|---|---|
-| `provider` | `gen_ai.provider.name` | Provider label only |
-| `method` `POST` and path `/v1/chat/completions` | `gen_ai.operation.name` = `chat`, `http.request.method`, `url.path` | Path is metadata, not a prompt |
-| `hostname` | `server.address` | |
-| `httpStatus` | `http.response.status_code` | Present only when a numeric HTTP status was stored |
+| `provider` | `gen_ai.provider.name`, `vantio.provider` | `gen_ai.provider.name` uses the well-known value (`openai`, `anthropic`, `gcp.gemini`, `gcp.vertex_ai`, `aws.bedrock`, `azure.ai.openai`, `x_ai`, and others). Not sent for `unknown`, `other`, or `local`. `vantio.provider` keeps the Optics label. |
+| `method` `POST` and path `/v1/chat/completions` | `gen_ai.operation.name` = `chat`, `http.request.method`, `url.path` | Read from the path only. A method that is not an HTTP method is `_OTHER`, with `http.request.method_original`. |
+| path `/v1beta/models/<model>:generateContent`, `/model/<model>/converse` | `gen_ai.request.model` | Only when the URL path names the model. The request body is never read. |
+| `path` | `url.path` | Id-like segments, and the segment after `projects`, are sent as `{id}`. |
+| `hostname`, `port` | `server.address`, `server.port` | Port is the recorded port, or the scheme default |
+| `httpStatus` | `http.response.status_code`, `error.type` | `error.type` is the status code when it is 400 or more |
+| MCP `method`, `tool_name` | `mcp.method.name`, `gen_ai.tool.name`, `gen_ai.operation.name` = `execute_tool` | Tool name only for `tools/call`. An MCP span has no `server.address`. `mcp.session.id` is not sent: MCP records do not keep one. |
 | `bytes` | `vantio.optics.bytes` on export | Byte counts are not token counts. Do not invent `gen_ai.usage.input_tokens`. The export gauge is the batch sum for that destination and program. |
-| `trace_id` | `vantio.trace_id` | An Optics trace id is not a W3C `trace_id`. Export also sets the OTLP `traceId` to a 32-hex digest of the Optics id. |
+| `trace_id` | `vantio.trace_id` | An Optics trace id is not a W3C `trace_id`. |
+| `otel.trace_id`, `otel.span_id`, call `span_id` | OTLP `traceId`, `spanId`, `parentSpanId` | One span per call. Each run is one trace with a root span (kind internal), and its calls are child spans (kind client). A valid `TRACEPARENT`, or a valid `traceparent` header on the call, is reused, so the spans join the app's trace. A record without these fields gets ids derived from the Optics trace id, as before. |
 | `duration_ms` | span duration | The in-process demo uses a fixed duration of 0 |
+
+## Convention version
+
+Spans carry scope `vantio.optics` with the CLI version and `schemaUrl` `https://opentelemetry.io/schemas/1.45.0`. Scope attributes `vantio.semconv.version`, `vantio.semconv.gen_ai.status`, and `vantio.semconv.mcp.status` record the version used. The GenAI and MCP conventions are in Development status upstream, in `open-telemetry/semantic-conventions-genai`, and their names may still change.
 
 ## What this page does not add
 

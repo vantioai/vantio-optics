@@ -30,6 +30,12 @@ const {
   guessProvider,
 } = require("./llm-hosts.cjs");
 const {
+  parseTraceparent,
+  randomSpanId,
+  randomTraceId,
+  traceparentFromHeaders,
+} = require("./optics-trace-context.cjs");
+const {
   SCHEMA_STATUS,
   applicationStatusFromHttp,
   countedCalls,
@@ -74,6 +80,26 @@ if (process.env.VANTIO_API_KEY) {
 }
 // Stable for the life of this process (set by `vantio run` into child env).
 const RUN_TRACE_ID = process.env.VANTIO_TRACE_ID || randomUUID();
+// VAN-594: W3C ids for OTLP export. A valid TRACEPARENT in the environment of
+// the run is reused, so the run's root span joins the app's trace.
+const RUN_OTEL = (() => {
+  const parent = parseTraceparent(process.env.TRACEPARENT);
+  return {
+    trace_id: parent ? parent.trace_id : randomTraceId(),
+    span_id: randomSpanId(),
+    parent_span_id: parent ? parent.span_id : null,
+  };
+})();
+// Per-call W3C fields for the run record: a span id, the port, and the ids of
+// a valid outgoing traceparent header. Absent fields are left out.
+function otelCallFields(call) {
+  const out = {};
+  if (call.span_id) out.span_id = call.span_id;
+  const port = Number(call.port);
+  if (Number.isInteger(port) && port > 0 && port < 65536) out.port = port;
+  if (call.otel_parent) out.otel_parent = { trace_id: call.otel_parent.trace_id, span_id: call.otel_parent.span_id };
+  return out;
+}
 // Explicit phantom-box soak only — do NOT infer from localhost (breaks unit tests
 // that spin up ephemeral mock control planes on 127.0.0.1).
 const SOAK_LOCAL = process.env.VANTIO_SOAK_LOCAL === "1";
@@ -130,6 +156,11 @@ function extractRequestMeta(input, init) {
   } catch {
     /* keep defaults */
   }
+  // Only the traceparent header is read, and only its ids are kept.
+  let otel_parent = traceparentFromHeaders(init && init.headers);
+  if (!otel_parent && typeof Request !== "undefined" && input instanceof Request) {
+    otel_parent = traceparentFromHeaders(input.headers);
+  }
   let request_bytes = null;
   try {
     const body = init && init.body;
@@ -144,6 +175,7 @@ function extractRequestMeta(input, init) {
     path,
     scheme,
     request_bytes,
+    otel_parent,
   };
 }
 
@@ -228,6 +260,9 @@ function recordHttpError(record, err, startedMs) {
 }
 
 _calls.push = function vantioRecordCall(...items) {
+  for (const item of items) {
+    if (item && typeof item === "object" && !item.span_id) item.span_id = randomSpanId();
+  }
   const result = _pushCall(...items);
   try {
     const last = items.length ? items[items.length - 1] : null;
@@ -416,6 +451,8 @@ async function wrapFetch(backend, input, init) {
       method: reqMeta.method,
       path: reqMeta.path,
       scheme: reqMeta.scheme,
+      port,
+      otel_parent: reqMeta.otel_parent,
       request_bytes: reqMeta.request_bytes,
       bytes: null,
       status: null,
@@ -448,6 +485,8 @@ async function wrapFetch(backend, input, init) {
     method: reqMeta.method,
     path: reqMeta.path,
     scheme: reqMeta.scheme,
+    port,
+    otel_parent: reqMeta.otel_parent,
     request_bytes: reqMeta.request_bytes,
     bytes: resp.bytes,
     status: resp.status,
@@ -583,6 +622,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       const duration_ms = Date.now() - t0;
       _calls.push(markLiveNoted({
         hostname, provider, method: reqMeta.method, path: reqMeta.path, scheme: reqMeta.scheme,
+        port, otel_parent: reqMeta.otel_parent,
         request_bytes: reqMeta.request_bytes, bytes: null, status: null, ok: false,
         content_type: null, duration_ms, ts: new Date().toISOString(), action: "OBSERVED",
         error_class: err && err.name ? String(err.name) : "Error", error: "network_error",
@@ -594,6 +634,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     const cl = headerGet(result && result.headers, "content-length");
     _calls.push(markLiveNoted({
       hostname, provider, method: reqMeta.method, path: reqMeta.path, scheme: reqMeta.scheme,
+      port, otel_parent: reqMeta.otel_parent,
       request_bytes: reqMeta.request_bytes,
       bytes: cl != null && cl !== "" ? (parseInt(cl, 10) || 0) : 0,
       status: result && result.statusCode,
@@ -728,6 +769,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     const provider = guessProvider(hostname, port);
     const baseCall = {
       hostname, provider, method: reqMeta.method, path: reqMeta.path, scheme: reqMeta.scheme,
+      port, otel_parent: reqMeta.otel_parent,
       request_bytes: reqMeta.request_bytes, bytes: 0, status: null, ok: true,
       content_type: null, duration_ms: 0, ts: new Date().toISOString(),
       mediation: "undici_dispatch",
@@ -924,6 +966,17 @@ globalThis.fetch = function vantioFetch(input, init) {
     }
   }
 
+  // The options object of http.request(url?, options?, cb?) may carry headers.
+  function traceparentFromArgs(args) {
+    if (!args) return null;
+    for (const arg of args) {
+      if (arg && typeof arg === "object" && !(typeof URL !== "undefined" && arg instanceof URL) && arg.headers) {
+        return traceparentFromHeaders(arg.headers);
+      }
+    }
+    return null;
+  }
+
   function destFromArgs(args) {
     try {
       if (!args || !args.length) return { hostname: null, port: null };
@@ -975,7 +1028,8 @@ globalThis.fetch = function vantioFetch(input, init) {
       const provider = guessProvider(hostname, port);
       const ts = new Date().toISOString();
       const baseCall = {
-        hostname, provider, method: "REQUEST", path: null, scheme,
+        hostname, provider, method: "REQUEST", path: null, scheme, port,
+        otel_parent: traceparentFromArgs(args),
         request_bytes: null, bytes: 0, status: null, ok: true,
         content_type: null, duration_ms: 0, ts, optics_plane: "app_http",
       };
@@ -1270,7 +1324,8 @@ globalThis.fetch = function vantioFetch(input, init) {
       const ts = new Date().toISOString();
       const provider = guessProvider(hostname, port);
       const baseCall = {
-        hostname, provider, method: "REQUEST", path: null, scheme: "http2",
+        hostname, provider, method: "REQUEST", path: null, scheme: "http2", port,
+        otel_parent: traceparentFromHeaders(headers),
         request_bytes: null, bytes: 0, status: null, ok: true,
         content_type: null, duration_ms: 0, ts, optics_plane: "app_http2",
       };
@@ -2209,6 +2264,7 @@ function writeRunLogFile(running) {
       plane: "optics",
       data_note: "Developer egress data log — metadata only; never prompts or completions.",
       trace_id:    RUN_TRACE_ID,
+      otel:        RUN_OTEL,
       program:     programLabelFromArgv(process.argv),
       system_hostname: hostname(),
       pid:         process.pid,
@@ -2240,6 +2296,7 @@ function writeRunLogFile(running) {
         redactions:    call.redactions || 0,
         error:         call.error || null,
         error_class:   call.error_class || null,
+        ...otelCallFields(call),
       })),
       summary: {
         total_calls:   counted.length,
