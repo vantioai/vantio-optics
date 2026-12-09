@@ -38,6 +38,8 @@ const {
   runStateOf,
   watchLiveJournal,
   ZERO_CALL_HINT,
+  isJournalGap,
+  journalGapText,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
 const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
@@ -581,6 +583,13 @@ function runCommand(rest) {
           const event = noteWrappedSocket(conn, {
             trace_id: runTraceId,
             system_hostname: hostname(),
+          }, (later, err) => {
+            if (err) {
+              const detail = err.message ? String(err.message).split("\n")[0] : "failed";
+              process.stderr.write(`vantio run: could not record the live destination: ${detail}\n`);
+            } else if (later && later.flag === "new_destination") {
+              process.stderr.write(formatLiveAlert(later));
+            }
           });
           if (event && event.flag === "new_destination") process.stderr.write(formatLiveAlert(event));
         } catch (err) {
@@ -1707,6 +1716,10 @@ async function tailCommand(args) {
     if (!event || event.error) {
       const detail = event && event.error && event.error.message ? event.error.message.split("\n")[0] : "failed";
       process.stderr.write(`vantio tail: could not read a live record: ${detail}\n`);
+      return;
+    }
+    if (isJournalGap(event)) {
+      process.stderr.write(`vantio tail: ${journalGapText(event)}\n`);
       return;
     }
     if (event.flag !== "new_destination") return;

@@ -40,3 +40,51 @@ except Exception as exc:
     sys.stderr.write(
         f"[ ∅ VANTIO ] Python wrap did not install ({type(exc).__name__}); agent continues.\n"
     )
+
+
+def _run_next_sitecustomize():
+    """Run the sitecustomize this file shadows (VAN-590).
+
+    Python imports only the first sitecustomize on sys.path, and this one is
+    first. The next one, from PYTHONPATH, a venv, conda or the distro, is found
+    by the same search without this directory, and run after this file, under
+    the name sitecustomize. An error in it is reported the way Python reports
+    one and the program continues.
+    """
+    import importlib.machinery
+    import importlib.util
+    import os
+
+    here = os.path.dirname(os.path.realpath(__file__))
+    rest = []
+    for entry in sys.path:
+        try:
+            if os.path.realpath(entry or os.getcwd()) == here:
+                continue
+        except (OSError, TypeError, ValueError):
+            pass
+        rest.append(entry)
+    spec = importlib.machinery.PathFinder.find_spec("sitecustomize", rest)
+    if spec is None or spec.loader is None:
+        return
+    if spec.origin and os.path.realpath(spec.origin) == os.path.realpath(__file__):
+        return
+    module = importlib.util.module_from_spec(spec)
+    ours = sys.modules.get("sitecustomize")
+    sys.modules["sitecustomize"] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        if ours is not None:
+            sys.modules["sitecustomize"] = ours
+        sys.stderr.write(
+            f"Error in sitecustomize; set PYTHONVERBOSE for traceback:\n{type(exc).__name__}: {exc}\n"
+        )
+
+
+try:
+    _run_next_sitecustomize()
+except Exception as exc:
+    sys.stderr.write(
+        f"[ ∅ VANTIO ] could not run the next sitecustomize ({type(exc).__name__}); agent continues.\n"
+    )
