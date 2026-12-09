@@ -23,7 +23,7 @@ Searched for "every AI", "every process", "every connection", "decision", "proof
 | --- | --- | --- |
 | optics + open-core `packages/vantio-cli/bin/optics-features.cjs:77` (oc `:81`) | "Prints every AI process and connection…" | Open draft optics #77 / open-core #489 already rewrite it to "Prints the processes and connections stored in the local Optics records". Not duplicated here. Kate may prefer the VAN-599 line. |
 | optics docs (`docs/observe-only.md:66`, `SUPPORTED-PATHS.md:5`, `USER-MANUAL.md:7`, `KNOWN-LIMITATIONS.md:9`, `llms-full.txt`) | Phantom Engine "protects" / "is the product that enforces" | Open draft optics #76. Not duplicated. |
-| optics MCP `runs.js`, `server.js:168,189`, extension `extension.js:50` | "Observe, Enforce, and Control", "protect machines you own", $799 | Open drafts optics #64 and #77 (open-core #477, #489). |
+| optics MCP `runs.js`, `server.js:168,189`, extension `extension.js:50` | "Observe, Enforce, and Control", "protect machines you own", a retired price | Open drafts optics #64 and #77 (open-core #477, #489). |
 | CLI, Node SDK, Python SDK: "Enforcement is provided by Phantom Engine" | Present-tense Phantom Engine | Open drafts optics #67, #63 (open-core #480, #481). |
 | optics + open-core MCP `server.js` `optics_prove` and `optics_explain` | "proof artifact", "auditor-ready" | **This change** (optics, open-core). No open PR removes "auditor-ready". |
 | open-core `docs/products/optics/SUPPORTED-PATHS.md:5`, `llms-full.txt:696`, `docs/prove.md:18` | "the product that enforces", "auditor-ready document" | **This change** (open-core). #76 has no open-core mirror. |
