@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vantio.ai/schemas/optics/run-record.v3.json",
+  "title": "Vantio Optics run record",
+  "description": "One file per trace id in ~/.vantio/runs/<trace>.json. Metadata only: never prompts, completions, bodies or header values. schema_version is the major version. A minor version adds optional fields only and keeps schema_version. Removing, renaming or retyping a field is a new major version. Unknown fields are allowed at every level, so a reader of 3.N accepts a record from 3.M.",
+  "x-vantio-schema-minor": 1,
+  "type": "object",
+  "required": [
+    "vantio_run_log",
+    "schema_version",
+    "plane",
+    "data_note",
+    "trace_id",
+    "program",
+    "system_hostname",
+    "started_at",
+    "generated_at",
+    "duration_ms",
+    "cli_version",
+    "calls",
+    "summary",
+    "residual"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "vantio_run_log": { "const": "1", "description": "Marker. A JSON file without it is not a run record." },
+    "schema_version": { "const": 3, "description": "Major version of this schema." },
+    "plane": { "const": "optics" },
+    "data_note": { "type": "string" },
+    "trace_id": { "type": "string", "minLength": 1 },
+    "program": { "type": "string" },
+    "system_hostname": { "type": "string" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "duration_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Null when the start time is unknown." },
+    "cli_version": { "type": ["string", "null"], "description": "Null when the record was not written under `vantio run` (Python shield() on its own)." },
+    "run_state": { "const": "running", "description": "Present only while the program runs. The final record has no run_state." },
+    "update_interval_ms": { "type": "integer", "minimum": 0, "description": "Present only with run_state." },
+    "calls": { "type": "array", "items": { "$ref": "#/$defs/call" } },
+    "summary": { "$ref": "#/$defs/summary" },
+    "residual": {
+      "type": "object",
+      "required": ["note"],
+      "additionalProperties": true,
+      "properties": { "note": { "type": "string" } }
+    },
+    "pid": { "type": ["integer", "null"], "description": "Node runtime and `vantio run` only." },
+    "ppid": { "type": ["integer", "null"], "description": "Node runtime and `vantio run` only." },
+    "platform": { "type": "string", "description": "Node runtime and `vantio run` only." },
+    "arch": { "type": "string", "description": "Node runtime only." },
+    "node_version": { "type": "string", "description": "Node runtime only." },
+    "free_mode": { "type": "boolean", "description": "Node runtime only." },
+    "runtime": { "type": "string", "description": "Python runtime only: \"python\"." },
+    "mediation": { "type": "string", "description": "Python runtime only: comma-joined call mediations." },
+    "schema_status": { "type": "string", "description": "Python runtime only." },
+    "workflow": { "type": "string", "description": "Python runtime only." },
+    "status_labels": { "type": "object", "description": "Python runtime only." },
+    "run_id": { "type": "string", "description": "Python runtime, when present: VANTIO_RUN_ID." },
+    "processes": {
+      "type": "array",
+      "description": "`vantio run` only: the process tree it saw.",
+      "items": {
+        "type": "object",
+        "required": ["pid", "ppid", "program"],
+        "additionalProperties": true,
+        "properties": {
+          "pid": { "type": ["integer", "null"] },
+          "ppid": { "type": ["integer", "null"] },
+          "program": { "type": "string" }
+        }
+      }
+    },
+    "socket_observation": { "type": "string", "description": "`vantio run` only." },
+    "exit_code": { "type": ["integer", "null"], "description": "`vantio run` only, final record." },
+    "exit_signal": { "type": ["string", "null"], "description": "`vantio run` only, final record." },
+    "origin": { "type": "string", "description": "Minor 1 (VAN-600). Writers write real or demo. real: an Optics hook or `vantio run` wrote the record. demo: `vantio demo` wrote it. A record without origin, or with any other value, is read as unknown origin: it is never counted as real traffic and its completeness is unknown." },
+    "scope": {
+      "type": "object",
+      "description": "Minor 1 (VAN-600). Which runtimes and hooks wrote the record, and whether `vantio run` sampled /proc sockets.",
+      "additionalProperties": true,
+      "properties": {
+        "runtimes": { "type": "array", "items": { "type": "string" }, "description": "node, python. Empty when no runtime hook attached (a demo record, or a program seen only from /proc)." },
+        "hooks": { "type": "array", "items": { "type": "string" } },
+        "proc_sampling": { "type": "boolean" }
+      }
+    },
+    "truncated": { "type": "boolean", "description": "Minor 1 (VAN-590, VAN-600). true when `calls` lists fewer calls than the summary counts. A reader treats a record without it as completeness unknown." },
+    "calls_limit": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-590). Present with truncated: true: the most calls `calls` lists." },
+    "calls_dropped": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-590). Present with truncated: true: calls counted in the summary but not listed." },
+    "calls_deferred": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-584, VAN-590). First sightings that waited for a busy seen lock. 0 when none." },
+    "journal_lines_dropped": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-584, VAN-590). live.jsonl lines not written (full queue, lock busy at exit, write error). 0 when none." }
+  },
+  "$defs": {
+    "call": {
+      "type": "object",
+      "required": ["hostname", "provider", "action", "mediation", "ts"],
+      "additionalProperties": true,
+      "properties": {
+        "hostname": { "type": ["string", "null"], "description": "Null for a call with no known host. Such a call is listed but not counted (VAN-394)." },
+        "provider": { "type": ["string", "null"] },
+        "action": { "type": "string" },
+        "mediation": { "type": ["string", "null"] },
+        "ts": { "type": ["string", "null"], "format": "date-time" },
+        "method": { "type": ["string", "null"] },
+        "path": { "type": ["string", "null"] },
+        "scheme": { "type": ["string", "null"] },
+        "request_bytes": { "type": ["integer", "null"], "minimum": 0, "description": "Null when unknown." },
+        "bytes": { "type": ["integer", "null"], "minimum": 0, "description": "Response bytes. Null when unknown (Python)." },
+        "status": { "type": ["integer", "null"] },
+        "ok": { "type": ["boolean", "null"] },
+        "content_type": { "type": ["string", "null"] },
+        "duration_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "redactions": { "type": "integer", "minimum": 0 },
+        "error": { "type": ["string", "null"] },
+        "error_class": { "type": ["string", "null"] },
+        "port": { "type": ["integer", "null"] },
+        "pid": { "type": ["integer", "null"] },
+        "ppid": { "type": ["integer", "null"] },
+        "program": { "type": ["string", "null"] },
+        "opticsStatus": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "applicationStatus": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "opticsLabel": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "applicationLabel": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "applicationOutcomeLabel": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "upstreamService": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "providerName": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "destination": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "providerResponseLabel": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "providerResponse": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "nextActionCategory": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "nextAction": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "failure_kind": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "failure_response": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "bytes_observed": { "description": "Python runtime only: size seen on a call with no known host." },
+        "remote_addresses": { "type": "array", "description": "Python runtime, when present: addresses the host name resolved to." }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["total_calls", "total_bytes", "calls_without_host", "hosts"],
+      "additionalProperties": true,
+      "properties": {
+        "total_calls": { "type": "integer", "minimum": 0, "description": "Calls with a known host." },
+        "total_bytes": { "type": ["integer", "null"], "minimum": 0, "description": "Null when a counted call has no size (Python)." },
+        "calls_without_host": { "type": "integer", "minimum": 0 },
+        "hosts": { "type": "array", "items": { "type": "string" } },
+        "providers": { "type": "array", "items": { "type": "string" }, "description": "Node runtime only." },
+        "errors": { "type": "integer", "minimum": 0, "description": "Node runtime only." },
+        "by_host": {
+          "type": "object",
+          "description": "Node runtime only.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "calls": { "type": "integer", "minimum": 0 },
+              "bytes": { "type": "integer", "minimum": 0 },
+              "errors": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "by_provider": {
+          "type": "object",
+          "description": "Node runtime only.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "calls": { "type": "integer", "minimum": 0 },
+              "bytes": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "redacted": { "type": "integer", "minimum": 0, "description": "Node runtime only." },
+        "blocked": { "type": "integer", "minimum": 0, "description": "Node runtime only. Always 0: Optics observes only." },
+        "est_spend_usd": { "type": ["number", "null"], "description": "Node runtime only." },
+        "opticsStatus": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "applicationStatus": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "opticsLabel": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "applicationLabel": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "applicationOutcomeLabel": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "providerResponseLabel": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "providerResponse": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "nextActionCategory": { "description": "Python runtime only. Display text; readers do not depend on it." },
+        "nextAction": { "description": "Python runtime only. Display text; readers do not depend on it." }
+      }
+    }
+  }
+}

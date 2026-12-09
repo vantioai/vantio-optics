@@ -10,7 +10,7 @@ CLI 0.3.24 through 0.3.27 prints two different ideas. `bin/optics-cx.cjs`, which
 | `UNSUPPORTED` | Unsupported | `vantio status` when a provider package does not resolve from the current directory. |
 | `UNAVAILABLE` | Unavailable | Application outcome when no usable HTTP status was stored. Also registry lookup failure. |
 | `APPLICATION_ERROR` | Application error | Application outcome for HTTP 400–599. |
-| `OPTICS_ERROR` | Optics error | CLI `--json` when the child dies on a signal. Also `vantio status` when local data or a run file cannot be read. |
+| `OPTICS_ERROR` | Optics error | Optics' own failure: `vantio run --json` when no run record was written, and `vantio status` when local data or a run file cannot be read. A program ended by a signal is not an Optics error. |
 | `PARTIAL` | Partial | Application rollup when the calls in one run do not share one application status. |
 | `UNKNOWN` | (no separate CLI human label) | Keep this token if you already have it from an older file or a reviewer note. Do not relabel it as success or as a block. |
 
@@ -18,17 +18,17 @@ JSON values are the tokens. Human words are labels. Unpublished Python 3.1.0 sou
 
 ## How the CLI derives display fields
 
-For each stored call, `displayCall` sets:
+For each stored call, the CLI sets these `--json` fields (`vantio.optics.cli.v1`):
 
-- `opticsStatus` = `SUCCESS` whenever the call object is being displayed. Optics status means "a record exists", not "the provider returned 200".
-- `applicationStatus` from the HTTP status only. The stored `ok` boolean is ignored.
+- `optics_status` = `SUCCESS` whenever the call object is being displayed, in every command and in `vantio export`. Optics status means "a record exists", not "the provider returned 200".
+- `application_status` from the HTTP status only. The stored `ok` boolean is ignored.
   - 200–399 → `SUCCESS`
   - 400–599 → `APPLICATION_ERROR`
   - missing or non-integer → `UNAVAILABLE`
 
 An empty call list rolls up to `NOT_OBSERVED` for both.
 
-If the calls in one run produce more than one application status, the rollup `applicationStatus` is `PARTIAL`. Optics status on that rollup stays `SUCCESS`.
+If the calls in one run produce more than one application status, the rollup `application_status` is `PARTIAL`. Optics status on that rollup stays `SUCCESS`.
 
 Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the client returns the response object (`requests`, `httpx`, `aiohttp` in the 3.0.14 source). urllib is different: a local check of the 3.0.14 wheel recorded HTTP 500 from `urlopen` with `ok` false and `error` `network_error`. Trust the HTTP status and the derived application token. The `error` string on that urllib file says `network_error` even though `status` is 500. Unpublished 3.1.0 source stores `ok` false for 400–599 and does not label that HTTP status as `network_error`. The CLI rule is the same either way: it does not read `ok`.
 
@@ -38,7 +38,7 @@ Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the cl
 | --- | --- |
 | Run file `action` | `OBSERVED` for free Optics. The file is not rewritten into the display tokens. |
 | `vantio tail`, `search`, `prove`, `demo` | Optics status and application outcome columns or JSON fields. |
-| `vantio run --json` | CLI stdout object: `opticsStatus` is `SUCCESS`, or `OPTICS_ERROR` on a signal. `applicationStatus` on that object is `NOT_OBSERVED` because the CLI parent does not copy provider outcomes into it. Read the run file for call outcomes. |
+| `vantio run --json` | CLI stdout object: `optics_status` is `SUCCESS` only when the record is complete, `PARTIAL` when it is not (for example `/proc` sampling only, calls left out, or the program ended by a signal, which `completeness_reason` names), and `OPTICS_ERROR` when no run record was written. `application_status` rolls up the recorded calls, and is `NOT_OBSERVED` when none was recorded. `scope`, `completeness` and `completeness_reason` say what Optics could see. |
 | `vantio status` | Install, telemetry posture, data directory, run scan, and provider-SDK resolve. `--json` includes `schema_status` `unstable-pre-1.0` and the vocabulary list. |
 | `vantio demo` | One stub HTTP 200. Optics status Successful. Application outcome Successful. Duration 0. No network. |
 
@@ -55,7 +55,7 @@ Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the cl
 
 ## What the tokens exclude
 
-`SUCCESS` is not an allow decision. `APPLICATION_ERROR` is not an Optics block. `NOT_OBSERVED` is not proof the call was prevented. `OPTICS_ERROR` on a signal means the CLI parent saw a signal; it does not repair a missing run file.
+`SUCCESS` is not an allow decision. `APPLICATION_ERROR` is not an Optics block. `NOT_OBSERVED` is not proof the call was prevented. `OPTICS_ERROR` means Optics failed (for example no run record was written); it does not repair a missing run file.
 
 There is no stored lifecycle of `COMPLETE`, `INTERRUPTED`, `ABANDONED`, or `RECOVERED`.
 

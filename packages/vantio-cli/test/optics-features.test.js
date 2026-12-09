@@ -317,19 +317,25 @@ describe("vantio coverage, destinations, and export", () => {
     assert.equal(json.code, 0, json.stderr);
     const body = JSON.parse(json.stdout);
     assert.equal(body.schema_status, "unstable-pre-1.0");
-    assert.equal(body.schema, "vantio.optics.coverage.v1");
+    assert.equal(body.schema, "vantio.optics.cli.v1");
     assert.equal(body.command, "coverage");
     assert.equal(body.system.scope, "this_system");
-    assert.equal(body.system.hostname, hostname());
-    const system = body.systems.find((row) => row.hostname === hostname());
-    const recorded = (rows) => rows.filter((row) => row.source !== "proc").map((row) => row.destination).sort();
+    assert.equal(body.system.system_hostname, hostname());
+    const system = body.systems.find((row) => row.system_hostname === hostname());
+    // VAN-588: a connection row names its host, an MCP tool row its tool.
+    const recorded = (rows) => rows.filter((row) => row.source !== "proc").map((row) => row.host ?? row.tool).sort();
     const under = recorded(system.under_authority);
     const outside = recorded(system.outside_authority);
     assert.deepEqual(under, ["api.openai.example", "billing.internal.example", "mcp tools/read"]);
     assert.deepEqual(outside, ["203.0.113.50", "a.b.openai.example", "mcp (tool name not retained)", "mcp tools/write"]);
+    // VAN-588: an MCP tool row has `tool` and a null `host`; a connection row has no `tool`.
+    const toolRows = [...system.under_authority, ...system.outside_authority].filter((row) => row.kind === "mcp_tool");
+    assert.ok(toolRows.length > 0);
+    assert.ok(toolRows.every((row) => row.host === null && typeof row.tool === "string"));
+    assert.ok(body.connections.filter((row) => row.kind === "connection").every((row) => !("tool" in row)));
     assert.ok(body.not_covered.some((row) => row.id === "browser"));
     assert.ok(body.processes.some((row) => row.program === "curl" && row.parent_program === "agent.js" && row.covered === true));
-    const billing = body.connections.find((row) => row.destination === "billing.internal.example");
+    const billing = body.connections.find((row) => row.host === "billing.internal.example");
     assert.equal(billing.path, "/v1/tools");
     assert.equal(billing.authority, "under_authority");
     assert.doesNotMatch(json.stdout, new RegExp(CANARY));
@@ -342,7 +348,7 @@ describe("vantio coverage, destinations, and export", () => {
       const first = await runCli(["destinations", "--json"], { HOME: fresh });
       assert.equal(first.code, 0, first.stderr);
       const body = JSON.parse(first.stdout);
-      const destinations = body.alerts.map((alert) => `${alert.program} ${alert.destination}`).sort();
+      const destinations = body.alerts.map((alert) => `${alert.program} ${alert.host ?? alert.tool}`).sort();
       assert.deepEqual(destinations, [
         "agent.js 203.0.113.50",
         "agent.js a.b.openai.example",
@@ -410,6 +416,8 @@ describe("vantio coverage, destinations, and export", () => {
         `--jsonl=${jsonl}`,
         `--syslog=udp://127.0.0.1:${udpPort}`,
         "--json",
+        // Hand-written fixtures carry no origin (VAN-600): include them.
+        "--include-unknown",
       ], { HOME: fresh, VANTIO_EXPORT_WEBHOOK_TOKEN: TOKEN });
       assert.equal(sent.code, 0, sent.stderr);
       assert.doesNotMatch(sent.stdout, new RegExp(TOKEN));
@@ -441,13 +449,13 @@ describe("vantio coverage, destinations, and export", () => {
       assert.match(udpMessages[0], /^<\d+>1 /);
       assert.match(udpMessages.join(""), /203\.0\.113\.50/);
 
-      const again = await runCli(["export", `--jsonl=${join(fresh, "second.jsonl")}`, "--json"], { HOME: fresh });
+      const again = await runCli(["export", `--jsonl=${join(fresh, "second.jsonl")}`, "--json", "--include-unknown"], { HOME: fresh });
       assert.equal(again.code, 0, again.stderr);
       assert.equal(JSON.parse(again.stdout).alerts, 0);
 
       const failedHome = fixtureHome();
       const failedJsonl = join(failedHome, "should-not-exist.jsonl");
-      const broken = await runCli(["export", `--webhook=http://127.0.0.1:${port}/fail`, `--jsonl=${failedJsonl}`], {
+      const broken = await runCli(["export", `--webhook=http://127.0.0.1:${port}/fail`, `--jsonl=${failedJsonl}`, "--include-unknown"], {
         HOME: failedHome,
         VANTIO_EXPORT_WEBHOOK_TOKEN: TOKEN,
       });
@@ -808,6 +816,7 @@ describe("live destination, follow, proc, and grpc", () => {
       program: "curl",
       destination,
       flag: null,
+      origin: "real",
     })}\n`;
     writeFileSync(path, line("queued.example"));
     let hits = 0;
@@ -1020,9 +1029,20 @@ describe("live destination, follow, proc, and grpc", () => {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let tailOut = "";
+    let tailErr = "";
+    let exportErr = "";
     tail.stdout.on("data", (chunk) => { tailOut += chunk; });
+    tail.stderr.on("data", (chunk) => { tailErr += chunk; });
+    exporter.stderr.on("data", (chunk) => { exportErr += chunk; });
     try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Each follower skips lines already in live.jsonl when it starts, so
+      // wait until both say they are following before writing the line.
+      const readyBy = Date.now() + 30000;
+      while (!(tailErr.includes("Following live records") && exportErr.includes("Following live events"))) {
+        assert.ok(tail.exitCode === null && exporter.exitCode === null, `a follower exited early\n${tailErr}\n${exportErr}`);
+        assert.ok(Date.now() < readyBy, `followers did not report ready\n${tailErr}\n${exportErr}`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
       const event = {
         schema: "vantio.optics.live.v1",
         kind: "new_destination",
@@ -1035,9 +1055,11 @@ describe("live destination, follow, proc, and grpc", () => {
         trace_id: "0xa1b2c3d4e5f60718",
         path: "/v1/tools",
         bytes: 1840,
+        // VAN-600: current writers mark live lines; export --follow skips unmarked ones.
+        origin: "real",
       };
       writeFileSync(join(home, ".vantio", "live.jsonl"), `${JSON.stringify(event)}\n`);
-      const deadline = Date.now() + 2000;
+      const deadline = Date.now() + 30000;
       while ((!tailOut.includes("14:02:07") || hits.length < 1) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }

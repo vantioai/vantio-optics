@@ -40,6 +40,15 @@ vantio run node agent.js
 
 Python: install `vantio-agent-sdk` first, then `vantio run python agent.py`. Prefixing `vantio run python` does not intercept by itself.
 
+Only known AI hosts are recorded by default. To record calls to a local server, a gateway, or another host, list its host name in `VANTIO_EXTRA_LLM_HOSTS`. Separate several names with commas. The same variable applies to `vantio run python`.
+
+```bash
+# Example status: illustrative
+VANTIO_EXTRA_LLM_HOSTS=127.0.0.1 vantio run node agent.js
+```
+
+In this source tree (not yet in a published release), a Node or Python run that records 0 calls prints one line on stderr at exit. The line says 0 calls were recorded and names `VANTIO_EXTRA_LLM_HOSTS`. `--json` leaves it out. `vantio run --help` lists the variable.
+
 Local `vantio prove`, `vantio search`, `vantio tail`, `vantio diff`, and `vantio discover` read `~/.vantio/runs` on this machine after a run.
 
 ---
@@ -51,7 +60,7 @@ vantio run <program>  # spawn a program under the Vantio execution context
 vantio demo           # in-process demo of one observed call (no network)
 vantio status         # local install and data status (no network by default)
 vantio discover       # local wrap history on this machine
-vantio prove          # generate a proof artifact from a local run log
+vantio prove          # write an Optics observation report (unsigned) from a local run log
 vantio search [query] # search local run logs by host, path, action, or free text
 vantio tail           # show the latest calls from a captured run
 vantio diff <a> <b>   # compare two local runs — hosts, counts, bytes
@@ -78,11 +87,13 @@ pip install 'vantio-agent-sdk==3.1.2'
 vantio run python agent.py
 ```
 
-With the SDK installed, `vantio run python` injects the wrap (`sitecustomize` on `PYTHONPATH`) so you do not have to edit the script. Without the SDK, the prefix does not intercept. `shield()` is the in-process alternative when you want a trace id inside the process.
+With the SDK installed, `vantio run python` injects the wrap (`sitecustomize` on `PYTHONPATH`) so you do not have to edit the script. Your own `sitecustomize`, the next one on `sys.path`, still runs after the wrap's. Without the SDK, the prefix does not intercept. `shield()` is the in-process alternative when you want a trace id inside the process.
 
 Your code doesn't change. Your agent runs normally. Observed calls are recorded on this machine.
 
 `vantio run` writes a run record for every command, including commands that are not `node`, `npx`, `tsx`, or `ts-node`. On Linux it reads `/proc` while that process and the processes it starts are alive, and records the process tree and the outbound sockets it sees. A socket is attributed to the process that held it, and that process is listed on `vantio coverage`. For a command that is not Node or Python, the first sampled socket to a destination prints a New destination line while the command is still running. Node and Python print that line when the supported call starts, before the response returns. The read does not change the process and does not query DNS. A socket that opens and closes between samples can be missed. Those records are included in `vantio coverage` and `vantio destinations`.
+
+In this source tree (not in a published release yet), `vantio run <program>` also attaches the Node or Python hook when `<program>` resolves on `PATH` to a script whose first line names `node` or `python` (`#!/usr/bin/env node`, `#!/usr/bin/env -S node …`, or the interpreter path that pip writes into a console script). That is the same as typing `vantio run node <script>` or `vantio run <python> <script>`, so `vantio run claude` on an npm install records calls. The CLI reads at most the first 256 bytes of a regular, executable file and does not run it. Native binaries, other interpreters, `env -i`, and a script whose interpreter cannot be found get no hook, and keep the `/proc` sampling above.
 
 ---
 
@@ -90,13 +101,24 @@ Your code doesn't change. Your agent runs normally. Observed calls are recorded 
 
 ```bash
 vantio run --summary node agent.js   # print a run summary on exit
-vantio run --json node agent.js      # unstable JSON run record on stdout
-vantio run --mcp-enforce node agent.js
+vantio run --json node agent.js      # one JSON document on stdout; the program's stdout goes to stderr
 ```
 
-`vantio run` loads in-process MCP awareness for Node, and the same library for Python child-process stdio. The default is observe, and injection and rug-pull stay on log. `--mcp-enforce` withholds inside that process. `VANTIO_MCP_AWARENESS=off` does not load it. The path does not add a proxy process. Payload text is not stored. This is not Phantom Engine. Host attachment remains a later step.
+`vantio run` loads in-process MCP awareness for Node, and the same library for Python child-process stdio. It observes and records: every MCP frame is forwarded unchanged, and injection and rug-pull detection are findings in the record. `VANTIO_MCP_POLICY` may name a file of `approved` pins (tool-definition hashes); a changed tool definition is a rug-pull finding. Allow/deny rules in that file are ignored, with one stderr note. A server with no entry in the file is scanned the same way, and its records carry `"server_unlisted": true`. A frame that two readers could take differently is recorded as `WOULD_FLAG` (older records say `WOULD_BLOCK`; readers treat both the same). `VANTIO_MCP_AWARENESS=off` does not load it. The path does not add a proxy process. Payload text is not stored. This is not Phantom Engine.
 
-**`--json`** on `run`, `demo`, `status`, `discover`, `prove`, `search`, `tail`, `diff`, `coverage`, `destinations`, and `export` prints `"schema_status": "unstable-pre-1.0"`. That shape may change without notice. Field mapping to OpenTelemetry GenAI terms is documented in [docs/optics-otel-mapping.md](../../docs/optics-otel-mapping.md). `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary OTLP/gRPC over HTTP/2. Optics does not start a collector.
+Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap).
+<!-- needs Kate: wording (VAN-583) -->
+
+**`--json`** on `run`, `demo`, `status`, `discover`, `prove`, `search`, `tail`, `diff`, `coverage`, `destinations`, and `export` prints one JSON document in the shape `vantio.optics.cli.v1`:
+
+- The document starts with `"schema": "vantio.optics.cli.v1"`, then `"schema_status": "unstable-pre-1.0"` and `"command"`. A change to a key name or meaning bumps `schema`.
+- Every key is snake_case: `optics_status`, `application_status`, `http_status`, `trace_id`, `duration_ms`.
+- `host` is the destination host of a call in every command. `system_hostname` is the machine the record came from. An MCP tool row names the tool in `tool` and has `host` null.
+- Status fields use only the tokens `vantio status --json` lists in `vocabulary`. A recorded call's `optics_status` is `SUCCESS`.
+- Stdout carries only that document. `vantio run --json` sends the program's own stdout to stderr, so `vantio run --json node agent.js | jq` parses.
+- `coverage`'s `allowlist` object repeats the allowlist file's own keys.
+
+Run files on disk keep their own keys, `hostname` included. The old-to-new key table is in [CHANGELOG.md](../../CHANGELOG.md). Field mapping to OpenTelemetry GenAI terms is documented in [docs/optics-otel-mapping.md](../../docs/optics-otel-mapping.md). `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary OTLP/gRPC over HTTP/2. Optics does not start a collector.
 
 **`--summary`** — prints a summary when the process exits:
 
@@ -106,7 +128,7 @@ vantio run --mcp-enforce node agent.js
   Hosts:        api.openai.com, api.anthropic.com
   Total bytes:  94,201
   Duration:     12.4s
-  → Run `vantio prove` to export a local proof artifact from this run.
+  → Run `vantio prove` to write an Optics observation report (unsigned) for this run.
 ```
 
 Intercepted calls print to the terminal in real time.
@@ -123,7 +145,9 @@ From a terminal, Ctrl+C already reaches the program directly. The program then s
 
 A program that does not exit, such as a service, keeps a run record in `~/.vantio/runs/` while it runs. The record is marked `"run_state": "running"` and carries `update_interval_ms`. It is rewritten with a temp file and a rename, so a reader never sees half a file. It holds the same metadata as the final record: no request bodies and no header values.
 
-- The record is rewritten every 5 seconds and when the program reaches a new destination (at most 4 times a second).
+- The record is rewritten every 5 seconds and when the program reaches a new destination (at most 4 times a second). A tick where no call changed is skipped. An unchanged record is still rewritten once half the reader's grace has passed (7.5 seconds by default), so it is not read as unfinished.
+- A record lists at most 100,000 calls. `VANTIO_RUN_RECORD_MAX_CALLS` changes the limit. Past it, `calls` stops growing, the summary keeps counting calls and hosts, and the record carries `"truncated": true`, `calls_limit` and `calls_dropped`. For a call past the limit, the Node summary counts bytes and errors known when the call was recorded, not a response that arrives later.
+- If the record cannot be written, the first failure is named once on stderr. The program continues.
 - A Python program that has made no call has no running record.
 - Only the first process of a run writes the record. A child process that loads the same hook does not write it, and its calls are not in the record.
 - A `vantio run` started inside another `vantio run` gets its own trace id and its own record.
@@ -135,19 +159,24 @@ A program that does not exit, such as a service, keeps a run record in `~/.vanti
 
 ---
 
-## vantio prove — proof artifacts
+## vantio prove — Optics observation report
 
 ```bash
 vantio prove                           # HTML report — most recent run
 vantio prove --list                    # list all local run logs
 vantio prove --run=<trace-id>          # report for a specific run
 vantio prove --format=md               # Markdown to stdout
-vantio prove --format=html --out=proof.html
+vantio prove --format=html --out=report.html
 ```
 
 `vantio prove` reads the run logs that `vantio run` automatically writes to
-`~/.vantio/runs/` and generates a self-contained proof document. Reports include
-trace IDs, process IDs, byte counts, host breakdown, and action labels.
+`~/.vantio/runs/` and writes an Optics observation report. Every format (HTML,
+Markdown, `--json`) states the origin (demo, real or unknown), the scope (runtimes
+and hooks attached, and whether `/proc` sampling was the only source), the
+completeness (complete, partial or unknown), and that the report is unsigned.
+Reports also include trace IDs, process IDs, byte counts, host breakdown, and
+action labels. A file with no origin reads as unknown and `vantio export` leaves it
+out unless `--include-unknown` is given.
 
 Prompts and completions are never stored.
 
@@ -165,7 +194,7 @@ vantio tail --all                      # every call in the run
 vantio diff <run-a> <run-b>            # hosts added/removed, call and byte deltas
 ```
 
-`vantio tail --json --follow` is a usage error. Proofs and search results separate **Optics status** from **Application outcome**. The HTTP code is shown as HTTP status. A stored `ok` flag is not used.
+`vantio tail --json --follow` is a usage error. Observation reports and search results separate **Optics status** from **Application outcome**. The HTTP code is shown as HTTP status. A stored `ok` flag is not used.
 
 ```bash
 vantio demo                            # POST /v1/chat/completions, HTTP 200, no network
@@ -212,7 +241,7 @@ vantio coverage --since=7d --allowlist=./allowlist.json
 - **Under authority** — the destination or MCP tool name is on the allowlist.
 - **Outside authority** — it was seen, and it is not on that list.
 
-The text view and `--json` are the same map. JSON uses `schema` `vantio.optics.coverage.v1` and `schema_status` `unstable-pre-1.0`. A curl or wget spawn recorded on a call is shown as that program, from the parent. On Linux, `vantio coverage` also reads `/proc` and the TCP socket tables. A live process outside the wrap is marked **not covered** when its command looks like an AI program and it has a connection, or when `/etc/hosts` names that socket as an in-scope AI host. The read does not change the process and does not query DNS. Browser paths and calls that never hit the interceptor stay named under **Not covered**.
+The text view and `--json` are the same map. JSON uses `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. A connection's destination is `host`; the machine is `system_hostname`. A curl or wget spawn recorded on a call is shown as that program, from the parent. On Linux, `vantio coverage` also reads `/proc` and the TCP socket tables. A live process outside the wrap is marked **not covered** when its command looks like an AI program and it has a connection, or when `/etc/hosts` names that socket as an in-scope AI host. The read does not change the process and does not query DNS. Browser paths and calls that never hit the interceptor stay named under **Not covered**.
 
 The command reads this system. A record that stored another hostname is listed under that name. It does not connect to other machines. `vantio coverage`, `vantio destinations`, and `vantio export` read `~/.vantio` and, when `VANTIO_HOME` is a different directory, that directory too. `vantio discover`, `search`, `tail`, `diff`, and `prove` still read only `~/.vantio`.
 
@@ -257,11 +286,19 @@ vantio export --webhook=https://collector.example/optics
 `vantio export` sends the recorded events. Use one or more of `--otlp`, `--jsonl`, `--syslog`, and `--webhook`.
 
 - `--otlp` is a base URL. The command POSTs OTLP/HTTP JSON to `/v1/traces`, `/v1/metrics`, and `/v1/logs`. The metric is a gauge, `vantio.optics.bytes`, summed for that batch. It is not a token count. The Optics trace id is attribute `vantio.trace_id`. The OTLP `traceId` is a 32-hex digest of that id, because an Optics trace id is not a W3C trace id.
-- `--jsonl` appends one JSON object per line. `-` writes to stdout.
+- `--jsonl` appends one JSON object per line, schema `vantio.optics.export.v2`, with the call's destination in `host`. `-` writes to stdout, and the `Exported …` line then goes to stderr.
 - `--syslog` appends RFC 5424 lines whose message is the same JSON. A file path, `-`, `udp://host:port`, or `tcp://host:port` are accepted.
-- `--webhook` POSTs `{"schema":"vantio.optics.export.v1","events":[...]}`.
+- `--webhook` POSTs `{"schema":"vantio.optics.export.v2","schema_status":"unstable-pre-1.0","events":[...]}`.
 
 Plaintext `http` and `grpc` are accepted only for loopback. Other hosts need `https` or `grpcs`. Optics does not start a collector. A one-shot export exits non-zero when a destination does not accept the batch and does not update the seen-destination file. An empty record set prints `No events.` and does not send.
+
+`live.jsonl` is renamed to `live.jsonl.1` when it reaches 64 MiB (`VANTIO_LIVE_JOURNAL_MAX_BYTES`), replacing an older `live.jsonl.1`, and a new journal starts. `vantio export --follow` and `vantio tail --follow` finish the renamed file before they read the new one.
+
+Node and Python write `live.jsonl`, and rename it, only while holding `journal.lock` in the same folder, so a line never lands in a file that was already renamed. `vantio export --follow` and `vantio tail --follow` record how far they have read in `live.readers/`. While one of them has not finished `live.jsonl.1`, a writer does not replace it, and `live.jsonl` grows past the limit instead, up to four times the limit or 4 MiB, whichever is larger. Past that it is renamed anyway.
+
+A line that is not written is counted. A full queue (10,000 lines waiting in one process) and a forced rename add a line with `"kind": "journal_gap"`, a `reason` and `lines_dropped`. `export --follow` and `tail --follow` print that count on stderr. At exit, a process that could not write some lines prints how many on stderr, by reason (`queue_full`, `exit_timeout`, `write_error`, `sighting_failed`). The run record carries `calls_deferred` (calls whose first sighting waited for a busy `seen.lock`) and `journal_lines_dropped` (`queue_full` + `exit_timeout` + `write_error`), both `0` when none.
+
+Runs written by `vantio demo` are left out of `vantio coverage`, `vantio destinations` and `vantio export`. `--include-demo` puts them back. In plain-text output, one line on stderr gives the number left out, so stdout (for example `export --jsonl=-`) stays the command's own output. The `--json` output has `demo_runs_skipped`.
 
 `vantio export --follow` reads `live.jsonl` as events are appended and sends them to the same destinations. A failed send is retried with backoff. While that batch is still waiting, newer lines stay in the journal. The buffer holds at most 1000 events and drops the oldest when it is full. `VANTIO_EXPORT_OTLP`, `VANTIO_EXPORT_OTLP_GRPC`, `VANTIO_EXPORT_JSONL`, `VANTIO_EXPORT_SYSLOG`, and `VANTIO_EXPORT_WEBHOOK` supply those destinations when the matching flag is omitted, so `vantio export --follow` can stay running.
 
@@ -277,10 +314,14 @@ Prompts, completions, header values, and query strings are not export fields.
 
 | Variable | Description |
 |---|---|
+| `VANTIO_EXTRA_LLM_HOSTS` | Comma-separated host names that `vantio run` records in addition to the known AI hosts, for example `127.0.0.1` for a local server. Node and Python. |
 | `VANTIO_TELEMETRY` | Set to `1` to opt **in** to usage telemetry (disabled by default) |
 | `VANTIO_TELEMETRY_DISABLED` | Set to `1` to explicitly disable telemetry (overrides `VANTIO_TELEMETRY=1`) |
 | `DO_NOT_TRACK` | Set to `1` to disable telemetry (overrides `VANTIO_TELEMETRY=1`) |
 | `VANTIO_RUN_RECORD_INTERVAL_MS` | Milliseconds between updates of the running record of a program that has not exited. Default `5000`. Values below `1000` become `1000`. `0` or `off` writes only the final record. |
+| `VANTIO_RUN_RECORD_MAX_CALLS` | Most calls one run record lists. Default `100000`. A positive whole number; anything else gives the default. Node and Python. |
+| `VANTIO_LIVE_JOURNAL_MAX_BYTES` | Size at which `live.jsonl` becomes `live.jsonl.1`. Default `67108864` (64 MiB). Values below `4096` become `4096`. |
+| `VANTIO_UNMASK` | Roadmap, source only. Set to `1` to turn masking off for local debugging: recorded paths, hosts, errors and MCP names are written and shown as recorded. Prints one warning on stderr. See "Path masking" in `docs/products/optics/PRIVACY-AND-SECURITY.md`. |
 | `VANTIO_EXPORT_JSONL` | JSON-lines path used by `vantio export` when `--jsonl` is omitted. |
 | `VANTIO_EXPORT_OTLP` | OTLP/HTTP base URL used when `--otlp` is omitted. |
 | `VANTIO_EXPORT_OTLP_GRPC` | OTLP/gRPC URL used when `--otlp-grpc` is omitted. |

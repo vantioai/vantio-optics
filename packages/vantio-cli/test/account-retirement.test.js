@@ -321,7 +321,7 @@ describe("local observe does not use the public cloud routes", () => {
       });
       assert.equal(code, 0);
       assert.doesNotMatch(stdout, /\/api\/v1\/config/);
-      assert.match(stderr, /Enforcement is provided by Phantom Engine/);
+      assert.match(stderr, /Phantom Engine is in development \(Roadmap\)/);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -343,7 +343,7 @@ describe("local proof still works with no config", () => {
       assert.equal(proved.code, 0);
       const html = readFileSync(join(home, "proof.html"), "utf8");
       assert.match(html, /Vantio Optics \| Free Observability for AI Agents/);
-      assert.match(html, /No calls recorded in this run log/);
+      assert.match(html, /No supported calls were recorded\./);
       assert.doesNotMatch(html, ACCOUNT_PROMISE);
       assert.doesNotMatch(html, LADDER);
       assert.doesNotMatch(html, new RegExp(canary));

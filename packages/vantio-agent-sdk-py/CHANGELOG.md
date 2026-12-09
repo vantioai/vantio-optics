@@ -6,6 +6,11 @@ Source changes only. This heading does not change the version in `pyproject.toml
 
 - Under `vantio run python ...`, the package keeps `~/.vantio/runs/<trace>.json` up to date while the program runs. The record carries `run_state` `running` and `update_interval_ms`. It is rewritten every 5 seconds and when a new destination is seen. `VANTIO_RUN_RECORD_INTERVAL_MS` changes the interval (minimum 1000; `0` or `off` writes only the final record). The final record replaces it and has no `run_state`. Both writes use a temp file and a rename.
 - A `urllib.request.Request` subclass that overrides `get_method()` is recorded with the method it returns.
+- Recorded paths are masked by pattern (masking may miss some secrets) before the run record or `live.jsonl` is written (VAN-592). Known key prefixes and JSON Web Tokens become `{secret}`, emails `{email}`, and long random IDs `{id}`. Hosts lose `user:password@`. The rules match `@vantio/cli` and share one test case list. `VANTIO_UNMASK=1` turns masking off and prints one warning on stderr. The request that is sent is not changed.
+- Run records carry `schema_version` `3` and match `vantio/schemas/run-record.v3.json`, the run record schema shared with the Node CLI (VAN-593). No key is renamed.
+- The package ships a `py.typed` marker in the wheel and the sdist, so mypy and pyright read its annotations.
+- `shield` has typing overloads. pyright accepts `async with shield() as ctx`, `@shield` and `@shield(trace_id=...)` on async functions, and keeps the wrapped function's parameters and return type.
+- `@shield` on a function that is not async raises `TypeError` when it is applied. Before this, the body ran first and the call then failed with "object ... can't be used in 'await' expression".
 
 ## 3.1.3
 
@@ -51,12 +56,12 @@ Packaging metadata correction only. No SDK behavior change.
 - Corrects public package metadata to reflect the current Optics, Phantom Engine, and Vantio Enterprise product model.
 - Removes stale Gate project metadata from the published package (project URL and long description as served by PyPI).
 - Does not reintroduce Gate as a current standalone SKU.
-- Does not claim external proof or customer validation.
+- Does not claim external verification or customer validation.
 
 ## 3.0.13
 
 Packaging metadata only. PyPI long description and project URLs matched the public ladder then in effect. Continuous Assurance is named as the platform trust loop, not a fifth product. No SDK behavior change.
 
-> **Historical note:** this release originally listed Gate as a separate $499/month SKU. Gate is the
+> **Historical note:** this release originally listed Gate as a separate paid SKU. Gate is the
 > internal name for the Enforce function set inside Phantom Engine; it is not a current standalone
 > public product.

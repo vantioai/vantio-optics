@@ -25,7 +25,7 @@ Package changelogs live next to the packages (`packages/vantio-agent-sdk-py/CHAN
 
 `0.3.27` is the current public CLI. It fixes Python wrap installation with `vantio-agent-sdk` and records HTTP status for Node `http`/`https`/`http2` calls. `0.3.24` was the public CLI before 0.3.26. It is free, local, and account-free. `vantio login` is not part of the help surface. `vantio logout` only deletes a leftover `config.json`.
 
-Command `--json` output includes `schema_status` `unstable-pre-1.0`. That line means the JSON may change. It does not mean the Node run file contains `schema_status`. The Node run file does not.
+Command `--json` output includes `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. A key change bumps `schema` and is marked BREAKING in the changelog. `schema_status` means the JSON may still change before 1.0. It does not mean the Node run file contains `schema_status`. The Node run file does not.
 
 ## Manual changes
 
