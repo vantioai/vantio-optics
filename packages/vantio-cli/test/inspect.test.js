@@ -135,7 +135,7 @@ describe("vantio inspect — search / tail / diff", () => {
     assert.equal(byText.code, 0);
     const textJson = JSON.parse(byText.stdout);
     assert.equal(textJson.matches, 1);
-    assert.equal(textJson.calls[0].hostname, "api.anthropic.com");
+    assert.equal(textJson.calls[0].host, "api.anthropic.com");
 
     const byHost = await runCli(["search", "--host=openai", "--json"], { HOME: homeDir });
     assert.equal(byHost.code, 0);

@@ -4,7 +4,7 @@ Manual version 1. Audience: public. Contract: `unstable-pre-1.0`.
 
 This folder is the public manual for **Vantio Optics**: free, local-first observability for supported AI traffic. Optics records destination, process, size, and timing metadata. Prompts and completions are absent from Optics records.
 
-Enforcement is Phantom Engine. This manual does not document Phantom Engine installation or policy.
+Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap). This manual does not document Phantom Engine installation or policy.
 
 ## Version this manual is matched to
 
@@ -105,7 +105,7 @@ The following were executed locally on 2026-09-27 against `node packages/vantio-
 | `vantio status` with `VANTIO_TELEMETRY_DISABLED=1` | Posture `disabled`. Provider SDK rows `Unsupported` in an empty directory |
 | `vantio prove --list`, `search`, `tail -n 5`, `tail -n 0`, `diff` | Read the demo files |
 | `vantio tail --json --follow` | Exit 1 |
-| `vantio run --json node -e 'process.exit(0)'` | Stdout `opticsStatus` `SUCCESS`, `applicationStatus` `NOT_OBSERVED`, `schema_status` `unstable-pre-1.0` |
+| `vantio run --json node -e 'process.exit(0)'` | Stdout `schema` `vantio.optics.cli.v1`, `optics_status` `SUCCESS`, `application_status` `NOT_OBSERVED`, `schema_status` `unstable-pre-1.0` (source after 0.3.27; 0.3.27 printed `opticsStatus` and `applicationStatus`) |
 | `vantio run node` with no in-scope call | Wrote a run file with `calls` `[]`, `schema_version` 2, no `schema_status` |
 | `vantio run node` POST to `127.0.0.1` with `VANTIO_EXTRA_LLM_HOSTS` | Recorded `action` `OBSERVED`, path `/v1/chat/completions`, HTTP 201, provider `local`. The prompt, the query token, and the response body were absent from the file |
 | `vantio run python3` without the SDK | Stderr warning. The process still printed and exited |

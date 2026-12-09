@@ -54,6 +54,72 @@ The package changelog in this tree records 3.1.1 as a publication of the 3.1.0 b
 
 As of 2026-11-19 the two versions below are also on the registries. The notes under them describe this tree.
 
+### Path masking (VAN-592, source only)
+
+Not in a published release. `packages/vantio-cli` and `packages/vantio-agent-sdk-py` mask secret-looking path segments before a run record or `live.jsonl` is written: known key prefixes and JSON Web Tokens become `{secret}`, emails become `{email}`, and long random IDs become `{id}`. Hosts lose `user:password@`. MCP server and tool names pass the same rules. On by default. `VANTIO_UNMASK=1` turns it off for local debugging and prints one warning on stderr. Paths are masked by pattern and masking may miss some secrets. Records written before this change are masked again when the CLI, the optics MCP server or an export reads them, and a stored path that cannot be handled safely (oversized, binary or not a path) is omitted. The request that is sent is not changed. Rules and limits: `docs/products/optics/PRIVACY-AND-SECURITY.md`, "Path masking".
+### Unreleased: Optics observes only (VAN-583)
+
+Not released. Merging does not publish.
+
+- `vantio run --mcp-enforce` was removed. Passing it exits 2 with a short note. `VANTIO_MCP_INJECTION=block`, `VANTIO_MCP_RUG_PULL=block` and `VANTIO_MCP_MODE=enforce` act like `log` / `observe`, with one stderr note. Every MCP frame is forwarded unchanged.
+- The MCP observation label `WOULD_BLOCK` is now `WOULD_FLAG`. Readers treat an older record that says `WOULD_BLOCK` as `WOULD_FLAG`.
+- The operator file (`VANTIO_MCP_POLICY`) keeps only its `approved` pins, which feed rug-pull findings. Allow/deny rules in it (`default`, `tools`, `class_defaults`, `argument_rules`, `server_requests`) are ignored, with one stderr note. Rule-based control is Phantom Engine (Roadmap).
+- The unused `blocked_hosts` list and the byte-based cost estimate were removed. The run summary and `vantio prove` show the cost as unknown.
+- An MCP server with no entry in the operator file gets the same injection and naming scan as a listed one (VAN-599). It was recorded as `server_unlisted` and not scanned. Its records now carry `"server_unlisted": true`; findings only, no frame changes. Rug-pull findings still need `approved` pins.
+### `@vantio/cli` source after 0.3.27 (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
+
+Not on npm. For the next minor release. VAN-588, approved by Zach on 2026-12-09 (VAN-599 item 14): one breaking change, with no period that prints both key sets.
+
+**BREAKING.** Every `--json` document the CLI prints now follows one versioned contract, `vantio.optics.cli.v1`:
+
+- Every document starts with `"schema": "vantio.optics.cli.v1"`, then `schema_status` (still `unstable-pre-1.0`) and `command`. A later key change bumps the version.
+- Every key is snake_case.
+- `host` is the destination host of a call in every command. `system_hostname` is the machine. An MCP tool row names the tool in `tool` and has `host` null.
+- Status fields use the tokens `vantio status --json` lists in `vocabulary`. A recorded call's `optics_status` is `SUCCESS` everywhere, export included.
+- With `--json`, stdout carries only the JSON document. `vantio run --json` sends the program's own stdout to stderr. With `export --jsonl=-` or `--syslog=-`, the one-line status goes to stderr.
+- Export lines, syslog bodies and the webhook body move to `vantio.optics.export.v2`.
+
+Run files on disk (`~/.vantio/runs/*.json`, `live.jsonl`, `seen-destinations.json`) are **not** changed. They keep `hostname` and their own keys. The run-record schema is VAN-593. OTLP attributes are not changed.
+
+| Command | Old key | New key |
+| --- | --- | --- |
+| every `--json` document | (none) | `schema`: `vantio.optics.cli.v1` |
+| `run`, `demo`, `discover`, `prove`, `prove` summary, `search`, `tail`, `status` (all nested objects) | `opticsStatus` | `optics_status` |
+| `run`, `demo`, `discover`, `prove`, `prove` summary, `search`, `tail` | `applicationStatus` | `application_status` |
+| `demo`, and `calls[]` in `prove`, `search`, `tail` | `httpStatus` | `http_status` |
+| `calls[]` in `prove`, `search`, `tail` | `hostname` | `host` |
+| `coverage`: `connections[]`, `systems[].connections[]`, `systems[].under_authority[]`, `systems[].outside_authority[]` | `destination` | `host` (a connection row) |
+| `coverage` and `destinations`, an MCP tool row (`kind` `mcp_tool`) | `destination` (the tool label) | `tool`, with `host` null |
+| `coverage`: `system`, `systems[]` | `hostname` | `system_hostname` |
+| `coverage`: `systems[]` | `host_source` | `system_hostname_source` |
+| `coverage` | `schema`: `vantio.optics.coverage.v1` | `schema`: `vantio.optics.cli.v1` |
+| `destinations`: `alerts[]` | `destination` | `host` |
+| `destinations`: `alerts[]` | `schema`: `vantio.optics.new_destination.v1` | removed (the document's `schema` covers it) |
+| `destinations` | `schema`: `vantio.optics.new_destination.v1` | `schema`: `vantio.optics.cli.v1` |
+| `export --json` | `schema`: `vantio.optics.export.v1` | `schema`: `vantio.optics.cli.v1`, plus `event_schema`: `vantio.optics.export.v2` |
+| export lines, syslog body, webhook `events[]` | `destination` | `host`, or `tool` with `host` null for an MCP tool. Every line has both keys |
+| export lines, syslog body, webhook `events[]` | `optics_status`: `OBSERVED` | `optics_status`: `SUCCESS` |
+| export lines, syslog body, webhook body | `schema`: `vantio.optics.export.v1` | `schema`: `vantio.optics.export.v2` |
+
+Unchanged: `coverage`'s `allowlist` echo keeps the allowlist file's keys (`destinations`, `mcp_tools`). `discover` `hosts[].host` and `diff` `hosts_changed[].host` already used `host`.
+
+Output streams:
+
+| Command | Before | After |
+| --- | --- | --- |
+| `vantio run --json <program>` | The program's stdout and the JSON shared stdout | stdout is the JSON only. The program's stdout goes to stderr |
+| `vantio export --jsonl=-` / `--syslog=-` | `Exported N event(s) …` printed on stdout after the events | That line goes to stderr |
+### `@vantio/cli` source after 0.3.27 (unreleased)
+
+Not on npm. VAN-588:
+
+- `prove --run`, `tail --run`, `search --run` and `diff` exit **1** with one stderr line when a named run matches no run log. They used to print a stdout message and exit 0. No run at all (`tail`, `prove --list` on an empty folder) still exits 0. `tail --run=<id> --follow` still waits.
+- `prove --list --json` prints JSON: `command`, `list`, `count`, and `runs[]` with `trace_id`, `total_calls`, `total_bytes`, `started_at`, `generated_at` and `run_state`. It used to ignore `--json`. Other `--json` shapes are unchanged.
+- `vantio run --help` and `-h` print the run help. Every command, including `logout`, answers `--help` and `-h`. `logout --help` deletes nothing.
+- An unknown command or flag gets a "Did you mean" hint when a known name is one or two edits away.
+- `vantio export --jsonl=- | head` ends with exit 0 and no stack trace when the reader closes.
+- `NO_COLOR` with any non-empty value, or a stdout or stderr that is not a terminal, turns off ANSI colour in `vantio run` output.
+
 ### `@vantio/cli` 0.3.26
 
 `packages/vantio-cli/package.json`. Not the npm release.
@@ -61,6 +127,13 @@ As of 2026-11-19 the two versions below are also on the registries. The notes un
 ### `vantio-agent-sdk` 3.1.2
 
 `packages/vantio-agent-sdk-py`. Not the PyPI release. The package changelog says a recorded call can append a live event and flag a first connection to a destination that is not on the allowlist. That heading does not upload a wheel or sdist.
+
+### Unreleased: run record schema v3 (VAN-593)
+
+Source only. Not in a published npm or PyPI release.
+
+- Run records follow one JSON Schema (draft 2020-12): `packages/vantio-cli/schemas/run-record.v3.json`, shipped in `@vantio/cli`, with the same file in `@vantio/optics-mcp` and in the `vantio-agent-sdk` package (`vantio/schemas/`). The Node interceptor, the Python SDK, `vantio demo`, and the record `vantio run` finishes write `schema_version` `3`. No existing key is renamed.
+- `prove`, `diff`, `tail`, `search`, `discover`, `coverage`, `destinations`, `export` and the optics-mcp server check each record. A record that does not match schema v3, or has a newer `schema_version`, is skipped with one stderr line, or counted as `skipped_records` with `--json`. A record with no `schema_version`, or a version below 3, is read as before. See [docs/run-record-schema.md](docs/run-record-schema.md).
 
 ### Editor extension 0.1.0
 

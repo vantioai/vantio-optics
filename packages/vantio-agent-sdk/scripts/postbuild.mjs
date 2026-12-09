@@ -9,7 +9,7 @@
 // Emitting dist/esm/package.json {"type":"module"} and
 // dist/cjs/package.json {"type":"commonjs"} pins each build to the correct
 // module system regardless of the parent package's resolution.
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,4 +25,24 @@ for (const [sub, type] of markers) {
   const dir = join(distDir, sub);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ type }, null, 2) + "\n");
+}
+
+// CommonJS TypeScript consumers (.cts, module node16/nodenext) resolve the
+// "require" types condition. Those declarations must sit under the
+// {"type":"commonjs"} marker, or TypeScript reads them as ESM and reports
+// TS1471/TS1479. Fail the build if any exports target is missing, or if a
+// "require" types file is outside dist/cjs.
+const pkg = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8"));
+const problems = [];
+for (const [cond, targets] of Object.entries(pkg.exports["."])) {
+  for (const [kind, rel] of Object.entries(targets)) {
+    if (!existsSync(join(here, "..", rel))) problems.push(`exports["."].${cond}.${kind} -> ${rel} is missing`);
+    if (cond === "require" && kind === "types" && !rel.startsWith("./dist/cjs/")) {
+      problems.push(`exports["."].require.types -> ${rel} is not under ./dist/cjs/`);
+    }
+  }
+}
+if (problems.length) {
+  for (const p of problems) console.error(`postbuild: ${p}`);
+  process.exit(1);
 }

@@ -292,7 +292,7 @@ class OutcomeMappingTests(unittest.TestCase):
             customer_view_lines(empty),
             [
                 "Optics status: Not observed",
-                "Observed outcome: No supported AI call observed",
+                "Observed outcome: No supported calls were recorded.",
                 "Upstream response: ",
             ],
         )
@@ -695,7 +695,7 @@ class OutcomeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         path = Path(self._home) / "runs" / "outcome-empty.json"
         self.assertFalse(path.exists())
         empty = empty_observation()
-        self.assertEqual(empty["applicationOutcomeLabel"], "No supported AI call observed")
+        self.assertEqual(empty["applicationOutcomeLabel"], "No supported calls were recorded.")
         self.assertEqual(empty["nextActionCategory"], "inspection")
 
     async def test_mixed_rollup_keeps_per_call_lines(self) -> None:

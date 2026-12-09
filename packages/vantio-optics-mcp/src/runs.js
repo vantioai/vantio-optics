@@ -3,8 +3,18 @@
  * Mirrors ~/.vantio/runs written by `vantio run` / interceptor.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { classifyRunRecord, isReadable, skippedLine } from "./run-record.js";
+
+// Same file as @vantio/cli bin/optics-mask.cjs (a test checks the bytes).
+// Records written before VAN-592 were not masked, so they are masked on read.
+const { maskRunLog } = createRequire(import.meta.url)("./optics-mask.cjs");
+
+function readRunLog(path) {
+  return maskRunLog(JSON.parse(readFileSync(path, "utf8")));
+}
 
 export function runsDir(root = process.env.VANTIO_HOME || join(homedir(), ".vantio")) {
   return join(root, "runs");
@@ -23,21 +33,42 @@ export function runStateOf(log, nowMs = Date.now()) {
   return Math.max(0, nowMs - stamp) <= Math.max(15000, interval * 3) ? "running" : "unfinished";
 }
 
+// A run record that does not match its schema, or is from a newer schema, is
+// left out with one stderr line, and counted in `entries.skipped_records`
+// (VAN-593). stderr is not the MCP channel: stdout carries the protocol.
+// The machine a run was recorded on. Writers set system_hostname. An older
+// record may carry machine instead (VAN-590).
+export function runMachine(log) {
+  for (const value of [log?.system_hostname, log?.machine]) {
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return null;
+}
+
 export function listRunLogs(dir = runsDir()) {
   let names;
   try {
     names = readdirSync(dir).filter((n) => n.endsWith(".json"));
   } catch {
-    return [];
+    const none = [];
+    none.skipped_records = 0;
+    return none;
   }
 
   const entries = [];
+  let skipped = 0;
   for (const name of names) {
     const path = join(dir, name);
     try {
-      const raw = readFileSync(path, "utf8");
-      const log = JSON.parse(raw);
-      if (log?.vantio_run_log !== "1") continue;
+      // Records written before VAN-592 are masked on read.
+      const log = readRunLog(path);
+      const kind = classifyRunRecord(log);
+      if (kind.kind === "other") continue;
+      if (!isReadable(kind)) {
+        skipped += 1;
+        process.stderr.write(skippedLine(path, kind));
+        continue;
+      }
       const st = statSync(path);
       const calls = logCountedCalls(log);
       const summary = log.summary || {};
@@ -45,11 +76,12 @@ export function listRunLogs(dir = runsDir()) {
         path,
         trace_id: log.trace_id || name.replace(/\.json$/, ""),
         pid: log.pid ?? null,
-        machine: log.machine ?? null,
+        machine: runMachine(log),
         started_at: log.started_at ?? null,
         generated_at: log.generated_at ?? null,
         duration_ms: log.duration_ms ?? null,
         run_state: runStateOf(log),
+        origin: runOrigin(log),
         total_calls: summary.total_calls ?? calls.length,
         total_bytes: summary.total_bytes ?? calls.reduce((a, c) => a + (c.bytes || 0), 0),
         hosts: Array.isArray(summary.hosts)
@@ -63,6 +95,7 @@ export function listRunLogs(dir = runsDir()) {
   }
 
   entries.sort((a, b) => (b.mtime_ms || 0) - (a.mtime_ms || 0));
+  entries.skipped_records = skipped;
   return entries;
 }
 
@@ -86,36 +119,131 @@ export function logCountedCalls(log) {
   return hasNoHostField(log) ? countedCalls(calls) : calls;
 }
 
+// VAN-600: what a run record is. This package does not depend on @vantio/cli,
+// so this is a copy of optics-origin.cjs in the CLI. Tests in both packages
+// check the same cases.
+export const REPORT_TITLE = "Optics observation report";
+export const UNSIGNED_NOTE = "Unsigned. This report re-renders a local run file. It carries no signature or content hash, and it does not prove which program wrote the file.";
+export const ZERO_CALLS_TEXT = "No supported calls were recorded.";
+export const NO_RECORD_NOTE = "A path with no record was not observed. It was not blocked and it is not shown to be safe.";
+const DEMO_PROGRAM = "vantio-demo";
+const DEMO_HOST = "optics-demo.invalid";
+
+export function runOrigin(log) {
+  if (!log || typeof log !== "object") return "unknown";
+  if (log.origin === "demo" || log.origin === "real") return log.origin;
+  if (log.origin == null && log.program === DEMO_PROGRAM && Array.isArray(log.calls) && log.calls.length > 0
+    && log.calls.every((c) => c && c.hostname === DEMO_HOST)) return "demo";
+  return "unknown";
+}
+
+function stringList(value) {
+  return Array.isArray(value) ? value.filter((v) => typeof v === "string" && v) : null;
+}
+
+export function reportScope(log) {
+  const scope = log && typeof log.scope === "object" && log.scope ? log.scope : null;
+  const runtimes = scope ? stringList(scope.runtimes) : null;
+  const hooks = scope ? stringList(scope.hooks) : null;
+  let procSampling = scope && typeof scope.proc_sampling === "boolean" ? scope.proc_sampling : null;
+  if (procSampling == null && log && log.socket_observation === "read_only_proc") procSampling = true;
+  let procOnly = null;
+  if (runtimes) procOnly = runtimes.length === 0 ? procSampling === true : false;
+  return { runtimes, hooks, proc_sampling: procSampling, proc_sampling_only: procOnly };
+}
+
+function positive(value) {
+  return Number.isInteger(value) && value > 0 ? value : 0;
+}
+
+export function reportCompleteness(log, nowMs = Date.now()) {
+  const src = log && typeof log === "object" ? log : {};
+  const counts = {
+    truncated: src.truncated === true,
+    calls_dropped: positive(src.calls_dropped),
+    calls_deferred: positive(src.calls_deferred),
+  };
+  if (counts.truncated || counts.calls_dropped > 0 || counts.calls_deferred > 0) return { state: "partial", ...counts };
+  const state = runStateOf(src, nowMs);
+  if (state !== "finished") return { state: "unknown", reason: `run ${state}`, ...counts };
+  if (typeof src.truncated !== "boolean") {
+    return { state: "unknown", reason: "the record does not say whether calls were left out", ...counts };
+  }
+  return { state: "complete", ...counts };
+}
+
+export function describeRecord(log, nowMs = Date.now()) {
+  return {
+    title: REPORT_TITLE,
+    origin: runOrigin(log),
+    scope: reportScope(log),
+    completeness: reportCompleteness(log, nowMs),
+    signed: false,
+    unsigned_note: UNSIGNED_NOTE,
+  };
+}
+
+function recordRows(info) {
+  const s = info.scope;
+  const list = (v) => (v == null ? "unknown" : v.join(", ") || "none");
+  const yesNo = (v) => (v == null ? "unknown" : v ? "yes" : "no");
+  const c = info.completeness;
+  const completeness = c.state === "partial"
+    ? `partial (truncated: ${c.truncated ? "yes" : "no"}, dropped: ${c.calls_dropped}, deferred: ${c.calls_deferred})`
+    : c.state === "unknown" ? `unknown (${c.reason})` : "complete (the writer says no recorded call was left out)";
+  const origin = info.origin === "demo"
+    ? "demo (written by vantio demo, not real traffic)"
+    : info.origin === "real"
+      ? "real (written by an Optics hook during vantio run or shield())"
+      : "unknown (the record does not say where it came from; it is not counted as real traffic)";
+  return [
+    ["Origin", origin],
+    ["Runtimes attached", list(s.runtimes)],
+    ["Hooks attached", list(s.hooks)],
+    ["/proc sampling", yesNo(s.proc_sampling)],
+    ["/proc sampling was the only source", yesNo(s.proc_sampling_only)],
+    ["Completeness", completeness],
+    ["Signature", "unsigned"],
+  ];
+}
+
 export function loadRun(traceOrPrefix, dir = runsDir()) {
   const entries = listRunLogs(dir);
   if (!entries.length) return { error: "no_runs", message: "No Optics run logs in ~/.vantio/runs/. Run: vantio run <agent>" };
 
   if (!traceOrPrefix || traceOrPrefix === "latest") {
-    return { log: JSON.parse(readFileSync(entries[0].path, "utf8")), path: entries[0].path };
+    return { log: readRunLog(entries[0].path), path: entries[0].path };
   }
 
-  const needle = String(traceOrPrefix).replace(/^0x/i, "").toLowerCase();
-  const matches = entries.filter((e) =>
-    String(e.trace_id).toLowerCase().replace(/^0x/, "").includes(needle),
-  );
+  // VAN-590: an exact trace id, or a prefix that matches one run. A fragment
+  // from the middle or the end of an id does not match. A leading 0x and
+  // letter case are ignored. An empty id (for example "0x") matches nothing.
+  const bare = (id) => String(id).toLowerCase().replace(/^0x/, "");
+  const needle = bare(traceOrPrefix);
+  if (!needle) {
+    return {
+      error: "not_found",
+      message: `No run matching '${traceOrPrefix}'. Pass a trace_id or its prefix. Use optics_list_runs.`,
+    };
+  }
+  const exact = entries.find((e) => e.trace_id === traceOrPrefix)
+    || entries.find((e) => bare(e.trace_id) === needle);
+  if (exact) return { log: readRunLog(exact.path), path: exact.path };
+  const matches = entries.filter((e) => bare(e.trace_id).startsWith(needle));
   if (!matches.length) {
     return {
       error: "not_found",
       message: `No run matching '${traceOrPrefix}'. Use optics_list_runs.`,
     };
   }
-  if (matches.length > 1 && matches[0].trace_id !== traceOrPrefix) {
-    const exact = matches.find((m) => m.trace_id === traceOrPrefix);
-    if (!exact) {
-      return {
-        error: "ambiguous",
-        message: `'${traceOrPrefix}' matches ${matches.length} runs. Pass a longer trace_id.`,
-        candidates: matches.slice(0, 8).map((m) => m.trace_id),
-      };
-    }
-    return { log: JSON.parse(readFileSync(exact.path, "utf8")), path: exact.path };
+  if (matches.length > 1) {
+    return {
+      error: "ambiguous",
+      message: `'${traceOrPrefix}' matches ${matches.length} runs. Pass a longer trace_id.`,
+      candidates: matches.slice(0, 8).map((m) => m.trace_id),
+    };
   }
-  return { log: JSON.parse(readFileSync(matches[0].path, "utf8")), path: matches[0].path };
+  return { log: readRunLog(matches[0].path), path: matches[0].path };
 }
 
 export function proveMarkdown(log) {
@@ -142,19 +270,29 @@ export function proveMarkdown(log) {
     })
     .join("\n");
 
+  const info = describeRecord(log);
+
   return [
-    "# Vantio Optics — Run Proof",
+    `# ${REPORT_TITLE}`,
     "",
     "**Plane:** Observe (Vantio Optics) · **Workflow:** Sight Loop",
     "",
     "> Developer egress data log — metadata only. No prompts or completions.",
+    "",
+    `**${UNSIGNED_NOTE}**`,
+    "",
+    "## What this record is",
+    "",
+    "| Field | Value |",
+    "| --- | --- |",
+    ...recordRows(info).map(([k, v]) => `| ${k} | ${v} |`),
     "",
     "## Run",
     "",
     `| Field | Value |`,
     `| --- | --- |`,
     `| Trace ID | \`${log.trace_id || "—"}\` |`,
-    `| Machine | ${log.machine || "—"} |`,
+    `| Machine | ${runMachine(log) || "—"} |`,
     `| PID | ${log.pid ?? "—"} |`,
     `| Node | ${log.node_version || "—"} |`,
     `| Platform | ${log.platform || "—"} ${log.arch || ""} |`,
@@ -170,7 +308,9 @@ export function proveMarkdown(log) {
     `- Total bytes: **${Number(totalBytes).toLocaleString()}**`,
     `- Hosts: ${hosts.length ? hosts.map((h) => `\`${h}\``).join(", ") : "—"}`,
     `- Providers: ${providers.length ? providers.map((p) => `\`${p}\``).join(", ") : "—"}`,
-    `- Errors / non-OK: **${summary.errors ?? 0}**`,
+    // A record with no error count says nothing about errors: unknown, not 0.
+    `- Errors / non-OK: **${Number.isInteger(summary.errors) ? summary.errors : "unknown"}**`,
+    "- Cost: unknown (no token counts are recorded)",
     "",
     `## Calls (${calls.length})`,
     "",
@@ -178,10 +318,12 @@ export function proveMarkdown(log) {
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     rows || "| — | — | — | — | — | — | — | — | — |",
     "",
+    ...(calls.length === 0 ? [`${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}`, ""] : []),
     ...(noHost > 0 ? [`Calls with no known host: ${noHost} (listed above, not counted in the summary)`, ""] : []),
     "## Residual (honest)",
     "",
-    "Optics fills your data log on the attach path. Ungoverned paths (curl, raw sockets, unwrapped processes) stay silent. Upgrade to **Vantio Phantom Engine** ($799/node/mo) for Observe, Enforce, and Control on enrolled Linux hosts. [Enterprise](https://vantio.ai/enterprise) adds governance for larger teams.",
+    // VAN-600: no present-tense enforcement claim in the report.
+    "Optics records metadata on the attach path. Paths outside it (curl, raw sockets, unwrapped processes) leave no record here. A path with no record was not observed. Optics observes only. Phantom Engine is in development (Roadmap).",
     "",
     "https://vantio.ai/optics · https://vantio.ai/pricing",
     "",
@@ -199,7 +341,7 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
     if ((entry.mtime_ms || 0) < cutoff) continue;
     let log;
     try {
-      log = JSON.parse(readFileSync(entry.path, "utf8"));
+      log = readRunLog(entry.path);
     } catch {
       continue;
     }

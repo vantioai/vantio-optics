@@ -93,8 +93,8 @@ function vantioRun(runtime, name, flag) {
 async function checkReaders(runtime, name) {
   const { known, noHost } = SCENARIOS[name];
   const rows = known + noHost;
-  // The Python wrapper stores no `bytes` on a call, so every byte total is 0.
-  const bytes = runtime === "node" ? known * 5 : 0;
+  // Both wrappers store the request body size as a CLI call's bytes (VAN-589).
+  const bytes = known * 5;
   const status = known ? "SUCCESS" : "NOT_OBSERVED";
   const noHostLine = `Calls with no known host: ${noHost} (not counted above)`;
   const listedLine = `Calls with no known host: ${noHost} (listed above, not counted in the summary)`;
@@ -124,7 +124,7 @@ async function checkReaders(runtime, name) {
     assert.equal(event.calls, known, say("event calls"));
     assert.equal(event.calls_without_host, noHost);
     assert.equal(event.total_bytes, bytes);
-    assert.equal(event.opticsStatus, status, say("event status"));
+    assert.equal(event.optics_status, status, say("event status"));
   } else {
     assert.equal(log.summary.opticsStatus, status, say("run file status"));
   }
@@ -133,7 +133,7 @@ async function checkReaders(runtime, name) {
   const discover = JSON.parse(vantio(home, ["discover", "--local", "--json"]).stdout);
   assert.deepEqual(discover.hosts.map((h) => [h.host, h.total, h.bytes]), known ? [[WATCHED, known, bytes]] : [], say("discover rows"));
   assert.equal(discover.calls_without_host, noHost, say("discover count"));
-  assert.equal(discover.opticsStatus, status);
+  assert.equal(discover.optics_status, status);
   const discoverText = vantio(home, ["discover", "--local"]).stdout;
   assert.equal(discoverText.includes(noHostLine), noHost > 0, say("discover line"));
   assert.ok(!/^unknown /m.test(discoverText), discoverText);
@@ -147,7 +147,7 @@ async function checkReaders(runtime, name) {
   assert.equal(prove.summary.total_calls, known, say("prove total_calls"));
   assert.equal(prove.summary.total_bytes, bytes);
   assert.equal(prove.summary.calls_without_host, noHost);
-  assert.equal(prove.opticsStatus, status, say("prove status"));
+  assert.equal(prove.optics_status, status, say("prove status"));
   const md = vantio(home, ["prove", `--run=${trace}`, "--format=md"]).stdout;
   assert.match(md, new RegExp(`## Call log \\(${rows} call${rows === 1 ? "" : "s"}\\)\\n`), say("prove md heading"));
   assert.equal(md.split("\n").filter((l) => /^\| \d+ \|/.test(l)).length, rows);
@@ -168,11 +168,11 @@ async function checkReaders(runtime, name) {
   const mine = coverage.connections.filter((c) => c.trace_id === trace);
   assert.equal(mine.length, rows, say("coverage lists every connection"));
   assert.equal(mine.filter((c) => c.no_host === true).length, noHost, say("coverage marks the no-host entry"));
-  assert.ok(mine.filter((c) => c.destination === WATCHED).every((c) => !("no_host" in c)));
+  assert.ok(mine.filter((c) => c.host === WATCHED).every((c) => !("no_host" in c)));
   assert.equal(coverage.counts.calls_without_host, noHost, say("coverage count"));
   const destinationRows = coverage.systems.flatMap((sys) => [...sys.under_authority, ...sys.outside_authority]);
-  assert.ok(!destinationRows.some((r) => r.destination === "unknown"), say("coverage has no `unknown` row"));
-  assert.deepEqual(destinationRows.filter((r) => r.destination === WATCHED).map((r) => r.calls), known ? [known] : []);
+  assert.ok(!destinationRows.some((r) => r.host === "unknown"), say("coverage has no `unknown` row"));
+  assert.deepEqual(destinationRows.filter((r) => r.host === WATCHED).map((r) => r.calls), known ? [known] : []);
   const coverageText = vantio(home, ["coverage"]).stdout;
   assert.equal(coverageText.includes(noHostLine), noHost > 0, say("coverage line"));
 
@@ -186,16 +186,16 @@ async function checkReaders(runtime, name) {
   assert.equal(tail.calls.length, rows, say("tail lists every row"));
   assert.equal(tail.shown, rows);
   assert.equal(tail.total_calls, known, say("tail total_calls"));
-  assert.equal(tail.opticsStatus, status, say("tail status"));
+  assert.equal(tail.optics_status, status, say("tail status"));
   const search = JSON.parse(vantio(home, ["search", `--run=${trace}`, "--json"]).stdout);
   assert.equal(search.calls.length, rows, say("search lists every row"));
-  assert.equal(search.opticsStatus, status, say("search status"));
+  assert.equal(search.optics_status, status, say("search status"));
   const exported = vantio(home, ["export", "--jsonl=-"]).stdout
     .split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
     .filter((e) => e.kind === "observation" && e.trace_id === trace);
   assert.equal(exported.length, rows, say("export lists every call"));
   assert.equal(exported.filter((e) => e.no_host === true).length, noHost, say("export marks the no-host call"));
-  assert.ok(exported.filter((e) => e.destination === WATCHED).every((e) => !("no_host" in e)), say("export marks only that call"));
+  assert.ok(exported.filter((e) => e.host === WATCHED).every((e) => !("no_host" in e)), say("export marks only that call"));
 
   // The MCP readers.
   if (HAS_MCP) {
@@ -221,7 +221,7 @@ function checkDiff(runtime, runs) {
   for (const run of Object.values(runs)) {
     cpSync(join(run.home, ".vantio", "runs", `${run.trace}.json`), join(home, ".vantio", "runs", `${run.trace}.json`));
   }
-  const bytes = runtime === "node" ? 5 : 0;
+  const bytes = 5;
   const diff = (a, b) => JSON.parse(vantio(home, ["diff", runs[a].trace, runs[b].trace, "--json"]).stdout);
   const knownToMixed = diff("known", "mixed");
   assert.equal(knownToMixed.delta_calls, 0, `${runtime}: the no-host call adds nothing to diff`);

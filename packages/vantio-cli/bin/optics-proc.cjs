@@ -234,8 +234,11 @@ function inTerminalForeground(statText) {
 }
 
 // Whether a SIGINT, SIGHUP or SIGQUIT that reached this process most likely
-// came from its terminal. Off Linux there is no /proc, so a terminal on any
-// standard stream counts as the terminal.
+// came from its terminal. On Linux: this process is in the foreground process
+// group of its controlling terminal. No controlling terminal (tpgid -1), a
+// background group, or an unreadable /proc gives false, so the signal is
+// passed on. Off Linux there is no /proc, so a terminal on any standard
+// stream counts as the terminal; with no terminal the answer is false.
 function signalFromTerminal(options) {
   const opts = options || {};
   const procRoot = opts.procRoot || (process.platform === "linux" ? "/proc" : null);
@@ -252,6 +255,30 @@ function signalFromTerminal(options) {
   });
 }
 
+function readProcEntry(procRoot, name) {
+  let stat = "";
+  try {
+    stat = readFileSync(join(procRoot, name, "stat"), "utf8");
+  } catch {
+    return null;
+  }
+  const parsed = parseStat(stat);
+  if (!parsed) return null;
+  let cmdline = "";
+  try {
+    cmdline = readFileSync(join(procRoot, name, "cmdline"), "utf8");
+  } catch {
+    cmdline = "";
+  }
+  const argv = commandArgv(cmdline);
+  return {
+    pid: Number(name),
+    ppid: parsed.ppid,
+    program: argv.length ? basename(argv[0]) : (parsed.comm || name),
+    comm: parsed.comm,
+  };
+}
+
 function readProcList(procRoot) {
   const out = [];
   let names = [];
@@ -262,29 +289,68 @@ function readProcList(procRoot) {
   }
   for (const name of names) {
     if (!/^\d+$/.test(name)) continue;
-    let stat = "";
-    try {
-      stat = readFileSync(join(procRoot, name, "stat"), "utf8");
-    } catch {
-      continue;
-    }
-    const parsed = parseStat(stat);
-    if (!parsed) continue;
-    let cmdline = "";
-    try {
-      cmdline = readFileSync(join(procRoot, name, "cmdline"), "utf8");
-    } catch {
-      cmdline = "";
-    }
-    const argv = commandArgv(cmdline);
-    out.push({
-      pid: Number(name),
-      ppid: parsed.ppid,
-      program: argv.length ? basename(argv[0]) : (parsed.comm || name),
-      comm: parsed.comm,
-    });
+    const entry = readProcEntry(procRoot, name);
+    if (entry) out.push(entry);
   }
   return out;
+}
+
+// Child pids of one process, from /proc/<pid>/task/<tid>/children (one file
+// per thread). null when this process table has no such files: the caller
+// then reads the whole table. VAN-584: reading every process's stat and
+// cmdline every 20 ms cost each `vantio run` about 10% of a CPU, and more
+// with more processes on the host.
+function childPidsOf(procRoot, pid) {
+  const taskDir = join(procRoot, String(pid), "task");
+  let tids;
+  try {
+    tids = readdirSync(taskDir);
+  } catch {
+    return null;
+  }
+  const out = [];
+  for (const tid of tids) {
+    let text;
+    try {
+      text = readFileSync(join(taskDir, tid, "children"), "utf8");
+    } catch (err) {
+      if (err && err.code === "ENOENT" && existsSync(join(taskDir, tid))) return null;
+      continue;
+    }
+    for (const part of text.split(/\s+/)) {
+      if (/^\d+$/.test(part)) out.push(Number(part));
+    }
+  }
+  return out;
+}
+
+// The wrapped tree from the children files: only the tree's own stat and
+// cmdline are read. null when the files are missing.
+function treeFromChildren(procRoot, rootPid) {
+  const rootKids = childPidsOf(procRoot, rootPid);
+  if (rootKids === null) return null;
+  const out = [];
+  const seen = new Set();
+  const stack = [rootPid];
+  while (stack.length) {
+    const pid = stack.pop();
+    if (seen.has(pid)) continue;
+    seen.add(pid);
+    const proc = readProcEntry(procRoot, String(pid));
+    if (proc) out.push(proc);
+    const kids = pid === rootPid ? rootKids : childPidsOf(procRoot, pid);
+    if (kids === null) {
+      // The process ended between reads, or this pid has no children files.
+      if (proc && existsSync(join(procRoot, String(pid), "task"))) return null;
+      continue;
+    }
+    for (const kid of kids) stack.push(kid);
+  }
+  return out;
+}
+
+function wrappedProcesses(procRoot, rootPid) {
+  return treeFromChildren(procRoot, rootPid) || wrappedTree(readProcList(procRoot), rootPid);
 }
 
 function wrappedTree(procs, rootPid) {
@@ -309,17 +375,84 @@ function wrappedTree(procs, rootPid) {
   return out;
 }
 
-function sampleWrappedTree(procRoot, rootPid, hostsText) {
-  const procs = wrappedTree(readProcList(procRoot), rootPid);
-  const byIp = parseHosts(hostsText || "");
-  const sockets = loadSockets(procRoot);
+// How long a socket that is not yet a connected TCP socket is checked on
+// every sample, and how often after that. A unix or UDP socket never shows
+// in the TCP tables; a TCP socket shows there once it connects.
+const UNRESOLVED_FAST_MS = 250;
+const UNRESOLVED_RECHECK_MS = 1000;
+
+// Resolves socket inodes to remote addresses. A connected TCP socket keeps its
+// remote address, so it is looked up once. The TCP tables (and the hosts
+// file) are read only when a socket is new or due for a recheck, not on every
+// sample (VAN-584).
+function createSocketResolver(procRoot, readHostsText) {
+  const known = new Map();
+  const pending = new Map();
+  let byIp = new Map();
+  let hostsText = null;
+  function refreshHosts() {
+    const text = readHostsText();
+    if (text !== hostsText) {
+      hostsText = text;
+      byIp = parseHosts(text);
+    }
+  }
+  function due(inode, now) {
+    const entry = pending.get(inode);
+    if (!entry) return true;
+    if (now - entry.first < UNRESOLVED_FAST_MS) return true;
+    return now - entry.last >= UNRESOLVED_RECHECK_MS;
+  }
+  return {
+    resolve(inodes, now, force) {
+      const need = [];
+      for (const inode of inodes) {
+        if (!known.has(inode) && (force || due(inode, now))) need.push(inode);
+      }
+      if (need.length || hostsText === null) {
+        refreshHosts();
+      }
+      if (need.length) {
+        const sockets = loadSockets(procRoot);
+        for (const inode of need) {
+          const row = sockets.get(inode);
+          if (row && row.port !== 0) {
+            known.set(inode, row);
+            pending.delete(inode);
+          } else {
+            const entry = pending.get(inode);
+            if (entry) entry.last = now;
+            else pending.set(inode, { first: now, last: now });
+          }
+        }
+      }
+      // Forget sockets that are gone, so the maps stay small.
+      if (known.size + pending.size > 4 * inodes.length + 64) {
+        const live = new Set(inodes);
+        for (const inode of known.keys()) if (!live.has(inode)) known.delete(inode);
+        for (const inode of pending.keys()) if (!live.has(inode)) pending.delete(inode);
+      }
+      return known;
+    },
+    names(ip) {
+      return byIp.get(ip) || [];
+    },
+  };
+}
+
+function treeConnections(procRoot, procs, resolver, now, force) {
+  const inodesByPid = procs.map((proc) => socketInodes(join(procRoot, String(proc.pid), "fd")));
+  const all = [];
+  for (const list of inodesByPid) for (const inode of list) all.push(inode);
+  if (!all.length) return [];
+  const sockets = resolver.resolve(all, now, force);
   const connections = [];
   const seen = new Set();
-  for (const proc of procs) {
-    for (const inode of socketInodes(join(procRoot, String(proc.pid), "fd"))) {
+  procs.forEach((proc, index) => {
+    for (const inode of inodesByPid[index]) {
       const socket = sockets.get(inode);
       if (!socket || socket.port === 0 || isLoopback(socket.ip) || socket.ip === "0.0.0.0" || socket.ip === "::") continue;
-      const names = byIp.get(socket.ip) || [];
+      const names = resolver.names(socket.ip);
       const destination = names[0] || socket.ip;
       const key = `${proc.pid}\n${destination}\n${socket.port}`;
       if (seen.has(key)) continue;
@@ -332,8 +465,14 @@ function sampleWrappedTree(procRoot, rootPid, hostsText) {
         port: socket.port,
       });
     }
-  }
-  return { processes: procs, connections };
+  });
+  return connections;
+}
+
+function sampleWrappedTree(procRoot, rootPid, hostsText) {
+  const procs = wrappedProcesses(procRoot, rootPid);
+  const resolver = createSocketResolver(procRoot, () => hostsText || "");
+  return { processes: procs, connections: treeConnections(procRoot, procs, resolver, Date.now(), true) };
 }
 
 function createWrapSampler(options) {
@@ -344,18 +483,19 @@ function createWrapSampler(options) {
   const onConnection = typeof options.onConnection === "function" ? options.onConnection : null;
   const processes = new Map();
   const connections = new Map();
-  let timer = null;
-  function sample() {
-    if (!procRoot || !rootPid || !existsSync(procRoot)) return;
-    let hostsText = "";
+  const resolver = createSocketResolver(procRoot, () => {
     try {
-      hostsText = readFileSync(hostsPath, "utf8");
+      return readFileSync(hostsPath, "utf8");
     } catch {
-      hostsText = "";
+      return "";
     }
-    const snap = sampleWrappedTree(procRoot, rootPid, hostsText);
-    for (const proc of snap.processes) processes.set(proc.pid, proc);
-    for (const conn of snap.connections) {
+  });
+  let timer = null;
+  function sample(force) {
+    if (!procRoot || !rootPid || !existsSync(procRoot)) return;
+    const procs = wrappedProcesses(procRoot, rootPid);
+    for (const proc of procs) processes.set(proc.pid, proc);
+    for (const conn of treeConnections(procRoot, procs, resolver, Date.now(), force === true)) {
       const key = `${conn.pid}\n${conn.destination}\n${conn.port}`;
       if (connections.has(key)) continue;
       connections.set(key, conn);
@@ -367,7 +507,7 @@ function createWrapSampler(options) {
       }
     }
   }
-  sample();
+  sample(true);
   if (intervalMs > 0) {
     timer = setInterval(sample, intervalMs);
     if (timer.unref) timer.unref();
@@ -381,13 +521,13 @@ function createWrapSampler(options) {
   return {
     // Read what was seen so far. Sampling goes on.
     snapshot() {
-      sample();
+      sample(true);
       return collected();
     },
     stop() {
       if (timer) clearInterval(timer);
       timer = null;
-      sample();
+      sample(true);
       return collected();
     },
   };

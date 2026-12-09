@@ -82,3 +82,16 @@ test("optics_discover_local reports calls_without_host and no row for a no-host 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+// VAN-601: the report is a local export, not an audit document.
+test("optics_prove description and optics_explain do not say auditor-ready", async () => {
+  const server = createOpticsMcpServer();
+  const desc = getRegisteredTool(server, "optics_prove").description;
+  assert.doesNotMatch(desc, /auditor-ready/i);
+  assert.match(desc, /observation report for a local Optics run/);
+  assert.doesNotMatch(desc, /proof/i);
+  const body = await callTool(server, "optics_explain");
+  assert.ok(Array.isArray(body.does), "does must be an array");
+  assert.ok(!body.does.some((s) => /auditor-ready/i.test(s)), "does must not say auditor-ready");
+  assert.ok(body.does.some((s) => /without prompts or completions/.test(s)), "does still says no prompts or completions");
+});

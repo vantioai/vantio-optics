@@ -18,17 +18,17 @@ JSON values are the tokens. Human words are labels. Unpublished Python 3.1.0 sou
 
 ## How the CLI derives display fields
 
-For each stored call, `displayCall` sets:
+For each stored call, the CLI sets these `--json` fields (`vantio.optics.cli.v1`):
 
-- `opticsStatus` = `SUCCESS` whenever the call object is being displayed. Optics status means "a record exists", not "the provider returned 200".
-- `applicationStatus` from the HTTP status only. The stored `ok` boolean is ignored.
+- `optics_status` = `SUCCESS` whenever the call object is being displayed, in every command and in `vantio export`. Optics status means "a record exists", not "the provider returned 200".
+- `application_status` from the HTTP status only. The stored `ok` boolean is ignored.
   - 200–399 → `SUCCESS`
   - 400–599 → `APPLICATION_ERROR`
   - missing or non-integer → `UNAVAILABLE`
 
 An empty call list rolls up to `NOT_OBSERVED` for both.
 
-If the calls in one run produce more than one application status, the rollup `applicationStatus` is `PARTIAL`. Optics status on that rollup stays `SUCCESS`.
+If the calls in one run produce more than one application status, the rollup `application_status` is `PARTIAL`. Optics status on that rollup stays `SUCCESS`.
 
 Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the client returns the response object (`requests`, `httpx`, `aiohttp` in the 3.0.14 source). urllib is different: a local check of the 3.0.14 wheel recorded HTTP 500 from `urlopen` with `ok` false and `error` `network_error`. Trust the HTTP status and the derived application token. The `error` string on that urllib file says `network_error` even though `status` is 500. Unpublished 3.1.0 source stores `ok` false for 400–599 and does not label that HTTP status as `network_error`. The CLI rule is the same either way: it does not read `ok`.
 

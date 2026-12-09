@@ -11,7 +11,7 @@ export interface VantioContext {
  * belong on `reportAnomaly()` where they are actually used.
  */
 export interface WithVantioOptions {
-  traceId?: string;
+  traceId?: string | undefined;
 }
 
 export interface VantioEventPayload {
@@ -188,9 +188,9 @@ export function getCurrentContext(): VantioContext | undefined {
 export async function reportAnomaly(
   event: VantioEventPayload,
   opts: {
-    ingestUrl?: string;
-    identity?: string;
-    auditMode?: boolean;
+    ingestUrl?: string | undefined;
+    identity?: string | undefined;
+    auditMode?: boolean | undefined;
   } = {},
 ): Promise<void> {
   const traceId = getCurrentTraceId();
@@ -250,11 +250,11 @@ export async function reportAnomaly(
 
 export interface FetchPolicyOptions {
   /** Base URL of the Vantio control plane. Defaults to VANTIO_INGEST_URL or https://vantio.ai. */
-  ingestUrl?: string;
+  ingestUrl?: string | undefined;
   /** Abort the request early. Overrides timeoutMs when provided. */
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   /** Request timeout in milliseconds (default 5000). */
-  timeoutMs?: number;
+  timeoutMs?: number | undefined;
 }
 
 /**
@@ -273,7 +273,14 @@ export async function fetchPolicy(
   console.warn(
     "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Enforcement is provided by Phantom Engine. Optics stays observational.",
   );
-  return { ...DEFAULT_POLICY, enforce: false, redact_pii: false };
+  return {
+    ...DEFAULT_POLICY,
+    pii_types: [...DEFAULT_POLICY.pii_types],
+    allowed_hosts: [...DEFAULT_POLICY.allowed_hosts],
+    blocked_hosts: [...DEFAULT_POLICY.blocked_hosts],
+    enforce: false,
+    redact_pii: false,
+  };
 }
 
 export interface RedactionResult {

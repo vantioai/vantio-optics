@@ -27,7 +27,16 @@ At exit (Node `process` exit, Python `atexit` / `uninstall`) the process seriali
 - Neither write takes a cross-process file lock. Two processes can replace the same path.
 - Any write exception is discarded. The agent exit continues. A full disk drops the file silently.
 
-Node writes on every exit hook, including zero calls. Python returns without writing when `calls` is empty or the trace id is missing.
+Node writes on every exit hook, including zero calls. Python returns without writing when the trace id is missing. In this source tree the Python process-wide wrap (`vantio run python`) also writes a record with zero calls; a short `shield()` block with no call still writes nothing.
+
+## Origin, scope and completeness (this source tree)
+
+| Field | Writers | Meaning |
+| --- | --- | --- |
+| `origin` | Node interceptor, Python SDK and `vantio run` write `"real"`. `vantio demo` writes `"demo"`. | A file with no `origin`, or any other value, reads as `unknown`. A file from `vantio demo` written before this field (program `vantio-demo`, only host `optics-demo.invalid`) reads as `demo`. Readers never read `unknown` as real traffic. |
+| `scope.runtimes`, `scope.hooks` | Node writes `["node"]` and its hook families. Python writes `["python"]` and its hook families. `vantio run` keeps them. | Hooks a writer installs. A library that is not installed is not hooked. Empty `runtimes` means no in-process hook wrote the file. |
+| `scope.proc_sampling` | `vantio run` sets it when it sampled `/proc` sockets. | With empty `runtimes`, `/proc` sampling was the only source. |
+| `truncated`, `calls_dropped`, `calls_deferred` | Writers write `truncated: false` when they left no call out. | `prove` reads `complete` only when the run is finished and `truncated` is `false`; `partial` when `truncated` is `true` or a dropped or deferred count is above 0; otherwise `unknown`. |
 
 ## Read
 
@@ -39,9 +48,11 @@ Node writes on every exit hook, including zero calls. Python returns without wri
 | `vantio_run_log` is not `"1"` | CLI `loadRunLog` exits 1. Listings skip it. |
 | `schema_version` differs | Readers do not check it. A future file with the same marker is accepted. |
 
+Roadmap (source only, not in a published release): run record schema v3 adds a JSON Schema file and a check in every reader. See [run-record-schema.md](../../run-record-schema.md).
+
 `vantio prove --from <file>` renders a JSON object from that path. It does not require `vantio_run_log` on that render path, and it does not copy the file into `runs/`.
 
-There is no import command. `vantio prove` writes HTML (default, file `vantio-proof-<id>.html` in the current directory), Markdown (`--format=md`), or `--json` with `schema_status` `unstable-pre-1.0`. This source tree's `vantio export` appends JSON lines, sends OTLP/HTTP JSON, or POSTs a webhook. Published npm CLI 0.3.24 does not include `vantio export`.
+There is no import command. `vantio prove` writes HTML (default, file `vantio-observation-<id>.html` in the current directory), Markdown (`--format=md`), or `--json` with `schema_status` `unstable-pre-1.0`. This source tree's `vantio export` appends JSON lines, sends OTLP/HTTP JSON, or POSTs a webhook. Published npm CLI 0.3.24 does not include `vantio export`.
 
 Search, tail, and diff behavior: [NODE-GUIDE.md](NODE-GUIDE.md).
 

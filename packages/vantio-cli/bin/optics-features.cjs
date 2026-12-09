@@ -3,12 +3,13 @@
 // Coverage map, new-destination flags, and monitoring export for local Optics records.
 // Prompts, completions, bodies, headers, and query strings are not fields here.
 
-const { createHash } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const { homedir, hostname: osHostname, platform: osPlatform } = require("node:os");
 const {
   appendFileSync,
   closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -26,18 +27,45 @@ const dgram = require("node:dgram");
 const net = require("node:net");
 const { parseArgs } = require("node:util");
 
-const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, withSchema } = require("./optics-cx.cjs");
+const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, parseArgsErrorLine, withSchema } = require("./optics-cx.cjs");
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
 const { discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
+const { maskLiveEvent, maskMcpRecord, maskRunLog, maskStoredPath, maskText } = require("./optics-mask.cjs");
+const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
+
+let CLI_VERSION = null;
+try {
+  CLI_VERSION = require("../package.json").version || null;
+} catch { /* version unknown: cli_version is null */ }
+const { splitByOrigin } = require("./optics-origin.cjs");
 
 const COVERAGE_SCHEMA = "vantio.optics.coverage.v1";
 const ALLOWLIST_SCHEMA = "vantio.optics.allowlist.v1";
 const SEEN_SCHEMA = "vantio.optics.seen_destinations.v1";
-const EXPORT_SCHEMA = "vantio.optics.export.v1";
+// v2 (VAN-588): `destination` is `host`, and a recorded call's optics_status
+// is SUCCESS, as in every other command. Only export output uses this.
+const EXPORT_SCHEMA = "vantio.optics.export.v2";
 const ALERT_SCHEMA = "vantio.optics.new_destination.v1";
 const LIVE_SCHEMA = "vantio.optics.live.v1";
 const LIVE_BUFFER_MAX = 1000;
+// live.jsonl is renamed to live.jsonl.1 once it reaches this size (VAN-590).
+// VANTIO_LIVE_JOURNAL_MAX_BYTES changes it. One older file is kept.
+const LIVE_JOURNAL_MAX_BYTES_DEFAULT = 64 * 1024 * 1024;
+const LIVE_JOURNAL_MAX_BYTES_MIN = 4096;
+
+// VAN-516 (#58): a demo run is not real history. It is known by the program
+// name `vantio demo` writes and by its one demo host. `demo: true` alone does
+// not count: a local writer can set that flag on a real run. This is the rule
+// from #58; coverage, destinations and export use it too (VAN-590).
+const DEMO_PROGRAM = "vantio-demo";
+const DEMO_HOST = "optics-demo.invalid";
+
+function isDemoRun(log) {
+  if (!log || typeof log !== "object") return false;
+  if (log.program !== DEMO_PROGRAM || !Array.isArray(log.calls) || log.calls.length === 0) return false;
+  return log.calls.every((c) => c && c.hostname === DEMO_HOST);
+}
 
 const SINCE_VALUES = new Set(["all", "24h", "7d", "30d"]);
 const ALLOWLIST_KEYS = new Set(["schema", "destinations", "mcp_tools", "alert_on_allowlist"]);
@@ -93,6 +121,7 @@ Options:
   --since=all|24h|7d|30d   Window (default: all)
   --allowlist=<file>       Allowlist JSON. Default: ~/.vantio/allowlist.json when that file exists
   --json                   Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
+  --include-demo           Also read runs written by vantio demo (left out by default)
   -h, --help               Show this help
 
 Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
@@ -128,6 +157,7 @@ Options:
   --allowlist=<file>       Allowlist JSON. Default: ~/.vantio/allowlist.json when that file exists
   --dry-run                Print flags and do not write the seen-destination file
   --json                   Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
+  --include-demo           Also read runs written by vantio demo (left out by default)
   -h, --help               Show this help
 
 Exit status: 0 completed, including no new destination. 1 bad arguments, or a file that exists but cannot be read or parsed.
@@ -158,6 +188,10 @@ non-zero when a destination does not accept the batch.
 The Optics trace id is kept on the event. The OTLP traceId is a 32-hex digest
 of that id, because an Optics trace id is not a W3C trace id.
 
+Every event is marked verified: false (OTLP: vantio.verified=false), with
+verification "unsigned", or "unverifiable" when it carries a signature that
+this CLI cannot check. Treat exported events as unverified records.
+
 Prompts and completions are never stored. Query strings are dropped.
 A new destination flagged by the same rules as vantio destinations is included.
 The seen-destination file is written only after every destination accepts the batch.
@@ -173,9 +207,16 @@ Options:
   --allowlist=<file>       Same allowlist as vantio coverage and vantio destinations
   --dry-run                Build the batch and do not connect or write
   --json                   Unstable JSON summary on stdout
+  --include-demo           Also send runs written by vantio demo (left out by default)
+  --include-unknown        Also send runs whose origin is unknown (left out by default)
   -h, --help               Show this help
 
 --json cannot be combined with --jsonl=- or --syslog=-.
+
+A run record whose origin is not demo or real (for example, one written
+before records carried an origin) is unknown. It is not read as real traffic,
+and export leaves it out unless --include-unknown is given. --follow applies
+the same rule to each live event and names what it left out on stderr.
 
 Exit status: 0 when every selected destination accepted the batch, including an empty batch that is not sent. 1 bad arguments, an unreadable file, or a destination that did not accept the batch.
 
@@ -200,7 +241,7 @@ function parseArgsSafe(command, config) {
   try {
     return parseArgs(config);
   } catch (err) {
-    fail(command, detailOf(err));
+    fail(command, parseArgsErrorLine(command, err, config.options));
   }
   return { values: {}, positionals: [] };
 }
@@ -218,7 +259,8 @@ function primaryHome() {
 function dataRoots(env) {
   const home = configHome();
   const roots = [home];
-  const extra = env && typeof env.VANTIO_HOME === "string" ? env.VANTIO_HOME : "";
+  const raw = env && typeof env.VANTIO_HOME === "string" ? env.VANTIO_HOME : "";
+  const extra = raw.trim();
   if (extra && extra !== home) roots.push(extra);
   return roots;
 }
@@ -270,9 +312,8 @@ function normalizeHost(value) {
 
 function stripPath(value) {
   if (typeof value !== "string" || !value.trim()) return null;
-  const path = value.split("#")[0].split("?")[0];
-  if (!path) return null;
-  return path.length > 512 ? path.slice(0, 512) : path;
+  // Masked by pattern; a path that cannot be handled safely is omitted (VAN-592).
+  return maskStoredPath(value) || null;
 }
 
 function cleanBytes(value) {
@@ -379,7 +420,8 @@ function readJsonObject(path) {
     return { error: err, missing: err && err.code === "ENOENT" };
   }
   try {
-    return { json: JSON.parse(text) };
+    // A run record from before VAN-592 is masked on read.
+    return { json: maskRunLog(JSON.parse(text)) };
   } catch (err) {
     return { error: err, corrupt: true };
   }
@@ -443,8 +485,11 @@ function readMachineId() {
   }
 }
 
+// A run record that does not match its schema, or is from a newer schema, is
+// left out and listed in `skipped` with its reason (VAN-593).
 function listRunLogs(roots) {
   const logs = [];
+  const skipped = [];
   const seen = new Set();
   for (const root of roots) {
     const dir = join(root, "runs");
@@ -463,11 +508,23 @@ function listRunLogs(roots) {
       const loaded = readJsonObject(path);
       if (loaded.error) return { error: `could not read ${path}: ${detailOf(loaded.error)}` };
       const log = loaded.json;
+      const kind = classifyRunRecord(log);
+      if (kind.kind !== "other" && !isReadable(kind)) {
+        skipped.push({ path, kind });
+        continue;
+      }
       if (!log || log.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
       logs.push(log);
     }
   }
-  return { logs };
+  return { logs, skipped };
+}
+
+// VAN-583: the observe label WOULD_BLOCK was renamed WOULD_FLAG. A record
+// written before the rename reads as WOULD_FLAG.
+function normalizeMcpRecord(record) {
+  if (!record || !record.decision || record.decision.action !== "WOULD_BLOCK") return record;
+  return { ...record, decision: { ...record.decision, action: "WOULD_FLAG" } };
 }
 
 function listMcpRecords(roots) {
@@ -493,7 +550,7 @@ function listMcpRecords(roots) {
       } catch (err) {
         return { error: `could not read ${path}:${i + 1}: ${detailOf(err)}` };
       }
-      if (json && json.schema === "vantio.mcp_observation.v1") records.push(json);
+      if (json && json.schema === "vantio.mcp_observation.v1") records.push(maskMcpRecord(normalizeMcpRecord(json)));
     }
   }
   return { records };
@@ -532,6 +589,8 @@ function observationFromCall(log, call, seq, localHost) {
     time,
     mediation: cleanToken(call && call.mediation, 64),
     provider: cleanToken(call && call.provider, 64),
+    // VAN-598: only whether the call carried a signature. The value is not kept.
+    has_signature: hasSignatureValue(call && call.signature) ? true : undefined,
   };
 }
 
@@ -932,10 +991,10 @@ function formatCoverageText(coverage) {
   lines.push("");
   if (coverage.systems.length === 0) {
     lines.push("Under authority");
-    lines.push("  None.");
+    lines.push("  None recorded.");
     lines.push("");
     lines.push("Outside authority");
-    lines.push("  None.");
+    lines.push("  None recorded.");
     lines.push("");
     lines.push("Processes");
     lines.push("  None recorded.");
@@ -945,14 +1004,14 @@ function formatCoverageText(coverage) {
       lines.push(`Recorded system: ${system.hostname}`);
     }
     lines.push("Under authority");
-    if (system.under_authority.length === 0) lines.push("  None.");
+    if (system.under_authority.length === 0) lines.push("  None recorded.");
     else {
       for (const row of system.under_authority) lines.push(formatPathRow(row));
       lines.push("  These paths are on the list a person approved.");
     }
     lines.push("");
     lines.push("Outside authority");
-    if (system.outside_authority.length === 0) lines.push("  None.");
+    if (system.outside_authority.length === 0) lines.push("  None recorded.");
     else {
       for (const row of system.outside_authority) lines.push(formatPathRow(row));
       lines.push("  These paths are still outside that list.");
@@ -1044,7 +1103,7 @@ function evaluateNewDestinations(observations, seenPairs, allowlist) {
 
 function formatDestinationText(alerts) {
   if (!alerts.length) {
-    return "Vantio Optics | New destination\nPrompts and completions are never stored.\n\nNo new destination.\n";
+    return "Vantio Optics | New destination\nPrompts and completions are never stored.\n\nNo new destination was recorded. A destination with no record was not observed.\n";
   }
   const lines = [
     "Vantio Optics | New destination",
@@ -1088,16 +1147,23 @@ function loadSeen() {
   for (let i = 0; i < paths.length; i += 1) {
     const loaded = loadSeenFile(paths[i]);
     if (loaded.missing) continue;
-    return loaded;
+    return Object.assign(loaded, { path: paths[i] });
   }
   return { pairs: [] };
 }
 
+// Each writer uses its own temp name (pid plus random), so two writers never
+// rename each other's half-written file (VAN-584).
 function writeJsonAtomic(path, value) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, path);
+  const tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
+    throw err;
+  }
 }
 
 // ── running run records ──────────────────────────────────────────────────────
@@ -1121,6 +1187,29 @@ function runRecordIntervalMs(rawValue) {
   if (!/^[0-9]+$/.test(text)) return RUN_RECORD_INTERVAL_DEFAULT_MS;
   const value = Number(text);
   return Math.min(RUN_RECORD_INTERVAL_MAX_MS, Math.max(RUN_RECORD_INTERVAL_MIN_MS, value));
+}
+
+// VANTIO_RUN_RECORD_MAX_CALLS: the most calls one run record lists (VAN-590).
+// Default 100000. ASCII digits, at least 1. Anything else gives the default.
+// Past the limit the record keeps counting calls, bytes and hosts in its
+// summary, sets truncated: true, and lists no more calls. The Python SDK uses
+// the same rule.
+const RUN_RECORD_MAX_CALLS_DEFAULT = 100000;
+
+function runRecordMaxCalls(rawValue) {
+  const raw = rawValue === undefined ? process.env.VANTIO_RUN_RECORD_MAX_CALLS : rawValue;
+  const text = raw == null ? "" : String(raw).trim();
+  if (!/^[0-9]+$/.test(text)) return RUN_RECORD_MAX_CALLS_DEFAULT;
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value < 1) return RUN_RECORD_MAX_CALLS_DEFAULT;
+  return value;
+}
+
+// A running record that has not changed is not rewritten on every tick. It is
+// rewritten after this long, so its generated_at stays inside the grace that
+// runStateOf allows and the run is not read as unfinished.
+function runRecordHeartbeatMs(interval) {
+  return Math.max(RUN_RECORD_GRACE_MIN_MS, interval * 3) / 2;
 }
 
 // "finished": no run_state marker (or the word "finished"). "running": marked
@@ -1204,11 +1293,12 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     time: observation.time,
     program: observation.program,
     destination: observation.display,
+    target_kind: observation.kind === "mcp_tool" ? "mcp_tool" : "connection",
     method: observation.method,
     path: observation.path,
     bytes: observation.bytes,
     http_status: observation.http_status,
-    optics_status: "OBSERVED",
+    optics_status: "SUCCESS",
     // VAN-394: set only on a call with no known host, as in coverage --json.
     no_host: observation.no_host ? true : undefined,
     authority,
@@ -1221,6 +1311,7 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     pid: observation.pid,
     provider: observation.provider,
     system_hostname: observation.system_hostname,
+    has_signature: observation.has_signature ? true : undefined,
   };
 }
 
@@ -1231,11 +1322,12 @@ function exportEventFromAlert(alert, observation) {
     time: alert.first_connection,
     program: alert.program,
     destination: alert.destination,
+    target_kind: alert.kind === "mcp_tool" ? "mcp_tool" : "connection",
     method: observation ? observation.method : null,
     path: observation ? observation.path : null,
     bytes: observation ? observation.bytes : null,
     http_status: observation ? observation.http_status : null,
-    optics_status: "OBSERVED",
+    optics_status: "SUCCESS",
     authority: alert.authority,
     trace_id: alert.trace_id,
     otel_trace_id: otelHex(alert.trace_id || `${alert.program}\n${alert.destination}`, 32),
@@ -1246,6 +1338,7 @@ function exportEventFromAlert(alert, observation) {
     pid: observation ? observation.pid : null,
     provider: observation ? observation.provider : null,
     system_hostname: observation ? observation.system_hostname : null,
+    has_signature: observation && observation.has_signature ? true : undefined,
   };
 }
 
@@ -1303,7 +1396,23 @@ function eventAttributes(event) {
     ["vantio.mediation", event.mediation],
   ]);
   if (event.no_host) attributes.push({ key: "vantio.no_host", value: { boolValue: true } });
+  const check = exportVerification(event);
+  attributes.push({ key: "vantio.verified", value: { boolValue: check.verified } });
+  attributes.push({ key: "vantio.verification", value: { stringValue: check.verification } });
   return attributes;
+}
+
+function hasSignatureValue(value) {
+  return value != null && value !== "";
+}
+
+// VAN-598 (VAN-166, observe-only option): every event is exported and none is
+// dropped. The CLI has no way to verify an observation signature, so every
+// event is `verified: false`: "unsigned" when it has no signature, and
+// "unverifiable" when it carries one. No input field can make it true.
+function exportVerification(event) {
+  const signed = Boolean(event && (event.has_signature || hasSignatureValue(event.signature)));
+  return { verified: false, verification: signed ? "unverifiable" : "unsigned" };
 }
 
 function otlpPayloads(events, resource) {
@@ -1391,7 +1500,9 @@ function publicExportEvent(event) {
     kind: event.kind,
     time: event.time,
     program: event.program,
-    destination: event.destination,
+    // VAN-588: an MCP tool is named in `tool`, never in `host`.
+    host: event.target_kind === "mcp_tool" ? null : event.destination,
+    tool: event.target_kind === "mcp_tool" ? event.destination : null,
     method: event.method,
     path: event.path,
     bytes: event.bytes,
@@ -1406,7 +1517,37 @@ function publicExportEvent(event) {
     pid: event.pid,
     system_hostname: event.system_hostname,
     no_host: event.no_host ? true : undefined,
+    ...exportVerification(event),
   };
+}
+
+// VAN-588: key names for coverage and destinations `--json` output. `host` is
+// the destination host of a call; `system_hostname` is the machine. An MCP
+// tool row (`kind` `mcp_tool`) names a tool, not a host: it gets `tool`, and
+// `host` is null. The `allowlist` echo keeps the allowlist file's own keys.
+// A per-item `schema` is dropped: the document's top-level `schema` covers it.
+const OUTPUT_KEY_RENAMES = Object.freeze({
+  destination: "host",
+  hostname: "system_hostname",
+  host_source: "system_hostname_source",
+});
+
+function outputKeys(value, key) {
+  if (key === "allowlist") return value;
+  if (Array.isArray(value)) return value.map((item) => outputKeys(item, null));
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  const tool = value.kind === "mcp_tool";
+  for (const [name, item] of Object.entries(value)) {
+    if (name === "schema") continue;
+    if (tool && name === "destination") {
+      out.host = null;
+      out.tool = item;
+      continue;
+    }
+    out[OUTPUT_KEY_RENAMES[name] || name] = outputKeys(item, name);
+  }
+  return out;
 }
 
 function formatJsonLines(events) {
@@ -1571,10 +1712,12 @@ function sendTcp(host, port, text) {
   });
 }
 
+// VAN-605: a file or stdout target returns after the write. It used to fall
+// through to sendTcp with no host and exit 1 after a good write.
 function writeSyslog(target, text) {
-  if (target.kind === "stdio") writeLines("-", text);
-  else if (target.kind === "file") writeLines(target.path, text);
-  else if (target.kind === "udp") return sendUdp(target.host, target.port, text);
+  if (target.kind === "stdio") return writeLines("-", text);
+  if (target.kind === "file") return writeLines(target.path, text);
+  if (target.kind === "udp") return sendUdp(target.host, target.port, text);
   return sendTcp(target.host, target.port, text);
 }
 
@@ -1675,7 +1818,7 @@ function alertsInWindow(alerts, cutoff) {
   return alerts.filter((alert) => inWindow(alert.first_connection, cutoff));
 }
 
-function loadBundle(since, explicitAllowlist, now) {
+function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFilter = null) {
   const window = cutoffFromSince(since, now);
   if (window.error) return { error: window.error };
   const allow = loadAllowlist(explicitAllowlist);
@@ -1683,6 +1826,17 @@ function loadBundle(since, explicitAllowlist, now) {
   const roots = dataRoots(process.env);
   const logs = listRunLogs(roots);
   if (logs.error) return { error: logs.error };
+  // VAN-590: demo runs are left out of coverage, destinations and export,
+  // the same as discover and search (#58), unless --include-demo is given.
+  let demoRunsSkipped = 0;
+  if (!includeDemo) {
+    const real = logs.logs.filter((log) => !isDemoRun(log));
+    demoRunsSkipped = logs.logs.length - real.length;
+    logs.logs = real;
+  }
+  // VAN-600: export passes an origin filter. Demo and unknown-origin runs stay out.
+  const originSplit = originFilter ? splitByOrigin(logs.logs, originFilter) : null;
+  if (originSplit) logs.logs = originSplit.kept;
   const mcp = listMcpRecords(roots);
   if (mcp.error) return { error: mcp.error };
   const localHost = osHostname();
@@ -1703,12 +1857,32 @@ function loadBundle(since, explicitAllowlist, now) {
     allObservations: all.observations,
     undatedExcluded: collected.undatedExcluded,
     runRecords,
+    skippedRecords: logs.skipped,
     cutoff: window.cutoff,
     localHost,
     platform: osPlatform(),
     machineId: readMachineId(),
     since,
+    demoRunsSkipped,
+    originSkipped: originSplit
+      ? { demo_runs_skipped: originSplit.demo_runs_skipped, unknown_origin_runs_skipped: originSplit.unknown_origin_runs_skipped }
+      : null,
   };
+}
+
+// One stderr line per skipped run record. With --json the count is in the
+// output as skipped_records instead (VAN-593).
+function reportSkipped(cmd, bundle, asJson) {
+  if (asJson) return;
+  for (const item of bundle.skippedRecords || []) process.stderr.write(skippedLine(cmd, item.path, item.kind));
+}
+
+// Plain-text output names the left-out demo runs on stderr, so stdout (for
+// example `export --jsonl=-`) carries only the command's own output.
+function noteDemoSkipped(command, count) {
+  if (count > 0) {
+    process.stderr.write(`vantio ${command}: left out ${count} demo run(s) from vantio demo. Show them with --include-demo.\n`);
+  }
 }
 
 function coverageCommand(args) {
@@ -1718,6 +1892,7 @@ function coverageCommand(args) {
       since: { type: "string", default: "all" },
       allowlist: { type: "string" },
       json: { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1726,8 +1901,9 @@ function coverageCommand(args) {
     process.stdout.write(COVERAGE_HELP);
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now());
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), values["include-demo"]);
   if (bundle.error) fail("coverage", bundle.error);
+  reportSkipped("coverage", bundle, values.json);
   const proc = procGapsForCoverage(bundle);
   const coverage = buildCoverage({
     observations: bundle.observations,
@@ -1744,9 +1920,11 @@ function coverageCommand(args) {
     procNote: proc.readable ? null : { id: "proc_unreadable", summary: proc.reason },
   });
   if (values.json) {
-    process.stdout.write(`${JSON.stringify(withSchema(Object.assign({ command: "coverage" }, coverage)), null, 2)}\n`);
+    const out = Object.assign({ command: "coverage" }, outputKeys(coverage, null), { skipped_records: bundle.skippedRecords.length, demo_runs_skipped: bundle.demoRunsSkipped });
+    process.stdout.write(`${JSON.stringify(withSchema(out), null, 2)}\n`);
     return;
   }
+  noteDemoSkipped("coverage", bundle.demoRunsSkipped);
   process.stdout.write(formatCoverageText(coverage));
 }
 
@@ -1769,6 +1947,7 @@ function destinationsCommand(args) {
       allowlist: { type: "string" },
       "dry-run": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1777,30 +1956,45 @@ function destinationsCommand(args) {
     process.stdout.write(DESTINATIONS_HELP);
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now());
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), values["include-demo"]);
   if (bundle.error) fail("destinations", bundle.error);
+  reportSkipped("destinations", bundle, values.json);
   const path = seenPath();
-  const seen = loadSeen();
-  if (seen.error) fail("destinations", seen.error);
-  const evaluated = evaluateNewDestinations(bundle.allObservations, seen.pairs, bundle.allowlist);
-  evaluated.alerts = alertsInWindow(evaluated.alerts, bundle.cutoff);
-  if (!values["dry-run"]) {
-    try {
-      writeJsonAtomic(path, { schema: SEEN_SCHEMA, pairs: evaluated.pairs });
-    } catch (err) {
-      fail("destinations", `could not write ${path}: ${detailOf(err)}`);
+  // Read, evaluate and write under the seen lock, so a live call's update is
+  // not lost (VAN-584). A dry run only reads.
+  const evaluate = () => {
+    const seen = loadSeen();
+    if (seen.error) return { error: seen.error };
+    const result = evaluateNewDestinations(bundle.allObservations, seen.pairs, bundle.allowlist);
+    if (!values["dry-run"]) {
+      try {
+        writeJsonAtomic(path, { schema: SEEN_SCHEMA, pairs: result.pairs });
+      } catch (err) {
+        return { error: `could not write ${path}: ${detailOf(err)}` };
+      }
     }
+    return result;
+  };
+  let evaluated;
+  try {
+    evaluated = values["dry-run"] ? evaluate() : withSeenLock(evaluate);
+  } catch (err) {
+    fail("destinations", detailOf(err));
   }
+  if (evaluated.error) fail("destinations", evaluated.error);
+  evaluated.alerts = alertsInWindow(evaluated.alerts, bundle.cutoff);
   const report = withSchema({
     command: "destinations",
-    schema: ALERT_SCHEMA,
     dry_run: values["dry-run"] === true,
-    alerts: evaluated.alerts,
+    alerts: outputKeys(evaluated.alerts, null),
+    skipped_records: bundle.skippedRecords.length,
+    demo_runs_skipped: bundle.demoRunsSkipped,
   });
   if (values.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     return;
   }
+  noteDemoSkipped("destinations", bundle.demoRunsSkipped);
   process.stdout.write(formatDestinationText(evaluated.alerts));
 }
 
@@ -1832,6 +2026,8 @@ async function exportCommand(args) {
       follow: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
+      "include-unknown": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1853,17 +2049,34 @@ async function exportCommand(args) {
   if (values.jsonl === "-" && values.syslog === "-") {
     fail("export", "--jsonl=- and --syslog=- both write to stdout");
   }
+  // VAN-588: when stdout carries the events, the one-line status goes to
+  // stderr so stdout stays one event per line.
+  const statusOut = sinks.jsonl === "-" || sinks.syslog === "-" ? process.stderr : process.stdout;
   try {
     checkExportSinks(sinks);
   } catch (err) {
     fail("export", detailOf(err));
   }
   if (values.follow) {
-    await runFollowExport(sinks);
+    await runFollowExport(sinks, {
+      includeDemo: values["include-demo"],
+      includeUnknown: values["include-unknown"],
+    });
     return;
   }
-  const bundle = loadBundle(values.since, values.allowlist, Date.now());
+  // Export: the origin rule (VAN-600) decides demo and unknown-origin runs,
+  // so the demo-only filter (VAN-590) is not applied twice.
+  const bundle = loadBundle(values.since, values.allowlist, Date.now(), true, {
+    includeDemo: values["include-demo"],
+    includeUnknown: values["include-unknown"],
+  });
   if (bundle.error) fail("export", bundle.error);
+  reportSkipped("export", bundle, values.json);
+  const skipped = bundle.originSkipped;
+  // Plain text names left-out runs on stderr, so stdout stays the export.
+  if (!values.json && skipped.demo_runs_skipped + skipped.unknown_origin_runs_skipped > 0) {
+    process.stderr.write(`vantio export: left out ${skipped.demo_runs_skipped} demo run(s) and ${skipped.unknown_origin_runs_skipped} run(s) of unknown origin. Send them with --include-demo or --include-unknown.\n`);
+  }
   const path = seenPath();
   const seen = loadSeen();
   if (seen.error) fail("export", seen.error);
@@ -1878,16 +2091,18 @@ async function exportCommand(args) {
   if (values["dry-run"] || events.length === 0) {
     const report = withSchema({
       command: "export",
-      schema: EXPORT_SCHEMA,
+      event_schema: EXPORT_SCHEMA,
       dry_run: values["dry-run"] === true,
       events: events.length,
       alerts: evaluated.alerts.length,
       sinks: sinksRequested,
       delivered: false,
+      skipped_records: bundle.skippedRecords.length,
+      ...skipped,
     });
     if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    else if (events.length === 0) process.stdout.write("No events.\n");
-    else process.stdout.write(`Dry run. ${events.length} event(s), ${evaluated.alerts.length} new destination flag(s). Nothing was sent.\n`);
+    else if (events.length === 0) statusOut.write("No events.\n");
+    else statusOut.write(`Dry run. ${events.length} event(s), ${evaluated.alerts.length} new destination flag(s). Nothing was sent.\n`);
     return;
   }
   let delivered;
@@ -1899,22 +2114,38 @@ async function exportCommand(args) {
   } catch (err) {
     fail("export", detailOf(err));
   }
+  // Re-read under the seen lock after delivery and merge, so pairs that live
+  // calls added while the export was sending are kept (VAN-584).
+  let saved;
   try {
-    writeJsonAtomic(path, { schema: SEEN_SCHEMA, pairs: evaluated.pairs });
+    saved = withSeenLock(() => {
+      const fresh = loadSeen();
+      if (fresh.error) return { error: fresh.error };
+      const merged = evaluateNewDestinations(bundle.allObservations, fresh.pairs, bundle.allowlist);
+      try {
+        writeJsonAtomic(path, { schema: SEEN_SCHEMA, pairs: merged.pairs });
+      } catch (err) {
+        return { error: `could not write ${path}: ${detailOf(err)}` };
+      }
+      return {};
+    });
   } catch (err) {
-    fail("export", `could not write ${path}: ${detailOf(err)}`);
+    saved = { error: `could not write ${path}: ${detailOf(err)}` };
   }
+  if (saved.error) fail("export", saved.error);
   const report = withSchema({
     command: "export",
-    schema: EXPORT_SCHEMA,
+    event_schema: EXPORT_SCHEMA,
     dry_run: false,
     events: events.length,
     alerts: evaluated.alerts.length,
     sinks: delivered,
     delivered: true,
+    skipped_records: bundle.skippedRecords.length,
+    ...skipped,
   });
   if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-  else process.stdout.write(`Exported ${events.length} event(s) to ${delivered.join(", ")}.\n`);
+  else statusOut.write(`Exported ${events.length} event(s) to ${delivered.join(", ")}.\n`);
 }
 
 function connectionDepth(conn, byPid) {
@@ -1937,6 +2168,16 @@ function runLogFile(traceId) {
   return join(primaryHome(), "runs", `${safe}.json`);
 }
 
+function wrappedScope(prior, procSampling) {
+  const list = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === "string" && v) : []);
+  const before = prior && typeof prior === "object" ? prior : {};
+  return {
+    runtimes: list(before.runtimes),
+    hooks: list(before.hooks),
+    proc_sampling: procSampling === true || before.proc_sampling === true,
+  };
+}
+
 function recordWrappedRun(input) {
   const traceId = input.traceId;
   const path = runLogFile(traceId);
@@ -1948,6 +2189,7 @@ function recordWrappedRun(input) {
     if (loaded.json && loaded.json.vantio_run_log === "1") existing = loaded.json;
   }
   const calls = existing && Array.isArray(existing.calls) ? existing.calls.map((call) => ({ ...call })) : [];
+  const listedBefore = calls.length;
   const seenDest = new Set(calls.map((call) => normalizeHost(call.hostname)).filter(Boolean));
   const byPid = new Map();
   for (const proc of input.processes || []) {
@@ -2002,10 +2244,27 @@ function recordWrappedRun(input) {
       program: cleanToken(proc.program, 256) || "unknown",
     });
   }
-  const hosts = [...seenDest];
+  // VAN-590: a truncated record lists only some of its calls. Its summary
+  // already counts the rest, so the calls added here are added to it.
+  const prior = existing && existing.truncated === true && existing.summary
+    && Number.isInteger(existing.summary.total_calls) && Number.isInteger(existing.summary.calls_without_host)
+    ? existing.summary
+    : null;
+  const added = calls.slice(listedBefore);
+  const countedNow = prior
+    ? prior.total_calls + countedCalls(added).length
+    : countedCalls(calls).length;
+  const noHostNow = prior
+    ? prior.calls_without_host + (added.length - countedCalls(added).length)
+    : calls.length - countedCalls(calls).length;
+  const hosts = prior && Array.isArray(prior.hosts)
+    ? [...new Set([...prior.hosts, ...seenDest])]
+    : [...seenDest];
   const log = Object.assign({}, existing || {}, {
     vantio_run_log: "1",
-    schema_version: existing && existing.schema_version ? existing.schema_version : 2,
+    // A record this run did not start keeps its version. A legacy record stays
+    // legacy (VAN-593); a new one is schema v3.
+    schema_version: existing ? (existing.schema_version || 2) : RUN_RECORD_SCHEMA_VERSION,
     plane: "optics",
     data_note: "Metadata only. Prompts and completions are never stored.",
     trace_id: traceId,
@@ -2021,12 +2280,29 @@ function recordWrappedRun(input) {
     // The same counting rule as the runtime that wrote the file (VAN-394): a
     // call with no known host is left out of the count and counted apart.
     summary: Object.assign({}, existing && existing.summary, {
-      total_calls: countedCalls(calls).length,
-      calls_without_host: calls.length - countedCalls(calls).length,
+      total_calls: countedNow,
+      calls_without_host: noHostNow,
       hosts,
     }),
     socket_observation: "read_only_proc",
+    // VAN-600: `vantio run` started this program, so the record is real
+    // traffic unless the writer already said otherwise. Scope keeps the
+    // runtime hooks that wrote the file and adds /proc sampling.
+    origin: (existing && existing.origin) || "real",
+    scope: wrappedScope(existing && existing.scope, input.procSampling),
+    truncated: existing && typeof existing.truncated === "boolean" ? existing.truncated : false,
   });
+  // Fields schema v3 requires, for a record that no runtime wrote (a program
+  // Optics only saw from /proc). A runtime's own values are kept.
+  if (log.cli_version === undefined) log.cli_version = CLI_VERSION;
+  if (log.summary.total_bytes === undefined) {
+    // What readers already derive from the calls: a sum, or null when a size is unknown.
+    const sizes = countedCalls(calls).map((call) => call.bytes);
+    log.summary.total_bytes = sizes.every((n) => Number.isInteger(n)) ? sizes.reduce((a, n) => a + n, 0) : null;
+  }
+  if (!log.residual || typeof log.residual !== "object") {
+    log.residual = { note: "Metadata only. Destinations seen from /proc while the program ran. Bodies and header values are not read." };
+  }
   const wasRunning = Boolean(existing && existing.run_state === "running");
   if (input.running) {
     log.run_state = "running";
@@ -2041,6 +2317,10 @@ function recordWrappedRun(input) {
       log.exit_code = Number.isInteger(input.exitCode) ? input.exitCode : null;
       log.exit_signal = input.signal || null;
     }
+  }
+  if (log.duration_ms === undefined) {
+    const began = Date.parse(log.started_at);
+    log.duration_ms = Number.isNaN(began) ? null : Math.max(0, Date.parse(stamp) - began);
   }
   writeRunFileAtomic(path, log);
   return { path, log };
@@ -2098,10 +2378,28 @@ function liveJournalPath() {
   return join(primaryHome(), "live.jsonl");
 }
 
+// VANTIO_LIVE_JOURNAL_MAX_BYTES: ASCII digits, at least 4096. Anything else
+// gives the default (64 MiB). The Python SDK uses the same rule.
+function liveJournalMaxBytes(value) {
+  const raw = String(value == null ? process.env.VANTIO_LIVE_JOURNAL_MAX_BYTES || "" : value).trim();
+  if (!/^[0-9]+$/.test(raw)) return LIVE_JOURNAL_MAX_BYTES_DEFAULT;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n)) return LIVE_JOURNAL_MAX_BYTES_DEFAULT;
+  return Math.max(LIVE_JOURNAL_MAX_BYTES_MIN, n);
+}
+
 // The lock is held only while seen-destinations.json is rewritten, which takes
 // milliseconds. A lock older than this was left by a process that died while
 // holding it (SIGKILL, OOM), and is taken over (VAN-386).
 const SEEN_LOCK_STALE_MS = 10000;
+// A busy lock on a live call is retried from a timer, never on the caller's
+// stack. The first retry is quick; later ones back off to this ceiling.
+const SEEN_RETRY_MAX_MS = 50;
+// At process exit, pending first sightings may wait this long for the lock.
+const SEEN_EXIT_BUDGET_MS = 500;
+// A waiting sighting is dropped (and reported) after this long. A stale lock
+// is taken over after SEEN_LOCK_STALE_MS, so this is longer than that.
+const SEEN_PENDING_BUDGET_MS = SEEN_LOCK_STALE_MS + 5000;
 
 function pauseSync(ms) {
   try {
@@ -2111,14 +2409,46 @@ function pauseSync(ms) {
   }
 }
 
-function takeStaleLock(lock) {
-  let mtime;
+// The pid that holds a lock, from the `owner` file its holder writes inside
+// the lock directory (Node and Python). Null when there is no such file.
+function lockOwner(lock) {
   try {
-    mtime = statSync(lock).mtimeMs;
+    const text = readFileSync(join(lock, "owner"), "utf8").trim();
+    return /^[0-9]+$/.test(text) ? text : null;
   } catch {
-    return true; // gone already: try mkdir again
+    return null;
   }
-  if (Date.now() - mtime <= SEEN_LOCK_STALE_MS) return false;
+}
+
+function pidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return !(err && err.code === "ESRCH");
+  }
+}
+
+// A lock is stale when its holder is gone: its owner pid is not running on
+// this host (SIGKILL, OOM). With no owner file it is stale after
+// SEEN_LOCK_STALE_MS (VAN-386); with a live owner, after LOCK_OWNER_STALE_MS,
+// in case the pid was reused.
+const LOCK_OWNER_STALE_MS = 60000;
+
+function takeStaleLock(lock) {
+  const owner = lockOwner(lock);
+  const ownerDead = owner != null && Number(owner) !== process.pid && !pidAlive(Number(owner));
+  const limit = owner != null ? LOCK_OWNER_STALE_MS : SEEN_LOCK_STALE_MS;
+  if (!ownerDead) {
+    let mtime;
+    try {
+      mtime = statSync(lock).mtimeMs;
+    } catch {
+      return true; // gone already: try mkdir again
+    }
+    if (Date.now() - mtime <= limit) return false;
+  }
   // Move it aside first, so two processes cannot both delete and recreate it.
   const aside = `${lock}.stale-${process.pid}-${Date.now()}`;
   try {
@@ -2127,9 +2457,11 @@ function takeStaleLock(lock) {
     return true; // another process moved it first
   }
   try {
-    // Between our stat and our rename, another process may have taken over
-    // and made a fresh lock. If what we moved is fresh, put it back.
-    if (Date.now() - statSync(aside).mtimeMs <= SEEN_LOCK_STALE_MS) {
+    // Between our check and our rename, another process may have taken over
+    // and made a fresh lock. If what we moved is not the stale one, put it back.
+    const still = lockOwner(aside) === owner
+      && (ownerDead || Date.now() - statSync(aside).mtimeMs > limit);
+    if (!still) {
       try { renameSync(aside, lock); } catch { /* it re-created one; ours is extra */ }
       return false;
     }
@@ -2140,85 +2472,582 @@ function takeStaleLock(lock) {
   return true;
 }
 
-function withSeenLock(fn) {
-  const lock = join(primaryHome(), "seen.lock");
-  mkdirSync(primaryHome(), { recursive: true, mode: 0o700 });
-  const started = Date.now();
-  while (true) {
+function seenLockPath() {
+  return join(primaryHome(), "seen.lock");
+}
+
+// One attempt, no waiting. True when this process now holds the lock. The
+// holder's pid goes in `owner`, so a lock left by a killed process is taken
+// over at once instead of after SEEN_LOCK_STALE_MS. Used for seen.lock and
+// journal.lock.
+function tryTakeSeenLock(lock) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       mkdirSync(lock);
-      break;
     } catch (err) {
       if (!err || err.code !== "EEXIST") throw err;
-      if (takeStaleLock(lock)) continue;
-      if (Date.now() - started > 2000) throw new Error("seen destination file is busy");
-      pauseSync(5);
+      if (!takeStaleLock(lock)) return false;
+      continue;
     }
+    try { writeFileSync(join(lock, "owner"), String(process.pid)); } catch { /* the age rule still applies */ }
+    return true;
+  }
+  return false;
+}
+
+function releaseSeenLock(lock) {
+  try { rmSync(lock, { recursive: true }); } catch { /* lock already gone */ }
+}
+
+// Waits for the lock. Used by CLI commands (destinations, export) and at
+// process exit, never on a live call's path. A CLI command waits up to the
+// stale-lock age, after which a dead holder's lock is taken over.
+function withSeenLock(fn, budgetMs) {
+  const budget = Number.isFinite(budgetMs) ? budgetMs : SEEN_LOCK_STALE_MS;
+  mkdirSync(primaryHome(), { recursive: true, mode: 0o700 });
+  const lock = seenLockPath();
+  const started = Date.now();
+  while (!tryTakeSeenLock(lock)) {
+    if (Date.now() - started > budget) throw new Error("seen destination file is busy");
+    pauseSync(5);
   }
   try {
     return fn();
   } finally {
-    try { rmSync(lock, { recursive: true }); } catch { /* lock already gone */ }
+    releaseSeenLock(lock);
   }
 }
 
-function noteLiveCall(call, meta) {
+// Per-process state for live calls (VAN-584). A destination this process has
+// already recorded takes no lock and does not touch seen-destinations.json.
+const liveState = {
+  known: new Map(), // `${home}\0${pairKey}` -> authority
+  pending: [], // first sightings waiting for a busy lock, in call order
+  pendingKeys: new Set(),
+  retryTimer: null,
+  retryAttempt: 0,
+  journal: [], // { home, line } not yet appended to live.jsonl, in call order
+  journalTimer: null,
+  journalRetry: false,
+  gaps: new Map(), // home -> lines dropped and not yet noted in that journal
+  // Lines that never reached live.jsonl, by reason. Reported at exit.
+  dropped: { queue_full: 0, exit_timeout: 0, write_error: 0, sighting_failed: 0 },
+  deferred: 0, // first sightings queued because the seen lock was busy
+  exitFlushed: false,
+  exitHooked: false,
+};
+
+function liveObservation(host, call, meta) {
+  const source = meta || {};
+  const when = call.ts || new Date().toISOString();
+  return {
+    seq: 0,
+    kind: "connection",
+    program: source.program || "unknown",
+    destination: host,
+    display: host,
+    time: when,
+    trace_id: source.trace_id || null,
+    pid: Number.isInteger(source.pid) ? source.pid : null,
+    method: cleanToken(call.method, 16),
+    path: stripPath(call.path),
+    bytes: callBytes(call),
+    http_status: normalizeHttpStatus(call.status != null ? call.status : call.httpStatus),
+    mediation: cleanToken(call.mediation, 64),
+    provider: cleanToken(call.provider, 64),
+    system_hostname: cleanToken(source.system_hostname, 253),
+    // VAN-600: where the line came from, like the run record.
+    origin: source.origin === "real" || source.origin === "demo" ? source.origin : null,
+  };
+}
+
+function liveEvent(observation, alert, authority) {
+  return {
+    schema: LIVE_SCHEMA,
+    kind: alert ? "new_destination" : "observation",
+    flag: alert ? "new_destination" : null,
+    flag_label: alert ? "New destination" : null,
+    clock: localClock(observation.time),
+    time: observation.time,
+    program: observation.program,
+    destination: observation.display,
+    trace_id: observation.trace_id,
+    pid: observation.pid,
+    method: observation.method,
+    path: observation.path,
+    bytes: observation.bytes,
+    http_status: observation.http_status,
+    authority,
+    system_hostname: observation.system_hostname,
+    // VAN-600: a live line says where it came from, like the run record.
+    ...(observation.origin ? { origin: observation.origin } : {}),
+  };
+}
+
+// ── live.jsonl: one lock for every append and every rotation ────────────────
+// (VAN-584 + VAN-590.) Node and Python append to live.jsonl, and rotate it,
+// only while holding <home>/journal.lock. The file is opened by path under
+// the lock, so no line lands in a file that was already renamed to
+// live.jsonl.1, and two writers never rotate at once. The lock is only ever
+// tried once on a call's path; it is waited for only at exit and by readers
+// that register (below). The seen lock is never held while waiting for it.
+//
+// Readers that follow the journal (`export --follow`, `tail --follow`) write
+// their position to <home>/live.readers/<pid>.json. A writer does not rotate
+// over a live.jsonl.1 that a running reader has not finished: the journal
+// grows past the limit instead, up to liveJournalHoldBytes(). Past
+// that it is rotated anyway, and the lines the slowest reader had not read
+// are counted in a `journal_gap` line at the top of the new file.
+//
+// Lines that are dropped on purpose are counted, never silent: a full queue
+// and a forced rotation write a `journal_gap` line with the count, and every
+// drop (also a lock still busy at exit, or a write error) is reported on
+// stderr at exit.
+const LIVE_JOURNAL_FLUSH_MS = 250;
+const LIVE_JOURNAL_BATCH = 64;
+const LIVE_JOURNAL_QUEUE_MAX = 10000;
+const LIVE_JOURNAL_RETRY_MS = 5;
+const LIVE_JOURNAL_EXIT_BUDGET_MS = 2000;
+const LIVE_JOURNAL_HOLD_FACTOR = 4;
+const LIVE_JOURNAL_HOLD_MIN_BYTES = 4 * 1024 * 1024;
+
+// How far live.jsonl may grow while a reader finishes live.jsonl.1: four
+// times the limit, and at least 4 MiB, so a small limit does not outrun a
+// reader that polls every 200 ms. Python uses the same rule.
+function liveJournalHoldBytes() {
+  return Math.max(liveJournalMaxBytes() * LIVE_JOURNAL_HOLD_FACTOR, LIVE_JOURNAL_HOLD_MIN_BYTES);
+}
+const LIVE_READERS_DIR = "live.readers";
+
+function journalLockPath(home) {
+  return join(home, "journal.lock");
+}
+
+// Takes the journal lock of `home`, waiting up to budgetMs (0: one try).
+function takeJournalLock(home, budgetMs) {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const lock = journalLockPath(home);
+  const started = Date.now();
+  while (!tryTakeSeenLock(lock)) {
+    if (!(budgetMs > 0) || Date.now() - started > budgetMs) return null;
+    pauseSync(2);
+  }
+  return lock;
+}
+
+function journalGapLine(reason, count) {
+  return `${JSON.stringify({
+    schema: LIVE_SCHEMA,
+    kind: "journal_gap",
+    reason,
+    lines_dropped: count,
+    time: new Date().toISOString(),
+    pid: process.pid,
+  })}\n`;
+}
+
+// Readers following this home's journal now: [{ pid, ino, offset }]. A file
+// left by a reader that is no longer running is removed.
+function liveReaders(home) {
+  const dir = join(home, LIVE_READERS_DIR);
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const readers = [];
+  for (const name of names) {
+    const match = /^([0-9]+)\.json$/.exec(name);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    if (!pidAlive(pid)) {
+      try { rmSync(join(dir, name), { force: true }); } catch { /* another writer removed it */ }
+      continue;
+    }
+    try {
+      const cursor = JSON.parse(readFileSync(join(dir, name), "utf8"));
+      if (typeof cursor.ino === "string" && Number.isSafeInteger(cursor.offset)) {
+        readers.push({ pid, ino: cursor.ino, offset: cursor.offset });
+      }
+    } catch { /* half-written by a rename-less writer: skip this round */ }
+  }
+  return readers;
+}
+
+function countNewlines(path, from) {
+  let fd;
+  let count = 0;
+  try {
+    fd = openSync(path, "r");
+    const buf = Buffer.alloc(1 << 20);
+    let at = Math.max(0, from);
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, at);
+      if (n <= 0) break;
+      for (let i = 0; i < n; i += 1) if (buf[i] === 0x0a) count += 1;
+      at += n;
+    }
+  } catch {
+    /* unreadable: count what was read */
+  } finally {
+    if (fd != null) try { closeSync(fd); } catch { /* closed */ }
+  }
+  return count;
+}
+
+// Caller holds the journal lock. live.jsonl has `size` bytes and is full.
+// Returns the new file's size, or -1 when the rotation is held for a reader.
+function rotateJournalLocked(home, path, size) {
+  const older = `${path}.1`;
+  let olderIno = null;
+  try {
+    olderIno = statSync(older, { bigint: true }).ino.toString();
+  } catch { /* no older file */ }
+  let lost = 0;
+  let behind = [];
+  if (olderIno != null) {
+    behind = liveReaders(home).filter((reader) => reader.ino === olderIno);
+    if (behind.length) {
+      if (size < liveJournalHoldBytes()) return -1;
+      lost = countNewlines(older, Math.min(...behind.map((reader) => reader.offset)));
+    }
+  }
+  renameSync(path, older);
+  if (lost === 0) return 0;
+  // The readers left behind now start at the top of the new live.jsonl.1, so
+  // it is held for them again, and they reach the gap line after it.
+  let movedIno = null;
+  try { movedIno = statSync(older, { bigint: true }).ino.toString(); } catch { /* renamed again */ }
+  for (const reader of behind) {
+    if (movedIno == null) break;
+    try {
+      writeJsonAtomic(join(home, LIVE_READERS_DIR, `${reader.pid}.json`), { pid: reader.pid, ino: movedIno, offset: 0 });
+    } catch { /* that reader is not held for */ }
+  }
+  const gap = journalGapLine("rotation_forced", lost);
+  appendFileSync(path, gap, { mode: 0o600 });
+  return Buffer.byteLength(gap);
+}
+
+// Caller holds the journal lock. Appends `lines` in order. The size is
+// checked before each line, so a file passes the limit by at most one line.
+function appendJournalLocked(home, lines) {
+  const path = join(home, "live.jsonl");
+  const max = liveJournalMaxBytes();
+  let size = 0;
+  try {
+    size = statSync(path).size;
+  } catch { /* no journal yet */ }
+  let held = false;
+  let chunk = "";
+  for (const line of lines) {
+    if (!held && size >= max) {
+      if (chunk) appendFileSync(path, chunk, { mode: 0o600 });
+      chunk = "";
+      const next = rotateJournalLocked(home, path, size);
+      if (next < 0) held = true;
+      else size = next;
+    }
+    chunk += line;
+    size += Buffer.byteLength(line);
+  }
+  if (chunk) appendFileSync(path, chunk, { mode: 0o600 });
+}
+
+function noteJournalDrop(reason, count, home) {
+  if (!(count > 0)) return;
+  liveState.dropped[reason] += count;
+  if (home != null) liveState.gaps.set(home, (liveState.gaps.get(home) || 0) + count);
+}
+
+// Writes the queued lines, home by home. budgetMs 0 tries each lock once.
+// Returns false when a lock was busy and lines are still queued.
+function flushLiveJournal(budgetMs) {
+  if (liveState.journalTimer) {
+    clearTimeout(liveState.journalTimer);
+    liveState.journalTimer = null;
+  }
+  while (liveState.journal.length || liveState.gaps.size) {
+    const home = liveState.journal.length ? liveState.journal[0].home : liveState.gaps.keys().next().value;
+    let count = 0;
+    while (count < liveState.journal.length && liveState.journal[count].home === home) count += 1;
+    let lock;
+    try {
+      lock = takeJournalLock(home, budgetMs);
+    } catch {
+      liveState.journal.splice(0, count);
+      liveState.gaps.delete(home);
+      noteJournalDrop("write_error", count, null);
+      continue;
+    }
+    if (!lock) return false;
+    const batch = liveState.journal.splice(0, count).map((item) => item.line);
+    const gap = liveState.gaps.get(home) || 0;
+    liveState.gaps.delete(home);
+    try {
+      if (gap > 0) batch.push(journalGapLine("queue_full", gap));
+      appendJournalLocked(home, batch);
+    } catch {
+      noteJournalDrop("write_error", count, null);
+    } finally {
+      releaseSeenLock(lock);
+    }
+  }
+  return true;
+}
+
+function writeLiveJournalBatch() {
+  liveState.journalTimer = null;
+  liveState.journalRetry = !flushLiveJournal(0);
+  if (liveState.journal.length || liveState.gaps.size) scheduleLiveJournal();
+}
+
+// Flushed by an unref'd timer every LIVE_JOURNAL_FLUSH_MS, at once when
+// LIVE_JOURNAL_BATCH lines wait, and at exit. A busy lock is retried soon.
+function scheduleLiveJournal() {
+  let wait;
+  if (liveState.journalRetry) wait = LIVE_JOURNAL_RETRY_MS;
+  else if (liveState.journal.length >= LIVE_JOURNAL_BATCH) wait = 0;
+  else wait = LIVE_JOURNAL_FLUSH_MS;
+  if (liveState.journalTimer) {
+    if (wait !== 0) return;
+    clearTimeout(liveState.journalTimer);
+  }
+  liveState.journalTimer = setTimeout(writeLiveJournalBatch, wait);
+  if (liveState.journalTimer.unref) liveState.journalTimer.unref();
+}
+
+function queueLiveJournal(home, event) {
+  if (liveState.journal.length >= LIVE_JOURNAL_QUEUE_MAX) {
+    noteJournalDrop("queue_full", 1, home);
+  } else {
+    liveState.journal.push({ home, line: `${JSON.stringify(event)}\n` });
+  }
+  scheduleLiveJournal();
+}
+
+function liveJournalStats() {
+  const d = liveState.dropped;
+  return {
+    queued: liveState.journal.length,
+    dropped: Object.assign({}, d),
+    // Run-record fields (VAN-584 + VAN-590, read by VAN-600).
+    calls_deferred: liveState.deferred,
+    journal_lines_dropped: d.queue_full + d.exit_timeout + d.write_error,
+  };
+}
+
+// Caller holds the seen lock. Reads the files, writes seen-destinations.json
+// only when the pair is not there yet, and appends the journal line.
+function recordFirstSighting(observation, cacheKey, flushNow = true) {
+  const allow = loadAllowlist(null);
+  if (allow.error) throw new Error(allow.error);
+  const seen = loadSeen();
+  if (seen.error) throw new Error(seen.error);
+  const key = pairKey(observation);
+  const already = seen.pairs.some((pair) => pair
+    && typeof pair.program === "string"
+    && typeof pair.destination === "string"
+    && `${pair.kind || "connection"}\n${pair.program}\n${pair.destination}` === key);
+  const evaluated = evaluateNewDestinations([observation], seen.pairs, allow.allowlist);
+  // Skip the write only when the primary file already holds the pair. A pair
+  // found in the ~/.vantio fallback is still copied to the primary file.
+  if (!already || seen.path !== seenPath()) {
+    writeJsonAtomic(seenPath(), { schema: SEEN_SCHEMA, pairs: evaluated.pairs });
+  }
+  const alert = evaluated.alerts[0] || null;
+  const authority = alert ? alert.authority : authorityFor(observation, allow.allowlist);
+  liveState.known.set(cacheKey, authority);
+  const event = liveEvent(observation, alert, authority);
+  // Queued behind earlier lines, so the journal keeps call order, and written
+  // now when the journal lock is free (one try; else the timer retries).
+  queueLiveJournal(primaryHome(), event);
+  if (flushNow) flushQueuedNow();
+  return event;
+}
+
+// One try for the journal lock; when it is busy, the timer retries soon.
+function flushQueuedNow() {
+  if (!flushLiveJournal(0)) {
+    liveState.journalRetry = true;
+    scheduleLiveJournal();
+  }
+}
+
+// Caller holds the seen lock of `home`, and VANTIO_HOME names it.
+function takePending(home) {
+  const items = liveState.pending.filter((item) => item.home === home);
+  liveState.pending = liveState.pending.filter((item) => item.home !== home);
+  liveState.pendingKeys = new Set(liveState.pending.map((item) => item.cacheKey));
+  return items;
+}
+
+function drainPendingLocked(home) {
+  const items = takePending(home);
+  const done = [];
+  for (const item of items) {
+    try {
+      // A later call to a destination recorded earlier in this drain needs
+      // no second read or write of the seen file.
+      if (liveState.known.has(item.cacheKey)) {
+        const event = liveEvent(item.observation, null, liveState.known.get(item.cacheKey));
+        queueLiveJournal(home, event);
+        done.push({ item, event, error: null });
+        continue;
+      }
+      done.push({ item, event: recordFirstSighting(item.observation, item.cacheKey, false), error: null });
+    } catch (err) {
+      done.push({ item, event: null, error: err });
+    }
+  }
+  flushQueuedNow();
+  return done;
+}
+
+function reportPending(done) {
+  for (const { item, event, error } of done) {
+    if (error) noteJournalDrop("sighting_failed", 1, null);
+    if (typeof item.onLater !== "function") continue;
+    try { item.onLater(event, error); } catch { /* the reporter must not throw */ }
+  }
+}
+
+// Each home's lock is tried once per round, so a lock held in one home does
+// not hold up sightings for another.
+function retryPending() {
+  liveState.retryTimer = null;
+  const oldest = new Map();
+  for (const item of liveState.pending) if (!oldest.has(item.home)) oldest.set(item.home, item.queuedAt);
+  let progressed = false;
+  for (const [home, queuedAt] of oldest) {
+    const lock = join(home, "seen.lock");
+    let held = false;
+    try {
+      held = tryTakeSeenLock(lock);
+    } catch (err) {
+      reportPending(takePending(home).map((item) => ({ item, event: null, error: err })));
+      continue;
+    }
+    if (!held) {
+      if (Date.now() - queuedAt > SEEN_PENDING_BUDGET_MS) {
+        const busy = new Error("seen destination file is busy");
+        reportPending(takePending(home).map((item) => ({ item, event: null, error: busy })));
+      }
+      continue;
+    }
+    progressed = true;
+    let done;
+    const previous = process.env.VANTIO_HOME;
+    try {
+      process.env.VANTIO_HOME = home;
+      done = drainPendingLocked(home);
+    } finally {
+      if (previous == null) delete process.env.VANTIO_HOME;
+      else process.env.VANTIO_HOME = previous;
+      releaseSeenLock(lock);
+    }
+    reportPending(done);
+  }
+  liveState.retryAttempt = progressed ? 0 : liveState.retryAttempt + 1;
+  if (liveState.pending.length) schedulePendingRetry();
+}
+
+function schedulePendingRetry() {
+  if (liveState.retryTimer) return;
+  const wait = Math.min(SEEN_RETRY_MAX_MS, 2 ** Math.min(liveState.retryAttempt, 6));
+  liveState.retryTimer = setTimeout(retryPending, wait);
+  if (liveState.retryTimer.unref) liveState.retryTimer.unref();
+}
+
+// Runs once: from the interceptor's exit handler (so the run record gets the
+// final counts) or from this module's own exit hook, whichever is first.
+function flushLiveAtExit() {
+  if (liveState.exitFlushed) return;
+  liveState.exitFlushed = true;
+  if (liveState.retryTimer) {
+    clearTimeout(liveState.retryTimer);
+    liveState.retryTimer = null;
+  }
+  while (liveState.pending.length) {
+    const home = liveState.pending[0].home;
+    const previous = process.env.VANTIO_HOME;
+    let done;
+    try {
+      process.env.VANTIO_HOME = home;
+      done = withSeenLock(() => drainPendingLocked(home), SEEN_EXIT_BUDGET_MS);
+    } catch (err) {
+      done = takePending(home).map((item) => ({ item, event: null, error: err }));
+    } finally {
+      if (previous == null) delete process.env.VANTIO_HOME;
+      else process.env.VANTIO_HOME = previous;
+    }
+    reportPending(done);
+  }
+  if (!flushLiveJournal(LIVE_JOURNAL_EXIT_BUDGET_MS)) {
+    noteJournalDrop("exit_timeout", liveState.journal.length, null);
+    liveState.journal = [];
+    liveState.gaps.clear();
+  }
+  reportJournalDrops();
+}
+
+// One stderr line at exit when any journal line was dropped, with the count
+// for each reason.
+function reportJournalDrops() {
+  const counts = Object.entries(liveState.dropped).filter(([, n]) => n > 0);
+  if (!counts.length) return;
+  const total = counts.reduce((sum, [, n]) => sum + n, 0);
+  const detail = counts.map(([reason, n]) => `${reason}=${n}`).join(", ");
+  try {
+    process.stderr.write(`[ ∅ VANTIO ] live journal: ${total} line(s) not written (${detail})\n`);
+  } catch { /* stderr closed */ }
+}
+
+function hookLiveExit() {
+  if (liveState.exitHooked) return;
+  liveState.exitHooked = true;
+  process.on("exit", flushLiveAtExit);
+}
+
+// Returns the live event at once when it can. A destination this process has
+// seen before takes no lock and does not write seen-destinations.json. A first
+// sighting tries the lock once; when it is busy, the call is not held up: the
+// sighting waits in a queue retried from a timer, `onLater(event, error)` gets
+// the result, and the return value is `{ deferred: true }`.
+function noteLiveCall(call, meta, onLater) {
   if (!call || typeof call !== "object") return null;
   const host = normalizeHost(call.hostname);
   if (!host) return null;
-  const source = meta || {};
-  return withSeenLock(() => {
-    const allow = loadAllowlist(null);
-    if (allow.error) throw new Error(allow.error);
-    const seen = loadSeen();
-    if (seen.error) throw new Error(seen.error);
-    const when = call.ts || new Date().toISOString();
-    const observation = {
-      seq: 0,
-      kind: "connection",
-      program: source.program || "unknown",
-      destination: host,
-      display: host,
-      time: when,
-      trace_id: source.trace_id || null,
-      pid: Number.isInteger(source.pid) ? source.pid : null,
-      method: cleanToken(call.method, 16),
-      path: stripPath(call.path),
-      bytes: callBytes(call),
-      http_status: normalizeHttpStatus(call.status != null ? call.status : call.httpStatus),
-      mediation: cleanToken(call.mediation, 64),
-      provider: cleanToken(call.provider, 64),
-      system_hostname: cleanToken(source.system_hostname, 253),
-    };
-    const evaluated = evaluateNewDestinations([observation], seen.pairs, allow.allowlist);
-    writeJsonAtomic(seenPath(), { schema: SEEN_SCHEMA, pairs: evaluated.pairs });
-    const alert = evaluated.alerts[0] || null;
-    const event = {
-      schema: LIVE_SCHEMA,
-      kind: alert ? "new_destination" : "observation",
-      flag: alert ? "new_destination" : null,
-      flag_label: alert ? "New destination" : null,
-      clock: localClock(when),
-      time: when,
-      program: observation.program,
-      destination: observation.display,
-      trace_id: observation.trace_id,
-      pid: observation.pid,
-      method: observation.method,
-      path: observation.path,
-      bytes: observation.bytes,
-      http_status: observation.http_status,
-      authority: alert ? alert.authority : authorityFor(observation, allow.allowlist),
-      system_hostname: observation.system_hostname,
-    };
-    const path = liveJournalPath();
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    appendFileSync(path, `${JSON.stringify(event)}\n`, { mode: 0o600 });
+  const observation = liveObservation(host, call, meta);
+  const home = primaryHome();
+  const cacheKey = `${home}\0${pairKey(observation)}`;
+  hookLiveExit();
+  if (liveState.known.has(cacheKey) && !liveState.pendingKeys.has(cacheKey)) {
+    const event = liveEvent(observation, null, liveState.known.get(cacheKey));
+    queueLiveJournal(home, event);
     return event;
-  });
+  }
+  const defer = () => {
+    liveState.deferred += 1;
+    liveState.pending.push({ observation, cacheKey, home, onLater, queuedAt: Date.now() });
+    liveState.pendingKeys.add(cacheKey);
+    schedulePendingRetry();
+    return { deferred: true, flag: null };
+  };
+  // Keep call order behind sightings already waiting for this home.
+  if (liveState.pending.some((item) => item.home === home)) return defer();
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const lock = join(home, "seen.lock");
+  if (!tryTakeSeenLock(lock)) return defer();
+  try {
+    return recordFirstSighting(observation, cacheKey);
+  } finally {
+    releaseSeenLock(lock);
+  }
 }
 
-function noteWrappedSocket(conn, meta) {
+function noteWrappedSocket(conn, meta, onLater) {
   if (!conn || typeof conn !== "object") return null;
   const destination = normalizeHost(conn.destination) || cleanToken(conn.destination, 253);
   if (!destination) return null;
@@ -2232,7 +3061,8 @@ function noteWrappedSocket(conn, meta) {
     trace_id: meta && meta.trace_id,
     pid: Number.isInteger(conn.pid) ? conn.pid : null,
     system_hostname: meta && meta.system_hostname,
-  });
+    origin: "real",
+  }, onLater);
 }
 
 function envText(value) {
@@ -2296,7 +3126,7 @@ function liveToExportEvent(event) {
     path: event.path || null,
     bytes: event.bytes == null ? null : event.bytes,
     http_status: event.http_status == null ? null : event.http_status,
-    optics_status: "OBSERVED",
+    optics_status: "SUCCESS",
     authority: event.authority || "outside_authority",
     trace_id: event.trace_id || null,
     otel_trace_id: otelHex(trace, 32),
@@ -2310,76 +3140,233 @@ function liveToExportEvent(event) {
   };
 }
 
-function readLiveChunk(path, offset) {
-  if (!existsSync(path)) return { events: [], offset, error: null };
-  let size = offset;
-  try {
-    size = statSync(path).size;
-  } catch (err) {
-    return { events: [], offset, error: err };
-  }
-  if (size < offset) offset = 0;
-  if (size === offset) return { events: [], offset, error: null };
-  let text = "";
+// Reads the complete lines after `offset` (a byte offset) and returns the new
+// byte offset. The file is split on the newline byte, not on decoded text, so
+// a line with non-ASCII text moves the offset by its UTF-8 length (VAN-590).
+// A partial last line is left for the next read.
+//
+// `ino` is the file id (a string) from the last read. When live.jsonl was
+// renamed to live.jsonl.1 since then, the rest of the old file is read first,
+// then the new file from its start. Files are read through one descriptor
+// each, so a rotation between two reads cannot mix two files' bytes.
+// `maxEvents` (optional) caps the lines returned; the offset then stops after
+// the last line returned, in the old file when that is where it stopped.
+const LIVE_READ_BYTES = 1 << 20;
+
+function readLiveChunk(path, offset, ino, maxEvents) {
+  const limit = Number.isSafeInteger(maxEvents) && maxEvents > 0 ? maxEvents : Infinity;
+  const events = [];
   let fd;
   try {
     fd = openSync(path, "r");
-    const length = size - offset;
-    const buf = Buffer.alloc(length);
-    readSync(fd, buf, 0, length, offset);
-    text = buf.toString("utf8");
   } catch (err) {
-    return { events: [], offset, error: err };
-  } finally {
-    if (fd != null) {
-      try { closeSync(fd); } catch { /* already closed */ }
-    }
+    return { events, offset, ino, error: err && err.code === "ENOENT" ? null : err };
   }
-  const events = [];
-  let rest = text;
-  let newline = rest.indexOf("\n");
+  try {
+    const info = fstatSync(fd, { bigint: true });
+    const id = info.ino.toString();
+    let start = offset;
+    if (ino != null && id !== String(ino)) {
+      start = 0;
+      let ofd;
+      try {
+        ofd = openSync(`${path}.1`, "r");
+        const old = fstatSync(ofd, { bigint: true });
+        const oldId = old.ino.toString();
+        // The file last read is gone (a forced rotation): live.jsonl.1 is
+        // then newer than it and is read from its start.
+        if (oldId === String(ino) || (oldId !== id && !liveFileExists(String(ino), path))) {
+          if (oldId !== String(ino)) offset = 0;
+          ino = oldId;
+          let at = offset;
+          const end = Number(old.size);
+          while (at < end && events.length < limit) {
+            const used = readLiveLines(ofd, at, end, events, limit);
+            if (used === 0) break;
+            at += used;
+          }
+          if (at < end && events.length >= limit) return { events, offset: at, ino: String(ino), error: null };
+        }
+      } catch { /* no older file: nothing left to read from it */ } finally {
+        if (ofd != null) try { closeSync(ofd); } catch { /* closed */ }
+      }
+    }
+    const size = Number(info.size);
+    if (size < start) start = 0;
+    let at = start;
+    while (at < size && events.length < limit) {
+      const used = readLiveLines(fd, at, size, events, limit);
+      if (used === 0) break;
+      at += used;
+    }
+    return { events, offset: at, ino: id, error: null };
+  } catch (err) {
+    return { events, offset, ino, error: err };
+  } finally {
+    try { closeSync(fd); } catch { /* closed */ }
+  }
+}
+
+// Parses complete lines of fd[start, end), at most LIVE_READ_BYTES at a time
+// and until `events` holds `limit` items. Returns the bytes consumed: up to
+// and including the last newline byte used.
+function readLiveLines(fd, start, end, events, limit) {
+  const length = Math.min(end - start, LIVE_READ_BYTES);
+  const buf = Buffer.alloc(length);
+  let got = 0;
+  while (got < length) {
+    const n = readSync(fd, buf, got, length - got, start + got);
+    if (n === 0) break;
+    got += n;
+  }
   let consumed = 0;
-  while (newline >= 0) {
-    const line = rest.slice(0, newline).trim();
-    consumed += newline + 1;
-    rest = rest.slice(newline + 1);
-    newline = rest.indexOf("\n");
+  let newline = buf.indexOf(0x0a, 0);
+  while (newline >= 0 && newline < got && events.length < (limit || Infinity)) {
+    const line = buf.toString("utf8", consumed, newline).trim();
+    consumed = newline + 1;
+    newline = buf.indexOf(0x0a, consumed);
     if (!line) continue;
     try {
-      events.push(JSON.parse(line));
+      events.push(maskLiveEvent(JSON.parse(line)));
     } catch (err) {
-      events.push({ error: err, raw: line.slice(0, 80) });
+      events.push({ error: err, raw: maskText(line.slice(0, 80)) });
     }
   }
-  return { events, offset: offset + consumed, error: null };
+  if (consumed === 0 && got === LIVE_READ_BYTES) {
+    // One line longer than a whole read: skip it as a bad line.
+    events.push({ error: new Error("line too long"), raw: "" });
+    return got;
+  }
+  return consumed;
+}
+
+// Registers a reader of this home's journal: its position is written to
+// live.readers/<pid>.json, so writers do not rotate away a file it has not
+// finished. Starts at the end of the journal (created when missing), taken
+// under the journal lock so no rotation happens in between.
+function openLiveReader() {
+  const home = primaryHome();
+  const path = join(home, "live.jsonl");
+  const dir = join(home, LIVE_READERS_DIR);
+  const file = join(dir, `${process.pid}.json`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  let saved = null;
+  const save = (ino, offset) => {
+    if (ino == null) return;
+    const key = `${ino}:${offset}`;
+    if (key === saved) return;
+    try {
+      writeJsonAtomic(file, { pid: process.pid, ino: String(ino), offset });
+      saved = key;
+    } catch { /* writers then do not wait for this reader */ }
+  };
+  let lock = null;
+  try {
+    lock = takeJournalLock(home, SEEN_LOCK_STALE_MS);
+  } catch { /* read without registering under the lock */ }
+  let ino;
+  let offset = 0;
+  try {
+    appendFileSync(path, "", { mode: 0o600 });
+    const info = statSync(path, { bigint: true });
+    ino = info.ino.toString();
+    offset = Number(info.size);
+    save(ino, offset);
+  } catch {
+    offset = 0;
+  } finally {
+    if (lock) releaseSeenLock(lock);
+  }
+  const close = () => {
+    try { rmSync(file, { force: true }); } catch { /* gone */ }
+  };
+  process.once("exit", close);
+  return { path, ino, offset, save, close };
+}
+
+// True when `ino` is still one of the two journal files.
+function liveFileExists(ino, path) {
+  for (const name of [path, `${path}.1`]) {
+    try {
+      if (statSync(name, { bigint: true }).ino.toString() === ino) return true;
+    } catch { /* missing */ }
+  }
+  return false;
+}
+
+function isJournalGap(event) {
+  return Boolean(event) && event.kind === "journal_gap";
+}
+
+function journalGapText(event) {
+  const count = Number.isSafeInteger(event.lines_dropped) ? event.lines_dropped : "some";
+  return `${count} live line(s) were not written to the journal (${event.reason || "unknown"})`;
+}
+
+// VAN-581. Printed once to stderr when a `vantio run` records no calls.
+const ZERO_CALL_HINT =
+  "[ ∅ VANTIO ] 0 calls recorded. Only known AI hosts are recorded by default. " +
+  "To add hosts, set VANTIO_EXTRA_LLM_HOSTS=host1,host2.\n";
+
+function liveJournalOffset() {
+  try {
+    return statSync(liveJournalPath()).size;
+  } catch {
+    return 0;
+  }
+}
+
+// VAN-581. Calls the processes of one run recorded in-process: the run
+// record's calls that did not come from the process table, plus live journal
+// lines for this trace id written after `journalOffset`. The journal also
+// holds calls from child processes that do not own the run record. Returns
+// null when either file cannot be read, so the caller prints nothing.
+function inProcessCallCount(traceId, journalOffset) {
+  let count = 0;
+  const loaded = readJsonObject(runLogFile(traceId));
+  if (loaded.error && !loaded.missing) return null;
+  if (loaded.json && Array.isArray(loaded.json.calls)) {
+    count += loaded.json.calls.filter((call) => call && call.mediation !== "proc_socket").length;
+  }
+  const chunk = readLiveChunk(liveJournalPath(), journalOffset);
+  if (chunk.error) return null;
+  for (const event of chunk.events) {
+    if (event && event.trace_id === traceId) count += 1;
+  }
+  return count;
 }
 
 function watchLiveJournal(onEvent) {
-  const path = liveJournalPath();
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  let offset = 0;
-  try {
-    if (existsSync(path)) offset = statSync(path).size;
-  } catch {
-    offset = 0;
-  }
+  const reader = openLiveReader();
+  let { offset, ino } = reader;
   const timer = setInterval(() => {
-    const chunk = readLiveChunk(path, offset);
-    offset = chunk.offset;
-    if (chunk.error) {
-      onEvent({ error: chunk.error });
-      return;
+    for (let round = 0; round < 64; round += 1) {
+      const chunk = readLiveChunk(reader.path, offset, ino, LIVE_BUFFER_MAX);
+      offset = chunk.offset;
+      ino = chunk.ino;
+      reader.save(ino, offset);
+      if (chunk.error) {
+        onEvent({ error: chunk.error });
+        return;
+      }
+      for (const event of chunk.events) onEvent(event);
+      if (chunk.events.length < LIVE_BUFFER_MAX) return;
     }
-    for (const event of chunk.events) onEvent(event);
   }, 200);
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    reader.close();
+  };
 }
 
 async function stepFollowExport(state) {
   if (state.pending.length === 0) state.pending = state.buffer.drain(100);
   if (state.pending.length === 0) {
-    const chunk = readLiveChunk(state.path, state.offset);
+    // At most what the buffer holds, so reading never overflows it.
+    const chunk = readLiveChunk(state.path, state.offset, state.ino, LIVE_BUFFER_MAX);
     state.offset = chunk.offset;
+    state.ino = chunk.ino;
+    if (state.reader) state.reader.save(state.ino, state.offset);
     state.readError = chunk.error || null;
     if (!chunk.error) {
       for (const event of chunk.events) {
@@ -2387,6 +3374,16 @@ async function stepFollowExport(state) {
           state.badLine = true;
           continue;
         }
+        if (isJournalGap(event)) {
+          state.gaps.push(event);
+          continue;
+        }
+        // VAN-600: the same origin rule as a one-shot export. A live line
+        // with no origin (an older writer) is unknown.
+        const origin = event.origin === "real" || event.origin === "demo" ? event.origin : "unknown";
+        const filter = state.originFilter || {};
+        if (origin === "demo" && !filter.includeDemo) { state.skippedDemo = (state.skippedDemo || 0) + 1; continue; }
+        if (origin === "unknown" && !filter.includeUnknown) { state.skippedUnknown = (state.skippedUnknown || 0) + 1; continue; }
         state.dropped = state.buffer.push(liveToExportEvent(event));
       }
     }
@@ -2405,7 +3402,7 @@ async function stepFollowExport(state) {
   }
 }
 
-async function runFollowExport(sinks) {
+async function runFollowExport(sinks, originFilter) {
   const buffer = createFollowBuffer(LIVE_BUFFER_MAX);
   const resource = {
     hostname: osHostname(),
@@ -2413,16 +3410,13 @@ async function runFollowExport(sinks) {
     machineId: readMachineId(),
   };
   const token = sinks.webhook ? webhookToken() : "";
-  let offset = 0;
-  const path = liveJournalPath();
-  try {
-    if (existsSync(path)) offset = statSync(path).size;
-  } catch {
-    offset = 0;
-  }
+  const reader = openLiveReader();
   const state = {
-    path,
-    offset,
+    path: reader.path,
+    offset: reader.offset,
+    ino: reader.ino,
+    reader,
+    gaps: [],
     buffer,
     pending: [],
     attempt: 0,
@@ -2431,8 +3425,12 @@ async function runFollowExport(sinks) {
     readError: null,
     badLine: false,
     lastError: null,
+    originFilter: originFilter || {},
+    skippedDemo: 0,
+    skippedUnknown: 0,
   };
   let announced = 0;
+  let announcedSkips = 0;
   let stopped = false;
   const stop = () => { stopped = true; };
   process.on("SIGINT", stop);
@@ -2447,6 +3445,11 @@ async function runFollowExport(sinks) {
     if (state.badLine) {
       process.stderr.write("vantio export: skipped a live line that is not JSON\n");
       state.badLine = false;
+    }
+    for (const gap of state.gaps.splice(0)) process.stderr.write(`vantio export: ${journalGapText(gap)}\n`);
+    if (state.skippedDemo + state.skippedUnknown > announcedSkips) {
+      process.stderr.write(`vantio export: left out ${state.skippedDemo} demo event(s) and ${state.skippedUnknown} event(s) of unknown origin so far. Send them with --include-demo or --include-unknown.\n`);
+      announcedSkips = state.skippedDemo + state.skippedUnknown;
     }
     if (state.dropped > announced) {
       process.stderr.write(`vantio export: buffer full, dropped ${droppedDelta(announced, state.dropped)}\n`);
@@ -2463,6 +3466,12 @@ async function runFollowExport(sinks) {
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }
+  // Lines written before the stop are still sent, once.
+  for (let round = 0; round < 1000; round += 1) {
+    if (state.pending.length === 0 && await stepFollowExport(state) !== "sent") break;
+    if (state.pending.length) break;
+  }
+  for (const gap of state.gaps.splice(0)) process.stderr.write(`vantio export: ${journalGapText(gap)}\n`);
   if (state.pending.length) {
     try {
       await deliverExport(state.pending, state.deliverOptions);
@@ -2470,6 +3479,7 @@ async function runFollowExport(sinks) {
       fail("export", detailOf(err));
     }
   }
+  state.reader.close();
 }
 
 function droppedDelta(announced, dropped) {
@@ -2501,23 +3511,40 @@ module.exports = {
   formatJsonLines,
   formatLiveAlert,
   formatSyslogLines,
+  inProcessCallCount,
+  liveJournalOffset,
+  listMcpRecords,
+  isDemoRun,
+  isJournalGap,
+  journalGapText,
+  flushLiveJournal,
+  flushLiveAtExit,
+  liveJournalMaxBytes,
+  liveJournalStats,
   liveJournalPath,
   localClock,
   noteLiveCall,
+  normalizeMcpRecord,
   noteWrappedSocket,
   otlpPayloads,
   parseAllowlist,
   parseSyslogTarget,
+  primaryHome,
   programLabelFromArgv,
   publicExportEvent,
   procGapsForCoverage,
+  readLiveChunk,
   recordWrappedRun,
   RUN_RECORD_INTERVAL_DEFAULT_MS,
+  RUN_RECORD_MAX_CALLS_DEFAULT,
   describeRunState,
+  runRecordHeartbeatMs,
   runRecordIntervalMs,
+  runRecordMaxCalls,
   runStateOf,
   stepFollowExport,
   writeRunFileAtomic,
   validateWebhookToken,
   watchLiveJournal,
+  ZERO_CALL_HINT,
 };

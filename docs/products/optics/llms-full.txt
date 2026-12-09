@@ -16,7 +16,7 @@ Manual version 1. Audience: public. Contract: `unstable-pre-1.0`.
 
 This folder is the public manual for **Vantio Optics**: free, local-first observability for supported AI traffic. Optics records destination, process, size, and timing metadata. Prompts and completions are absent from Optics records.
 
-Enforcement is Phantom Engine. This manual does not document Phantom Engine installation or policy.
+Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap). This manual does not document Phantom Engine installation or policy.
 
 ## Version this manual is matched to
 
@@ -117,7 +117,7 @@ The following were executed locally on 2026-09-27 against `node packages/vantio-
 | `vantio status` with `VANTIO_TELEMETRY_DISABLED=1` | Posture `disabled`. Provider SDK rows `Unsupported` in an empty directory |
 | `vantio prove --list`, `search`, `tail -n 5`, `tail -n 0`, `diff` | Read the demo files |
 | `vantio tail --json --follow` | Exit 1 |
-| `vantio run --json node -e 'process.exit(0)'` | Stdout `opticsStatus` `SUCCESS`, `applicationStatus` `NOT_OBSERVED`, `schema_status` `unstable-pre-1.0` |
+| `vantio run --json node -e 'process.exit(0)'` | Stdout `schema` `vantio.optics.cli.v1`, `optics_status` `SUCCESS`, `application_status` `NOT_OBSERVED`, `schema_status` `unstable-pre-1.0` (source after 0.3.27; 0.3.27 printed `opticsStatus` and `applicationStatus`) |
 | `vantio run node` with no in-scope call | Wrote a run file with `calls` `[]`, `schema_version` 2, no `schema_status` |
 | `vantio run node` POST to `127.0.0.1` with `VANTIO_EXTRA_LLM_HOSTS` | Recorded `action` `OBSERVED`, path `/v1/chat/completions`, HTTP 201, provider `local`. The prompt, the query token, and the response body were absent from the file |
 | `vantio run python3` without the SDK | Stderr warning. The process still printed and exited |
@@ -213,7 +213,7 @@ vantio diff 0xabc 0xdef
 vantio prove --format=md --out=report.md
 ```
 
-`--json` on these commands adds `"schema_status": "unstable-pre-1.0"`. The shape may change. The Node run file itself does not carry `schema_status`.
+`--json` on these commands prints one document that starts with `"schema": "vantio.optics.cli.v1"` and `"schema_status": "unstable-pre-1.0"`. Keys are snake_case, and a call's destination is `host`. Stdout carries only that document: `vantio run --json` sends the program's own stdout to stderr. The Node run file itself does not carry `schema` or `schema_status`.
 
 Exit status 0 means the command finished, including an empty result. Exit status 1 means bad arguments or a file that could not be read or parsed.
 
@@ -240,13 +240,22 @@ The record keeps destination metadata. It does not keep prompts, completions, or
 
 If you describe the telemetry field `hosts`, say what it is: customer LLM endpoint hostnames (at most 50). The CLI ping sends the hostname of the first recorded call. The Python `shield()` ping sends an empty list because it is sent before any observation.
 
-CLI 0.3.24 through 0.3.27 does not send the ping unless `VANTIO_TELEMETRY=1`. Published Python 3.0.14 `shield()` sends it unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. Those are different gates. Do not collapse them.
+CLI 0.3.24 through 0.3.27 and published Python 3.1.x do not send the ping unless `VANTIO_TELEMETRY=1`. The older Python 3.0.14 pin's `shield()` sends it unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. Those are different gates. Do not collapse them.
 
 ## Local proof
 
-`vantio prove` reads a run log and writes a report. The report is the same evidence, rendered. It has no signature and no content hash. Default HTML is `vantio-proof-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
+`vantio prove` reads a run log and writes an Optics observation report. The command name stays `prove`. The report is the same evidence, rendered. It is unsigned: it has no signature and no content hash. Default HTML is `vantio-observation-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
 
-`vantio demo` creates a real file in `runs/` with no origin marker. Filter `optics-demo.invalid` when you want production calls only.
+Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
+
+- Origin: `demo`, `real`, or `unknown`. A file with no `origin` field reads as unknown, and is not counted as real traffic.
+- Scope: the runtimes and hooks attached, and whether `/proc` sampling was the only source.
+- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` (the run is still running, or the file does not say).
+- That the report is unsigned.
+
+A run with no recorded call says "No supported calls were recorded." in Node and Python. A path with no record was not observed. It was not blocked, and it is not shown to be safe.
+
+`vantio demo` writes a file in `runs/` with `origin` `"demo"`. `vantio export` leaves demo and unknown-origin files out unless you pass `--include-demo` or `--include-unknown`.
 
 ## Read-only MCP
 
@@ -301,7 +310,7 @@ There is no `https://vantio.ai/install.sh` installer. Node.js 18.3 or newer is r
 
 ## 2. See one local demo record
 
-`vantio demo` writes one stub call and does not use the network. The stub host is `optics-demo.invalid`. Later `discover`, `search`, `tail`, `diff`, and `prove` treat that file like any other run. The file has no separate origin marker.
+`vantio demo` writes one stub call and does not use the network. The stub host is `optics-demo.invalid`. Later `discover`, `search`, `tail`, `diff`, and `prove` list that file like any other run. In this source tree the file carries `origin` `"demo"`, `prove` says so, and `vantio export` leaves it out unless you pass `--include-demo`.
 
 ```bash
 # Example status: illustrative
@@ -320,6 +329,13 @@ vantio run --summary node agent.js
 ```
 
 `vantio run` attaches the interceptor for `node`, `npx`, `tsx`, and `ts-node`. A Node process started without `vantio run` is not attached.
+
+Only known AI hosts are recorded by default. To record calls to a local server, a gateway, or another host, list its host name in `VANTIO_EXTRA_LLM_HOSTS`. Separate several names with commas. The same variable applies to `vantio run python`.
+
+```bash
+# Example status: illustrative
+VANTIO_EXTRA_LLM_HOSTS=127.0.0.1 vantio run node agent.js
+```
 
 When the child exits, the CLI writes `~/.vantio/runs/<trace-id>.json`, including when no in-scope call happened. Commands that read logs use `~/.vantio/runs` from the home directory. They do not read `VANTIO_HOME`. If you set `VANTIO_HOME`, the writer and the reader can diverge. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
@@ -352,7 +368,7 @@ vantio diff 0xabc 0xdef
 
 `discover` looks back 24 hours unless you set `--since` to `7d` or `30d`. It lists this machine's run logs. It is not a fleet inventory.
 
-`prove` writes an HTML file in the current directory by default (`vantio-proof-<id>.html`). `--format=md` writes Markdown to stdout unless you set `--out`.
+`prove` writes an HTML file in the current directory by default (`vantio-observation-<id>.html`). `--format=md` writes Markdown to stdout unless you set `--out`.
 
 Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 
@@ -361,6 +377,8 @@ Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 A supported call shows action `OBSERVED` in a free Optics run. Display lines separate **Optics status** from **Application outcome**. Optics status `Successful` means the record exists. Application outcome comes from the HTTP status. See [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
 A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence is not protection. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
+
+In this source tree (not yet in a published release), a Node or Python run under `vantio run` that records 0 calls prints one line on stderr at exit. The line says 0 calls were recorded and names `VANTIO_EXTRA_LLM_HOSTS`. `--json` leaves it out.
 
 ## Next
 
@@ -486,7 +504,7 @@ Node runtimes are `node`, `npx`, `tsx`, and `ts-node` (and the `.exe` / `.cmd` f
 
 The CLI sets `VANTIO_TRACE_ID` to the parent's value, or to `0x` plus 16 hex characters. One id covers that `vantio run` process. There is no per-call span id.
 
-`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema_status` `unstable-pre-1.0`. A signal sets `opticsStatus` to `OPTICS_ERROR` on that stdout object. That field is not written inside the run file.
+`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. The child's own stdout goes to stderr, so stdout holds only that object. A signal sets `optics_status` to `OPTICS_ERROR` on that stdout object. That field is not written inside the run file.
 
 `--audit` sets `VANTIO_AUDIT_MODE=1` on the child. It is not a column in the local proof.
 
@@ -812,7 +830,16 @@ At exit (Node `process` exit, Python `atexit` / `uninstall`) the process seriali
 - Neither write takes a cross-process file lock. Two processes can replace the same path.
 - Any write exception is discarded. The agent exit continues. A full disk drops the file silently.
 
-Node writes on every exit hook, including zero calls. Python returns without writing when `calls` is empty or the trace id is missing.
+Node writes on every exit hook, including zero calls. Python returns without writing when the trace id is missing. In this source tree the Python process-wide wrap (`vantio run python`) also writes a record with zero calls; a short `shield()` block with no call still writes nothing.
+
+## Origin, scope and completeness (this source tree)
+
+| Field | Writers | Meaning |
+| --- | --- | --- |
+| `origin` | Node interceptor, Python SDK and `vantio run` write `"real"`. `vantio demo` writes `"demo"`. | A file with no `origin`, or any other value, reads as `unknown`. A file from `vantio demo` written before this field (program `vantio-demo`, only host `optics-demo.invalid`) reads as `demo`. Readers never read `unknown` as real traffic. |
+| `scope.runtimes`, `scope.hooks` | Node writes `["node"]` and its hook families. Python writes `["python"]` and its hook families. `vantio run` keeps them. | Hooks a writer installs. A library that is not installed is not hooked. Empty `runtimes` means no in-process hook wrote the file. |
+| `scope.proc_sampling` | `vantio run` sets it when it sampled `/proc` sockets. | With empty `runtimes`, `/proc` sampling was the only source. |
+| `truncated`, `calls_dropped`, `calls_deferred` | Writers write `truncated: false` when they left no call out. | `prove` reads `complete` only when the run is finished and `truncated` is `false`; `partial` when `truncated` is `true` or a dropped or deferred count is above 0; otherwise `unknown`. |
 
 ## Read
 
@@ -824,9 +851,11 @@ Node writes on every exit hook, including zero calls. Python returns without wri
 | `vantio_run_log` is not `"1"` | CLI `loadRunLog` exits 1. Listings skip it. |
 | `schema_version` differs | Readers do not check it. A future file with the same marker is accepted. |
 
+Roadmap (source only, not in a published release): run record schema v3 adds a JSON Schema file and a check in every reader. See [run-record-schema.md](../../run-record-schema.md).
+
 `vantio prove --from <file>` renders a JSON object from that path. It does not require `vantio_run_log` on that render path, and it does not copy the file into `runs/`.
 
-There is no import command. `vantio prove` writes HTML (default, file `vantio-proof-<id>.html` in the current directory), Markdown (`--format=md`), or `--json` with `schema_status` `unstable-pre-1.0`. This source tree's `vantio export` appends JSON lines, sends OTLP/HTTP JSON, or POSTs a webhook. Published npm CLI 0.3.24 does not include `vantio export`.
+There is no import command. `vantio prove` writes HTML (default, file `vantio-observation-<id>.html` in the current directory), Markdown (`--format=md`), or `--json` with `schema_status` `unstable-pre-1.0`. This source tree's `vantio export` appends JSON lines, sends OTLP/HTTP JSON, or POSTs a webhook. Published npm CLI 0.3.24 does not include `vantio export`.
 
 Search, tail, and diff behavior: [NODE-GUIDE.md](NODE-GUIDE.md).
 
@@ -956,17 +985,17 @@ JSON values are the tokens. Human words are labels. Unpublished Python 3.1.0 sou
 
 ## How the CLI derives display fields
 
-For each stored call, `displayCall` sets:
+For each stored call, the CLI sets these `--json` fields (`vantio.optics.cli.v1`):
 
-- `opticsStatus` = `SUCCESS` whenever the call object is being displayed. Optics status means "a record exists", not "the provider returned 200".
-- `applicationStatus` from the HTTP status only. The stored `ok` boolean is ignored.
+- `optics_status` = `SUCCESS` whenever the call object is being displayed, in every command and in `vantio export`. Optics status means "a record exists", not "the provider returned 200".
+- `application_status` from the HTTP status only. The stored `ok` boolean is ignored.
   - 200–399 → `SUCCESS`
   - 400–599 → `APPLICATION_ERROR`
   - missing or non-integer → `UNAVAILABLE`
 
 An empty call list rolls up to `NOT_OBSERVED` for both.
 
-If the calls in one run produce more than one application status, the rollup `applicationStatus` is `PARTIAL`. Optics status on that rollup stays `SUCCESS`.
+If the calls in one run produce more than one application status, the rollup `application_status` is `PARTIAL`. Optics status on that rollup stays `SUCCESS`.
 
 Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the client returns the response object (`requests`, `httpx`, `aiohttp` in the 3.0.14 source). urllib is different: a local check of the 3.0.14 wheel recorded HTTP 500 from `urlopen` with `ok` false and `error` `network_error`. Trust the HTTP status and the derived application token. The `error` string on that urllib file says `network_error` even though `status` is 500. Unpublished 3.1.0 source stores `ok` false for 400–599 and does not label that HTTP status as `network_error`. The CLI rule is the same either way: it does not read `ok`.
 
@@ -1036,6 +1065,26 @@ The content-type field keeps the media type before `;`.
 
 The query string is dropped. The path is not. A secret, token, or identifier placed in the path is stored with the call. Put secrets in headers or in bodies, which the free record does not keep, and treat path design as part of review.
 
+### Path masking
+
+Roadmap. This is source in this repository and is not in a published release. The published packages store the path as described above.
+
+Paths are masked by pattern; masking may miss some secrets. Do not treat a stored path as secret-free. Before a run record or `live.jsonl` is written, each path segment is checked. A segment that matches is replaced as a whole:
+
+| Placeholder | What it replaces |
+| --- | --- |
+| `{secret}` | A known key prefix (`sk-`, `sk-ant-`, `sk_live_`-style, `ghp_` and other `gh?_`, `github_pat_`, `xox?-`, `AKIA`, `ASIA`, `AIza`, `npm_`, `glpat-`, `hf_`) or a JSON Web Token |
+| `{email}` | An email address, plain or percent-encoded |
+| `{id}` | 24 or more hex characters, or a run of 24 or more base64 or base64url characters that mixes letters, digits and case the way random text does |
+
+For example, `/v1/keys/sk-…` is stored as `/v1/keys/{secret}` and `/users/jane@example.com` as `/users/{email}`. Normal paths such as `/v1/chat/completions`, `/v1/models/gpt-4o-mini` and `/repos/org/name`, model names, short IDs and UUIDs (`8-4-4-4-12`) stay readable. UUIDs are kept because they are usually resource IDs; a UUID used as a bearer secret is stored. Git commit SHAs (40 hex characters) are masked as `{id}`.
+
+The same rules apply to the host (`user:password@` is removed), to `error` and `error_class`, and to MCP `server_id` and `tool_name`. Node and Python use one rule set and one shared test case list.
+
+The long-ID rule is a heuristic. A short or low-variety random value can still be stored, and a segment such as `logo@2x.png` can be masked as `{email}`. Masking is on by default. `VANTIO_UNMASK=1` turns it off for local debugging, for paths, hosts, errors and MCP names alike, and prints one warning on stderr. Masking changes only the stored record. The request that is sent is not changed.
+
+Records written before masking, or by an older CLI or SDK, are masked again when they are read. That covers `prove`, `search`, `tail`, `diff`, `discover`, `coverage`, the optics MCP server, and every `vantio export` sink (OTLP, syslog, webhook, JSON lines). A stored path that cannot be handled safely (not starting with `/`, longer than 512 characters, or holding a space, control or non-ASCII character) is omitted from that output, not passed through. The file on disk is left as it is until the run record is rewritten.
+
 Exception text on the unpublished 3.1.0 transport classifier is reduced to a fixed phrase. That behavior is not the published 3.0.14 package. Do not assume 3.0.14 dropped every exception string until you inspect the file.
 
 ## Redaction
@@ -1051,7 +1100,7 @@ Free mode does not rewrite request bodies. A `redactions` count on a Node free-m
 | `~/.vantio/runs/<trace>.json` | Run log | File `0600`. Directory `0700` if that writer created it. |
 | `~/.vantio/telemetry-id` | Random telemetry id | `0600` when creation succeeds. |
 | `~/.vantio/config.json` | Leftover from older builds, if present | The current CLI does not read it for `run`. `vantio logout` deletes this file only. |
-| `./vantio-proof-<id>.html` | `vantio prove` HTML default | The HTML writer does not pass mode `0600`. |
+| `./vantio-observation-<id>.html` | `vantio prove` HTML default | The HTML writer does not pass mode `0600`. |
 
 Unix modes are subject to umask and are not reapplied when the directory already exists. Python chmod errors are ignored. Windows ACLs are not set by these writers. A `~/.vantio` directory created earlier by telemetry can be wider than `0700` while a newly created `runs` directory is `0700`.
 
@@ -1061,11 +1110,11 @@ Reviewers should treat `~/.vantio` as local operational data, readable by the us
 
 ## Demo files
 
-`vantio demo` writes a normal run file for host `optics-demo.invalid`. Discover, search, tail, diff, and prove include it. There is no origin field that excludes fixtures. A security review of "all production calls" must filter that hostname, or any other fixture you wrote by hand.
+`vantio demo` writes a normal run file for host `optics-demo.invalid`. In this source tree it carries `origin` `"demo"`, and the Node, Python and `vantio run` writers carry `origin` `"real"`. A file with no `origin` (an older file, or one you wrote by hand) reads as `origin: unknown`. Readers do not count it as real traffic, and `vantio export` leaves demo and unknown files out unless you pass `--include-demo` or `--include-unknown`. Discover, search, tail, diff, and prove still list every file. `origin` is a field in a local JSON file: anyone who can write the file can set it.
 
 ## Proof export
 
-`vantio prove` re-renders the run file as HTML, Markdown, or unstable JSON. It does not add a content hash, signature, or completeness manifest. `--from` reads a path you choose and renders a JSON object. That path does not have to carry `vantio_run_log`. Rendering a file does not copy it into `runs/` and does not prove Optics produced it.
+`vantio prove` re-renders the run file as an Optics observation report in HTML, Markdown, or unstable JSON. Each format states origin (demo, real, or unknown), scope (runtimes and hooks attached, and whether `/proc` sampling was the only source), completeness (complete, partial, or unknown), and that the report is unsigned. It does not add a content hash or signature. `--from` reads a path you choose and renders a JSON object. That path does not have to carry `vantio_run_log`. Rendering a file does not copy it into `runs/` and does not prove Optics produced it.
 
 The HTML table uses host, Optics status, application outcome, HTTP status, bytes, and time. It does not print a `machine` field. Current writers do not set `machine`. Older prose that expects `machine` in the report does not match CLI 0.3.24 HTML.
 
@@ -1075,7 +1124,7 @@ MCP `optics_prove` Markdown can include action, method, and path, and can print 
 
 The usage ping is a separate channel. Read [TELEMETRY.md](TELEMETRY.md) before you answer "does Optics phone home?"
 
-Short form: CLI 0.3.24 through 0.3.27 does not send unless `VANTIO_TELEMETRY=1`. Published Python 3.0.14 `shield()` does send unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. The field `hosts` on that ping lists customer LLM endpoint hostnames, not prompts.
+Short form: CLI 0.3.24 through 0.3.27 and published Python 3.1.x do not send unless `VANTIO_TELEMETRY=1`. Only the older Python 3.0.14 pin's `shield()` sends unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. The field `hosts` on that ping lists customer LLM endpoint hostnames, not prompts.
 
 ## Control plane
 
@@ -1246,7 +1295,7 @@ Durations use the wall clock (`Date.now` on Node, `time.time` on Python). A step
 
 CLI: the ping is off until `VANTIO_TELEMETRY=1`.
 
-Published Python `shield()`: the ping is on until `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
+Published Python 3.1.x `shield()`: the ping is off until `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. Only the older 3.0.14 pin sends unless one of those two is set.
 
 `vantio run python` without entering `shield()` does not send the Python ping. Details: [TELEMETRY.md](TELEMETRY.md).
 
@@ -1443,7 +1492,7 @@ Use this file before answering questions about Vantio Optics. The version-matche
 
 This git tree contains CLI **0.3.27** and Python **3.1.2**, the same versions the registries serve. Describe only commands in `vantio --help` for 0.3.27 as part of `npm install -g @vantio/cli`. Python 3.0.14 is an older pin, not the unpinned install.
 
-`contract_version` is `unstable-pre-1.0`. Command `--json` output carries `schema_status` `unstable-pre-1.0` and may change. There is no stable public schema.
+`contract_version` is `unstable-pre-1.0`. Command `--json` output starts with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. Keys are snake_case, and a call's destination is `host`. A change to the keys bumps `schema`. Run files on disk have their own keys.
 
 Read [VERSION-METADATA.json](VERSION-METADATA.json) and the page that matches the question. If this manual and an older README disagree, follow this manual for public claims and say which file you used.
 
@@ -1471,7 +1520,7 @@ Preserve these tokens when they are the product's status. Do not paraphrase them
 
 `UNKNOWN`, `UNAVAILABLE`, `PARTIAL`, `NOT_OBSERVED`, `OBSERVED`, `UNSUPPORTED`, `APPLICATION_ERROR`, `OPTICS_ERROR`, `SUCCESS`.
 
-`SUCCESS` on Optics status means a call record exists. It does not mean the provider succeeded. Provider outcome is `applicationStatus`, derived from the HTTP status.
+`SUCCESS` on Optics status means a call record exists. It does not mean the provider succeeded. Provider outcome is `application_status` in `--json` output, derived from the HTTP status.
 
 If a field is absent, say it is absent. Do not fill `machine`, span id, or evidence origin.
 
@@ -1479,7 +1528,7 @@ If a field is absent, say it is absent. Do not fill `machine`, span id, or evide
 
 CLI 0.3.24 through 0.3.27 sends a usage ping only when `VANTIO_TELEMETRY=1`, and stays silent when `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
 
-Published Python 3.0.14 is different. `shield()` sends the ping unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. `VANTIO_TELEMETRY=1` is not required on that published package. Unpublished 3.1.0 source uses the CLI opt-in rule. Do not tell a person on 3.0.14 that the ping is off by default.
+Published Python 3.0.14 is different. `shield()` sends the ping unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. `VANTIO_TELEMETRY=1` is not required on that older package. Published 3.1.x uses the CLI opt-in rule: off unless `VANTIO_TELEMETRY=1`. Do not tell a person on 3.0.14 that the ping is off by default.
 
 When you mention the payload field `hosts`, say it lists customer LLM endpoint hostnames (at most 50). On the CLI ping it is the hostname of the first recorded call. On the Python `shield()` ping it is empty because that ping is sent before observations.
 
@@ -1530,7 +1579,7 @@ Package changelogs live next to the packages (`packages/vantio-agent-sdk-py/CHAN
 
 `0.3.27` is the current public CLI. It fixes Python wrap installation with `vantio-agent-sdk` and records HTTP status for Node `http`/`https`/`http2` calls. `0.3.24` was the public CLI before 0.3.26. It is free, local, and account-free. `vantio login` is not part of the help surface. `vantio logout` only deletes a leftover `config.json`.
 
-Command `--json` output includes `schema_status` `unstable-pre-1.0`. That line means the JSON may change. It does not mean the Node run file contains `schema_status`. The Node run file does not.
+Command `--json` output includes `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. A key change bumps `schema` and is marked BREAKING in the changelog. `schema_status` means the JSON may still change before 1.0. It does not mean the Node run file contains `schema_status`. The Node run file does not.
 
 ## Manual changes
 

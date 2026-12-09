@@ -11,7 +11,9 @@ import {
   proveMarkdown,
   discoverLocal,
   UPGRADE_PATH,
+  runMachine,
   runsDir,
+  runOrigin,
 } from "./runs.js";
 
 // The handshake version comes from this package's own package.json (VAN-310).
@@ -40,12 +42,15 @@ export function createOpticsMcpServer() {
     },
     async ({ limit }) => {
       const n = limit ?? 20;
-      const runs = listRunLogs().slice(0, n).map(({ path, mtime_ms, ...rest }) => rest);
+      const all = listRunLogs();
+      const runs = all.slice(0, n).map(({ path, mtime_ms, ...rest }) => rest);
       return text({
         plane: "Observe",
         brand: "Vantio Optics",
         runs_dir: runsDir(),
         count: runs.length,
+        // Records left out because they do not match the run-record schema (VAN-593).
+        skipped_records: all.skipped_records || 0,
         runs,
         note: runs.length
           ? "Use optics_get_run or optics_prove with a trace_id."
@@ -73,11 +78,12 @@ export function createOpticsMcpServer() {
         vantio_run_log: log.vantio_run_log,
         trace_id: log.trace_id,
         pid: log.pid,
-        machine: log.machine,
+        machine: runMachine(log),
         started_at: log.started_at,
         generated_at: log.generated_at,
         duration_ms: log.duration_ms,
         cli_version: log.cli_version,
+        origin: runOrigin(log),
         summary: log.summary,
         calls: (log.calls || []).map((c) => ({
           hostname: c.hostname,
@@ -99,7 +105,7 @@ export function createOpticsMcpServer() {
 
   server.tool(
     "optics_prove",
-    "Generate a Markdown Sight Loop proof artifact for a local Optics run (auditor-ready; no prompts). Read-only export.",
+    "Write a Markdown Optics observation report for a local Optics run: origin (demo, real or unknown), scope, completeness. Unsigned; no prompts. Read-only.",
     {
       trace_id: z
         .string()
@@ -160,12 +166,12 @@ export function createOpticsMcpServer() {
         does: [
           "Intercept LLM/agent egress metadata (host, process, bytes, time, trace)",
           "Write local run logs for prove/discover",
-          "Export auditor-ready proofs with zero prompts/completions",
+          "Export a Markdown observation report of a local run, without prompts or completions",
         ],
         does_not: [
           "Capture prompts or completions (blind by design)",
-          "Block, redact, or cap spend (that is Vantio Phantom Engine)",
-          "Provide host protection / Rogue Reconciliation (that is Phantom Engine)",
+          "Block, redact, or cap spend (Optics observes only; Phantom Engine is in development (Roadmap))",
+          "Provide host protection / Rogue Reconciliation (Phantom Engine is in development (Roadmap))",
         ],
         fence: UPGRADE_PATH.fence,
         latest_run: latest

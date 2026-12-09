@@ -30,12 +30,13 @@
   "files": [
     "README.md",
     "bin",
+    "schemas",
     "server.json",
     "src"
   ],
   "scripts": {
     "start": "node bin/vantio-optics-mcp.js",
-    "lint": "node --check bin/vantio-optics-mcp.js && node --check src/runs.js && node --check src/server.js",
+    "lint": "node --check bin/vantio-optics-mcp.js && node --check src/runs.js && node --check src/server.js && node --check src/run-record.js && node --check src/optics-mask.cjs",
     "test": "node --test test/*.test.js"
   },
   "engines": {
