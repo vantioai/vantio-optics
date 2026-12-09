@@ -30,6 +30,7 @@ const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, withSc
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
 const { discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
+const { maskLiveEvent, maskMcpRecord, maskRunLog, maskStoredPath, maskText } = require("./optics-mask.cjs");
 
 const COVERAGE_SCHEMA = "vantio.optics.coverage.v1";
 const ALLOWLIST_SCHEMA = "vantio.optics.allowlist.v1";
@@ -270,9 +271,8 @@ function normalizeHost(value) {
 
 function stripPath(value) {
   if (typeof value !== "string" || !value.trim()) return null;
-  const path = value.split("#")[0].split("?")[0];
-  if (!path) return null;
-  return path.length > 512 ? path.slice(0, 512) : path;
+  // Masked by pattern; a path that cannot be handled safely is omitted (VAN-592).
+  return maskStoredPath(value) || null;
 }
 
 function cleanBytes(value) {
@@ -379,7 +379,8 @@ function readJsonObject(path) {
     return { error: err, missing: err && err.code === "ENOENT" };
   }
   try {
-    return { json: JSON.parse(text) };
+    // A run record from before VAN-592 is masked on read.
+    return { json: maskRunLog(JSON.parse(text)) };
   } catch (err) {
     return { error: err, corrupt: true };
   }
@@ -493,7 +494,7 @@ function listMcpRecords(roots) {
       } catch (err) {
         return { error: `could not read ${path}:${i + 1}: ${detailOf(err)}` };
       }
-      if (json && json.schema === "vantio.mcp_observation.v1") records.push(json);
+      if (json && json.schema === "vantio.mcp_observation.v1") records.push(maskMcpRecord(json));
     }
   }
   return { records };
@@ -2346,9 +2347,9 @@ function readLiveChunk(path, offset) {
     newline = rest.indexOf("\n");
     if (!line) continue;
     try {
-      events.push(JSON.parse(line));
+      events.push(maskLiveEvent(JSON.parse(line)));
     } catch (err) {
-      events.push({ error: err, raw: line.slice(0, 80) });
+      events.push({ error: err, raw: maskText(line.slice(0, 80)) });
     }
   }
   return { events, offset: offset + consumed, error: null };
