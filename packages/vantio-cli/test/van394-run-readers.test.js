@@ -93,8 +93,8 @@ function vantioRun(runtime, name, flag) {
 async function checkReaders(runtime, name) {
   const { known, noHost } = SCENARIOS[name];
   const rows = known + noHost;
-  // The Python wrapper stores no `bytes` on a call, so every byte total is 0.
-  const bytes = runtime === "node" ? known * 5 : 0;
+  // Both wrappers store the request body size as a CLI call's bytes (VAN-589).
+  const bytes = known * 5;
   const status = known ? "SUCCESS" : "NOT_OBSERVED";
   const noHostLine = `Calls with no known host: ${noHost} (not counted above)`;
   const listedLine = `Calls with no known host: ${noHost} (listed above, not counted in the summary)`;
@@ -221,7 +221,7 @@ function checkDiff(runtime, runs) {
   for (const run of Object.values(runs)) {
     cpSync(join(run.home, ".vantio", "runs", `${run.trace}.json`), join(home, ".vantio", "runs", `${run.trace}.json`));
   }
-  const bytes = runtime === "node" ? 5 : 0;
+  const bytes = 5;
   const diff = (a, b) => JSON.parse(vantio(home, ["diff", runs[a].trace, runs[b].trace, "--json"]).stdout);
   const knownToMixed = diff("known", "mixed");
   assert.equal(knownToMixed.delta_calls, 0, `${runtime}: the no-host call adds nothing to diff`);
