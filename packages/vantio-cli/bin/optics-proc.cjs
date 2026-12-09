@@ -234,8 +234,11 @@ function inTerminalForeground(statText) {
 }
 
 // Whether a SIGINT, SIGHUP or SIGQUIT that reached this process most likely
-// came from its terminal. Off Linux there is no /proc, so a terminal on any
-// standard stream counts as the terminal.
+// came from its terminal. On Linux: this process is in the foreground process
+// group of its controlling terminal. No controlling terminal (tpgid -1), a
+// background group, or an unreadable /proc gives false, so the signal is
+// passed on. Off Linux there is no /proc, so a terminal on any standard
+// stream counts as the terminal; with no terminal the answer is false.
 function signalFromTerminal(options) {
   const opts = options || {};
   const procRoot = opts.procRoot || (process.platform === "linux" ? "/proc" : null);
