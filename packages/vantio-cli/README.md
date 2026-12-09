@@ -90,13 +90,22 @@ Your code doesn't change. Your agent runs normally. Observed calls are recorded 
 
 ```bash
 vantio run --summary node agent.js   # print a run summary on exit
-vantio run --json node agent.js      # unstable JSON run record on stdout
+vantio run --json node agent.js      # one JSON document on stdout; the program's stdout goes to stderr
 vantio run --mcp-enforce node agent.js
 ```
 
 `vantio run` loads in-process MCP awareness for Node, and the same library for Python child-process stdio. The default is observe, and injection and rug-pull stay on log. `--mcp-enforce` withholds inside that process. `VANTIO_MCP_AWARENESS=off` does not load it. The path does not add a proxy process. Payload text is not stored. This is not Phantom Engine. Host attachment remains a later step.
 
-**`--json`** on `run`, `demo`, `status`, `discover`, `prove`, `search`, `tail`, `diff`, `coverage`, `destinations`, and `export` prints `"schema_status": "unstable-pre-1.0"`. That shape may change without notice. Field mapping to OpenTelemetry GenAI terms is documented in [docs/optics-otel-mapping.md](../../docs/optics-otel-mapping.md). `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary OTLP/gRPC over HTTP/2. Optics does not start a collector.
+**`--json`** on `run`, `demo`, `status`, `discover`, `prove`, `search`, `tail`, `diff`, `coverage`, `destinations`, and `export` prints one JSON document in the shape `vantio.optics.cli.v1`:
+
+- The document starts with `"schema": "vantio.optics.cli.v1"`, then `"schema_status": "unstable-pre-1.0"` and `"command"`. A change to a key name or meaning bumps `schema`.
+- Every key is snake_case: `optics_status`, `application_status`, `http_status`, `trace_id`, `duration_ms`.
+- `host` is the destination host of a call in every command. `system_hostname` is the machine the record came from. An MCP tool row names the tool in `tool` and has `host` null.
+- Status fields use only the tokens `vantio status --json` lists in `vocabulary`. A recorded call's `optics_status` is `SUCCESS`.
+- Stdout carries only that document. `vantio run --json` sends the program's own stdout to stderr, so `vantio run --json node agent.js | jq` parses.
+- `coverage`'s `allowlist` object repeats the allowlist file's own keys.
+
+Run files on disk keep their own keys, `hostname` included. The old-to-new key table is in [CHANGELOG.md](../../CHANGELOG.md). Field mapping to OpenTelemetry GenAI terms is documented in [docs/optics-otel-mapping.md](../../docs/optics-otel-mapping.md). `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary OTLP/gRPC over HTTP/2. Optics does not start a collector.
 
 **`--summary`** — prints a summary when the process exits:
 
@@ -212,7 +221,7 @@ vantio coverage --since=7d --allowlist=./allowlist.json
 - **Under authority** — the destination or MCP tool name is on the allowlist.
 - **Outside authority** — it was seen, and it is not on that list.
 
-The text view and `--json` are the same map. JSON uses `schema` `vantio.optics.coverage.v1` and `schema_status` `unstable-pre-1.0`. A curl or wget spawn recorded on a call is shown as that program, from the parent. On Linux, `vantio coverage` also reads `/proc` and the TCP socket tables. A live process outside the wrap is marked **not covered** when its command looks like an AI program and it has a connection, or when `/etc/hosts` names that socket as an in-scope AI host. The read does not change the process and does not query DNS. Browser paths and calls that never hit the interceptor stay named under **Not covered**.
+The text view and `--json` are the same map. JSON uses `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. A connection's destination is `host`; the machine is `system_hostname`. A curl or wget spawn recorded on a call is shown as that program, from the parent. On Linux, `vantio coverage` also reads `/proc` and the TCP socket tables. A live process outside the wrap is marked **not covered** when its command looks like an AI program and it has a connection, or when `/etc/hosts` names that socket as an in-scope AI host. The read does not change the process and does not query DNS. Browser paths and calls that never hit the interceptor stay named under **Not covered**.
 
 The command reads this system. A record that stored another hostname is listed under that name. It does not connect to other machines. `vantio coverage`, `vantio destinations`, and `vantio export` read `~/.vantio` and, when `VANTIO_HOME` is a different directory, that directory too. `vantio discover`, `search`, `tail`, `diff`, and `prove` still read only `~/.vantio`.
 
@@ -257,9 +266,9 @@ vantio export --webhook=https://collector.example/optics
 `vantio export` sends the recorded events. Use one or more of `--otlp`, `--jsonl`, `--syslog`, and `--webhook`.
 
 - `--otlp` is a base URL. The command POSTs OTLP/HTTP JSON to `/v1/traces`, `/v1/metrics`, and `/v1/logs`. The metric is a gauge, `vantio.optics.bytes`, summed for that batch. It is not a token count. The Optics trace id is attribute `vantio.trace_id`. The OTLP `traceId` is a 32-hex digest of that id, because an Optics trace id is not a W3C trace id.
-- `--jsonl` appends one JSON object per line. `-` writes to stdout.
+- `--jsonl` appends one JSON object per line, schema `vantio.optics.export.v2`, with the call's destination in `host`. `-` writes to stdout, and the `Exported …` line then goes to stderr.
 - `--syslog` appends RFC 5424 lines whose message is the same JSON. A file path, `-`, `udp://host:port`, or `tcp://host:port` are accepted.
-- `--webhook` POSTs `{"schema":"vantio.optics.export.v1","events":[...]}`.
+- `--webhook` POSTs `{"schema":"vantio.optics.export.v2","schema_status":"unstable-pre-1.0","events":[...]}`.
 
 Plaintext `http` and `grpc` are accepted only for loopback. Other hosts need `https` or `grpcs`. Optics does not start a collector. A one-shot export exits non-zero when a destination does not accept the batch and does not update the seen-destination file. An empty record set prints `No events.` and does not send.
 

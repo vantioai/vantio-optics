@@ -67,7 +67,7 @@ vantio diff 0xabc 0xdef
 vantio prove --format=md --out=report.md
 ```
 
-`--json` on these commands adds `"schema_status": "unstable-pre-1.0"`. The shape may change. The Node run file itself does not carry `schema_status`.
+`--json` on these commands prints one document that starts with `"schema": "vantio.optics.cli.v1"` and `"schema_status": "unstable-pre-1.0"`. Keys are snake_case, and a call's destination is `host`. Stdout carries only that document: `vantio run --json` sends the program's own stdout to stderr. The Node run file itself does not carry `schema` or `schema_status`.
 
 Exit status 0 means the command finished, including an empty result. Exit status 1 means bad arguments or a file that could not be read or parsed.
 

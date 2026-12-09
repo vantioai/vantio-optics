@@ -30,6 +30,7 @@ const {
   guessProvider,
 } = require("./llm-hosts.cjs");
 const {
+  CLI_SCHEMA,
   SCHEMA_STATUS,
   applicationStatusFromHttp,
   countedCalls,
@@ -300,12 +301,14 @@ function logFreeObservation(info) {
   const applicationStatus = applicationStatusFromHttp(httpStatus);
   const opticsStatus = "SUCCESS";
   if (process.env.VANTIO_JSON === "1") {
+    // VAN-588: the `vantio.optics.cli.v1` shape, one line per event on stderr.
     log(JSON.stringify({
+      schema: CLI_SCHEMA,
       schema_status: SCHEMA_STATUS,
       event: "observation",
-      opticsStatus,
-      applicationStatus,
-      httpStatus,
+      optics_status: opticsStatus,
+      application_status: applicationStatus,
+      http_status: httpStatus,
       host: info.host || null,
       provider: info.provider || null,
       method: info.method || null,
@@ -2340,10 +2343,11 @@ process.on("exit", () => {
   if (process.env.VANTIO_JSON === "1") {
     const rollup = rollupCalls(counted);
     process.stderr.write(JSON.stringify({
+      schema: CLI_SCHEMA,
       schema_status: SCHEMA_STATUS,
       event: "run_summary",
-      opticsStatus: rollup.opticsStatus,
-      applicationStatus: rollup.applicationStatus,
+      optics_status: rollup.opticsStatus,
+      application_status: rollup.applicationStatus,
       calls: counted.length,
       calls_without_host: noHost,
       hosts,

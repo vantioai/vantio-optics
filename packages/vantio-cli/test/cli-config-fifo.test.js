@@ -500,15 +500,15 @@ test("a run with only a no-host call reports NOT_OBSERVED with zero calls", { ti
   const event = runSummaryEvent(summaryText);
   assert.equal(event.calls, 0);
   assert.equal(event.calls_without_host, 1);
-  assert.equal(event.opticsStatus, "NOT_OBSERVED");
-  assert.equal(event.applicationStatus, "NOT_OBSERVED");
+  assert.equal(event.optics_status, "NOT_OBSERVED");
+  assert.equal(event.application_status, "NOT_OBSERVED");
 });
 
 test("a run with a known-host call still reports SUCCESS", { timeout: 20000 }, async () => {
   const { summaryText } = await runCurls("van394statusknown", [NO_HOST_ARGV, KNOWN_HOST_ARGV], { VANTIO_JSON: "1" });
   const event = runSummaryEvent(summaryText);
   assert.equal(event.calls, 1);
-  assert.equal(event.opticsStatus, "SUCCESS");
+  assert.equal(event.optics_status, "SUCCESS");
 });
 
 // 2, 3 and 5. The readers agree with the run summary.
@@ -572,7 +572,7 @@ test("vantio prove: the call log heading matches its rows and names the no-host 
 test("vantio prove: a no-host-only log is not reported as a successful observation", { timeout: 40000 }, () => {
   const cli = cliWithLogs([{ trace_id: "van394only", calls: [NO_HOST_CALL] }]);
   const json = JSON.parse(cli(["prove", "--run=van394only", "--json"]));
-  assert.equal(json.opticsStatus, "NOT_OBSERVED");
+  assert.equal(json.optics_status, "NOT_OBSERVED");
   assert.equal(json.summary.total_calls, 0);
   assert.equal(json.summary.total_bytes, 0);
   assert.equal(json.calls.length, 1, "the row is still listed");
@@ -584,7 +584,7 @@ test("vantio prove: a log with only known-host calls has no no-host line", { tim
   assert.match(md, /## Call log \(1 call\)\n/);
   assert.ok(!md.includes("no known host"), md);
   const json = JSON.parse(cli(["prove", "--run=van394known", "--json"]));
-  assert.equal(json.opticsStatus, "SUCCESS");
+  assert.equal(json.optics_status, "SUCCESS");
   assert.equal(json.summary.calls_without_host, 0);
 });
 
@@ -618,9 +618,9 @@ test("vantio coverage: a no-host call gets no destination row and its own count"
   const cli = cliWithLogs([{ trace_id: "van394cov", program: "agent.js", calls: [NO_HOST_CALL, KNOWN_HOST_CALL] }]);
   const json = JSON.parse(cli(["coverage", "--json"]));
   const rows = json.systems.flatMap((sys) => [...sys.under_authority, ...sys.outside_authority]);
-  const mine = rows.filter((r) => r.destination === "llm.example.test");
+  const mine = rows.filter((r) => r.host === "llm.example.test");
   assert.deepEqual(mine.map((r) => [r.calls, r.bytes]), [[1, 300]]);
-  assert.ok(!rows.some((r) => r.destination === "unknown"), JSON.stringify(rows));
+  assert.ok(!rows.some((r) => r.host === "unknown"), JSON.stringify(rows));
   assert.equal(json.counts.calls_without_host, 1);
   assert.equal(json.connections.filter((c) => c.trace_id === "van394cov").length, 2, "both connections are listed");
   assert.match(cli(["coverage"]), /\nCalls with no known host: 1 \(not counted above\)\n/);
@@ -679,20 +679,20 @@ test("vantio tail and search --json: the no-host row is listed, total_calls and 
   const only = JSON.parse(cli(["tail", "--run=van394tailonly", "--json", "--all"]));
   assert.equal(only.calls.length, 1);
   assert.equal(only.total_calls, 0);
-  assert.equal(only.opticsStatus, "NOT_OBSERVED");
+  assert.equal(only.optics_status, "NOT_OBSERVED");
   const mixed = JSON.parse(cli(["tail", "--run=van394mixed", "--json", "--all"]));
   assert.equal(mixed.calls.length, 2);
   assert.equal(mixed.total_calls, 1);
-  assert.equal(mixed.opticsStatus, "SUCCESS");
+  assert.equal(mixed.optics_status, "SUCCESS");
   const known = JSON.parse(cli(["tail", "--run=van394known", "--json", "--all"]));
   assert.equal(known.total_calls, 1);
-  assert.equal(known.opticsStatus, "SUCCESS");
+  assert.equal(known.optics_status, "SUCCESS");
   const searchOnly = JSON.parse(cli(["search", "--run=van394tailonly", "--json"]));
   assert.equal(searchOnly.calls.length, 1);
-  assert.equal(searchOnly.opticsStatus, "NOT_OBSERVED");
+  assert.equal(searchOnly.optics_status, "NOT_OBSERVED");
   const searchMixed = JSON.parse(cli(["search", "--run=van394mixed", "--json"]));
   assert.equal(searchMixed.calls.length, 2);
-  assert.equal(searchMixed.opticsStatus, "SUCCESS");
+  assert.equal(searchMixed.optics_status, "SUCCESS");
 });
 
 test("vantio export --jsonl: the no-host call is marked, a known call is not", { timeout: 40000 }, () => {
@@ -700,8 +700,8 @@ test("vantio export --jsonl: the no-host call is marked, a known call is not", {
   const events = cli(["export", "--jsonl=-"]).split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
     .filter((e) => e.kind === "observation");
   assert.equal(events.length, 2);
-  assert.deepEqual(events.filter((e) => e.no_host === true).map((e) => e.destination), ["unknown"]);
-  assert.ok(events.filter((e) => e.destination === "llm.example.test").every((e) => !("no_host" in e)));
+  assert.deepEqual(events.filter((e) => e.no_host === true).map((e) => e.host), ["unknown"]);
+  assert.ok(events.filter((e) => e.host === "llm.example.test").every((e) => !("no_host" in e)));
 });
 
 // ── Round 6 ──
@@ -717,7 +717,7 @@ test("a log from before option A: every reader gives the same total and shows no
   assert.match(cli(["prove", "--list"]), /^van394oldall +2 +/m);
   const tail = JSON.parse(cli(["tail", run, "--json", "--all"]));
   assert.equal(tail.total_calls, 2);
-  assert.equal(tail.opticsStatus, "SUCCESS");
+  assert.equal(tail.optics_status, "SUCCESS");
   assert.ok(!("calls_without_host" in tail));
   const discover = JSON.parse(cli(["discover", "--local", "--json"]));
   assert.deepEqual(discover.hosts.map((h) => [h.host, h.total]).sort(), [["llm.example.test", 1], ["unknown", 1]]);
@@ -740,7 +740,7 @@ test("a log from before option A: every reader gives the same total and shows no
     .filter((e) => e.kind === "observation");
   assert.equal(events.length, 2);
   assert.ok(events.every((e) => !("no_host" in e)));
-  assert.equal(JSON.parse(cli(["search", run, "--json"])).opticsStatus, "SUCCESS");
+  assert.equal(JSON.parse(cli(["search", run, "--json"])).optics_status, "SUCCESS");
 });
 
 test("a log from after option A, with the same calls: the readers count one call and show the no-host count", { timeout: 60000 }, () => {
@@ -760,11 +760,11 @@ test("vantio tail -n 1 on a mixed run: the status is the run's, not the shown ro
   const last = JSON.parse(reversed(["tail", "--run=van394rev", "--json", "-n", "1"]));
   assert.equal(last.shown, 1);
   assert.equal(last.total_calls, 1);
-  assert.equal(last.opticsStatus, "SUCCESS", "the shown row has no host, but the run has a counted call");
-  assert.equal(JSON.parse(reversed(["prove", "--run=van394rev", "--json"])).opticsStatus, "SUCCESS");
-  assert.equal(JSON.parse(reversed(["search", "--run=van394rev", "--json"])).opticsStatus, "SUCCESS");
+  assert.equal(last.optics_status, "SUCCESS", "the shown row has no host, but the run has a counted call");
+  assert.equal(JSON.parse(reversed(["prove", "--run=van394rev", "--json"])).optics_status, "SUCCESS");
+  assert.equal(JSON.parse(reversed(["search", "--run=van394rev", "--json"])).optics_status, "SUCCESS");
   const only = JSON.parse(cli(["tail", "--run=van394tailonly2", "--json", "-n", "1"]));
-  assert.equal(only.opticsStatus, "NOT_OBSERVED");
+  assert.equal(only.optics_status, "NOT_OBSERVED");
 });
 
 test("vantio tail: the text says what the JSON says for a no-host-only run", { timeout: 40000 }, () => {
