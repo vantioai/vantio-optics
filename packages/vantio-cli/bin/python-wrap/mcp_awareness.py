@@ -152,7 +152,8 @@ def _ask(line: bytes, server_id: str, original) -> dict:
 
 
 def _log(records: list) -> None:
-    root = os.environ.get("VANTIO_HOME") or str(Path.home() / ".vantio")
+    # Same rule as the run-log readers: a blank VANTIO_HOME is unset.
+    root = (os.environ.get("VANTIO_HOME") or "").strip() or str(Path.home() / ".vantio")
     path = Path(root) / "mcp-observations.jsonl"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

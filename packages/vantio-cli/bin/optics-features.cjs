@@ -218,7 +218,8 @@ function primaryHome() {
 function dataRoots(env) {
   const home = configHome();
   const roots = [home];
-  const extra = env && typeof env.VANTIO_HOME === "string" ? env.VANTIO_HOME : "";
+  const raw = env && typeof env.VANTIO_HOME === "string" ? env.VANTIO_HOME : "";
+  const extra = raw.trim();
   if (extra && extra !== home) roots.push(extra);
   return roots;
 }
@@ -2508,6 +2509,7 @@ module.exports = {
   otlpPayloads,
   parseAllowlist,
   parseSyslogTarget,
+  primaryHome,
   programLabelFromArgv,
   publicExportEvent,
   procGapsForCoverage,

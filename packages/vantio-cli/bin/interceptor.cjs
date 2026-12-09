@@ -2185,7 +2185,9 @@ function writeRunLogFile(running) {
   // Written at exit on every vantio run, regardless of call count, tier, or
   // SUMMARY flag. Non-fatal: a log write must never crash the agent.
   try {
-    const vantioHome = process.env.VANTIO_HOME || join(homedir(), ".vantio");
+    // Same rule as primaryHome() in optics-features.cjs, so prove, search,
+    // tail, diff, discover and status find the log this run writes.
+    const vantioHome = (process.env.VANTIO_HOME || "").trim() || join(homedir(), ".vantio");
     const runsDir = join(vantioHome, "runs");
     mkdirSync(runsDir, { recursive: true, mode: 0o700 });
     const providers = [...new Set(counted.map((x) => x.provider).filter(Boolean))];
