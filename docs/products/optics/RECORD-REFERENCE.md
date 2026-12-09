@@ -36,7 +36,8 @@ Node writes on every exit hook, including zero calls. Python returns without wri
 | `origin` | Node interceptor, Python SDK and `vantio run` write `"real"`. `vantio demo` writes `"demo"`. | A file with no `origin`, or any other value, reads as `unknown`. A file from `vantio demo` written before this field (program `vantio-demo`, only host `optics-demo.invalid`) reads as `demo`. Readers never read `unknown` as real traffic. |
 | `scope.runtimes`, `scope.hooks` | Node writes `["node"]` and its hook families. Python writes `["python"]` and its hook families. `vantio run` keeps them. | Hooks a writer installs. A library that is not installed is not hooked. Empty `runtimes` means no in-process hook wrote the file. |
 | `scope.proc_sampling` | `vantio run` sets it when it sampled `/proc` sockets. | With empty `runtimes`, `/proc` sampling was the only source. |
-| `truncated`, `calls_dropped`, `calls_deferred` | Writers write `truncated: false` when they left no call out. | `prove` reads `complete` only when the run is finished and `truncated` is `false`; `partial` when `truncated` is `true` or a dropped or deferred count is above 0; otherwise `unknown`. |
+| `exit_code`, `exit_signal` | `vantio run`, final record. | How the program ended. Every report shows it as Program exit, and `prove --json` has `exit_code` and `exit_signal`. |
+| `truncated`, `calls_dropped`, `calls_deferred` | Writers write `truncated: false` when they left no call out. | `prove` reads `partial` when `truncated` is `true` or a dropped or deferred count is above 0. It reads `complete` only when the run is finished, the program was not ended by a signal (`exit_signal`), the origin is `real` or `demo`, a runtime hook attached (not `/proc` sampling alone), and `truncated` is `false`. Otherwise `unknown`, with the reason. |
 
 ## Read
 

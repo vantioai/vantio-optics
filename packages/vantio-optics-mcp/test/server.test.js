@@ -95,3 +95,50 @@ test("optics_prove description and optics_explain do not say auditor-ready", asy
   assert.ok(!body.does.some((s) => /auditor-ready/i.test(s)), "does must not say auditor-ready");
   assert.ok(body.does.some((s) => /without prompts or completions/.test(s)), "does still says no prompts or completions");
 });
+
+// VAN-516 / VAN-611: optics_discover_local leaves demo runs out unless asked,
+// keeps unknown-origin runs and counts them, and makes no enforce claim.
+test("optics_discover_local applies the origin rule", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vantio-optics-mcp-origin-"));
+  mkdirSync(join(home, "runs"));
+  const put = (trace, host, extra) => writeFileSync(join(home, "runs", `${trace}.json`), JSON.stringify(Object.assign({
+    vantio_run_log: "1", trace_id: trace, program: "agent.js",
+    calls: [{ hostname: host, action: "OBSERVED", bytes: 1 }],
+  }, extra)));
+  put("0x611real", "api.openai.com", { origin: "real" });
+  put("0x611demo", "optics-demo.invalid", { origin: "demo", program: "vantio-demo" });
+  put("0x611old", "api.anthropic.com", {});
+  const before = process.env.VANTIO_HOME;
+  process.env.VANTIO_HOME = home;
+  try {
+    const body = await callTool(createOpticsMcpServer(), "optics_discover_local");
+    assert.deepEqual(body.hosts.map((h) => h.hostname).sort(), ["api.anthropic.com", "api.openai.com"]);
+    assert.equal(body.demo_runs_skipped, 1);
+    assert.equal(body.unknown_origin_runs, 1);
+    assert.doesNotMatch(body.note, /enforce/i);
+    // Negative: include_demo brings the demo run back.
+    const withDemo = await callTool(createOpticsMcpServer(), "optics_discover_local", { include_demo: true });
+    assert.ok(withDemo.hosts.some((h) => h.hostname === "optics-demo.invalid"));
+    assert.equal(withDemo.demo_runs_skipped, 0);
+  } finally {
+    if (before === undefined) delete process.env.VANTIO_HOME;
+    else process.env.VANTIO_HOME = before;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// VAN-601 / VAN-611: no prices and no present-tense enforce claim in any tool output.
+test("optics_upgrade_path and optics_explain carry no price and no enforce claim", async () => {
+  const server = createOpticsMcpServer();
+  const texts = [
+    JSON.stringify(await callTool(server, "optics_upgrade_path")),
+    JSON.stringify(await callTool(server, "optics_explain")),
+    JSON.stringify(await callTool(server, "optics_list_runs")),
+    getRegisteredTool(server, "optics_upgrade_path").description,
+  ];
+  for (const t of texts) {
+    assert.doesNotMatch(t, /\$\s?\d|\/month|\/mo\b|per node/i, t.slice(0, 200));
+    assert.doesNotMatch(t, /Observe,? Enforce|Enforcement (requires|is provided)|enforce status|Governance \+ proof|Sight Loop/i, t.slice(0, 200));
+  }
+  assert.match(texts[0], /Phantom Engine is in development \(Roadmap\)/);
+});

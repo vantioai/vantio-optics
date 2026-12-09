@@ -55,7 +55,7 @@ export function createOpticsMcpServer() {
         note: runs.length
           ? "Use optics_get_run or optics_prove with a trace_id."
           : "No runs yet. Instrument an agent: vantio run <command>",
-        upgrade: "Enforcement requires Vantio Phantom Engine — see optics_upgrade_path.",
+        upgrade: "Optics observes only. Phantom Engine is in development (Roadmap) — see optics_upgrade_path.",
       });
     },
   );
@@ -130,18 +130,24 @@ export function createOpticsMcpServer() {
         .max(90)
         .optional()
         .describe("Lookback window in days (default 7)"),
+      include_demo: z
+        .boolean()
+        .optional()
+        .describe("If true, also count runs written by vantio demo (left out by default)"),
     },
-    async ({ since_days }) => {
+    async ({ since_days, include_demo }) => {
       const days = since_days ?? 7;
-      const hosts = discoverLocal(days * 24 * 60 * 60 * 1000);
+      const hosts = discoverLocal(days * 24 * 60 * 60 * 1000, undefined, { includeDemo: include_demo === true });
       return text({
         plane: "Observe",
         brand: "Vantio Optics",
         since_days: days,
         host_count: hosts.length,
         calls_without_host: hosts.calls_without_host || 0,
+        demo_runs_skipped: hosts.demo_runs_skipped || 0,
+        unknown_origin_runs: hosts.unknown_origin_runs || 0,
         hosts,
-        note: "Fleet-wide Shadow AI Discover with enforce status requires Vantio Phantom Engine.",
+        note: "Hosts seen in local Optics run records on this machine. Demo runs are left out unless include_demo is true. Runs of unknown origin are included and counted in unknown_origin_runs. Phantom Engine is in development (Roadmap).",
         upgrade: UPGRADE_PATH.next[0],
       });
     },
@@ -149,7 +155,7 @@ export function createOpticsMcpServer() {
 
   server.tool(
     "optics_explain",
-    "Explain Vantio Optics (Observe / Sight Loop), privacy boundary, and what this MCP will never do. Optionally attach a short summary of the latest run.",
+    "Explain Vantio Optics (Observe), privacy boundary, and what this MCP will never do. Optionally attach a short summary of the latest run.",
     {
       include_latest_run: z
         .boolean()
@@ -162,7 +168,6 @@ export function createOpticsMcpServer() {
         brand: "Vantio Optics",
         company: "Vantio AI, Inc.",
         plane: "Observe",
-        workflow: "Sight Loop",
         does: [
           "Intercept LLM/agent egress metadata (host, process, bytes, time, trace)",
           "Write local run logs for prove/discover",
@@ -171,7 +176,7 @@ export function createOpticsMcpServer() {
         does_not: [
           "Capture prompts or completions (blind by design)",
           "Block, redact, or cap spend (Optics observes only; Phantom Engine is in development (Roadmap))",
-          "Provide host protection / Rogue Reconciliation (Phantom Engine is in development (Roadmap))",
+          "Protect hosts (Optics observes only; Phantom Engine is in development (Roadmap))",
         ],
         fence: UPGRADE_PATH.fence,
         latest_run: latest
@@ -184,7 +189,6 @@ export function createOpticsMcpServer() {
           : null,
         docs: {
           optics: "https://vantio.ai/optics",
-          pricing: "https://vantio.ai/pricing",
         },
       });
     },
@@ -192,7 +196,7 @@ export function createOpticsMcpServer() {
 
   server.tool(
     "optics_upgrade_path",
-    "Return the Vantio ladder from Optics (this MCP) → Phantom Engine (Observe, Enforce, and Control) → Vantio Enterprise (governance). Use when the user needs policy or host protection.",
+    "Return the Vantio product ladder: Optics (this MCP, observe only) → Phantom Engine (in development, Roadmap) → Vantio Enterprise (contact Vantio). No prices.",
     {},
     async () => text(UPGRADE_PATH),
   );

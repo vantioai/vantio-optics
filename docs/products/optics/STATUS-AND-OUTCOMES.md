@@ -38,7 +38,7 @@ Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the cl
 | --- | --- |
 | Run file `action` | `OBSERVED` for free Optics. The file is not rewritten into the display tokens. |
 | `vantio tail`, `search`, `prove`, `demo` | Optics status and application outcome columns or JSON fields. |
-| `vantio run --json` | CLI stdout object: `opticsStatus` is `SUCCESS`, or `OPTICS_ERROR` on a signal. `applicationStatus` on that object is `NOT_OBSERVED` because the CLI parent does not copy provider outcomes into it. Read the run file for call outcomes. |
+| `vantio run --json` | CLI stdout object: `optics_status` is `SUCCESS` only when the record is complete, `PARTIAL` when it is not (for example `/proc` sampling only, or calls left out), and `OPTICS_ERROR` when the program was ended by a signal. `application_status` rolls up the recorded calls, and is `NOT_OBSERVED` when none was recorded. `scope`, `completeness` and `completeness_reason` say what Optics could see. |
 | `vantio status` | Install, telemetry posture, data directory, run scan, and provider-SDK resolve. `--json` includes `schema_status` `unstable-pre-1.0` and the vocabulary list. |
 | `vantio demo` | One stub HTTP 200. Optics status Successful. Application outcome Successful. Duration 0. No network. |
 

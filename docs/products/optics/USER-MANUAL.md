@@ -104,12 +104,13 @@ Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
 
 - Origin: `demo`, `real`, or `unknown`. A file with no `origin` field reads as unknown, and is not counted as real traffic.
 - Scope: the runtimes and hooks attached, and whether `/proc` sampling was the only source.
-- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` (the run is still running, or the file does not say).
+- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` with the reason (the run is still running, the program was ended by a signal, the origin is unknown, `/proc` sampling was the only source, or the file does not say).
+- Program exit: the exit code, or the signal that ended the program.
 - That the report is unsigned.
 
 A run with no recorded call says "No supported calls were recorded." in Node and Python. A path with no record was not observed. It was not blocked, and it is not shown to be safe.
 
-`vantio demo` writes a file in `runs/` with `origin` `"demo"`. `vantio export` leaves demo and unknown-origin files out unless you pass `--include-demo` or `--include-unknown`.
+`vantio demo` writes a file in `runs/` with `origin` `"demo"`. `vantio export` leaves demo and unknown-origin files out unless you pass `--include-demo` or `--include-unknown`. `discover`, `coverage` and `destinations` leave demo files out unless you pass `--include-demo`; `discover` counts unknown-origin files apart.
 
 ## Read-only MCP
 

@@ -54,6 +54,15 @@ The package changelog in this tree records 3.1.1 as a publication of the 3.1.0 b
 
 As of 2026-11-19 the two versions below are also on the registries. The notes under them describe this tree.
 
+### Unreleased: reports never read complete when Optics could not see the whole run (VAN-611, source only)
+
+- Completeness is `unknown`, with the reason, when the program was ended by a signal, the record's origin is unknown, or `/proc` sampling was the only source. Every report format and the MCP `optics_prove` add a Program exit row; `prove --json` adds `exit_code` and `exit_signal`.
+- `vantio run --json` adds `scope` (for example `/proc sampling only`) and `completeness_reason`. `optics_status` is `SUCCESS` only for a complete record, `PARTIAL` otherwise, and `OPTICS_ERROR` on a signal as before.
+- `vantio discover` and MCP `optics_discover_local` leave `vantio demo` runs out unless `--include-demo` (`include_demo`) is given, and count unknown-origin runs apart (`demo_runs_skipped`, `unknown_origin_runs`).
+- `vantio coverage` lists each process ID once per run.
+- Run record schema v3 minor 1 documents `origin`, `scope`, `truncated`, `calls_limit`, `calls_dropped`, `calls_deferred` and `journal_lines_dropped`.
+- Optics output has no prices. Phantom Engine wording is "in development (Roadmap)"; observation reports are not called proofs.
+
 ### Path masking (VAN-592, source only)
 
 Not in a published release. `packages/vantio-cli` and `packages/vantio-agent-sdk-py` mask secret-looking path segments before a run record or `live.jsonl` is written: known key prefixes and JSON Web Tokens become `{secret}`, emails become `{email}`, and long random IDs become `{id}`. Hosts lose `user:password@`. MCP server and tool names pass the same rules. On by default. `VANTIO_UNMASK=1` turns it off for local debugging and prints one warning on stderr. Paths are masked by pattern and masking may miss some secrets. Records written before this change are masked again when the CLI, the optics MCP server or an export reads them, and a stored path that cannot be handled safely (oversized, binary or not a path) is omitted. The request that is sent is not changed. Rules and limits: `docs/products/optics/PRIVACY-AND-SECURITY.md`, "Path masking".

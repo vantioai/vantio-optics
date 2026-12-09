@@ -11,7 +11,12 @@
 // scope        which runtimes and hooks wrote the record, and whether /proc
 //              socket sampling was the only source.
 // completeness complete | partial | unknown. Partial when the writer says it
-//              truncated, dropped or deferred calls.
+//              truncated, dropped or deferred calls. Unknown while the run
+//              is not finished, when the program was ended by a signal (a
+//              hook cannot write calls made after its last write), when the
+//              origin is unknown, when /proc sampling was the only source,
+//              or when the record does not say (VAN-600, VAN-611). Complete
+//              only when none of these hold.
 
 const REPORT_TITLE = "Optics observation report";
 const UNSIGNED_NOTE = "Unsigned. This report re-renders a local run file. It carries no signature or content hash, and it does not prove which program wrote the file.";
@@ -63,6 +68,17 @@ function count(value) {
   return Number.isInteger(value) && value > 0 ? value : 0;
 }
 
+// The signal that ended the program, as `vantio run` wrote it. Null when the
+// program exited on its own or the record does not say.
+function exitSignal(log) {
+  return log && typeof log.exit_signal === "string" && log.exit_signal ? log.exit_signal : null;
+}
+
+function reportExit(log) {
+  const code = log && Number.isInteger(log.exit_code) ? log.exit_code : null;
+  return { code, signal: exitSignal(log) };
+}
+
 function reportCompleteness(log, nowMs, runStateOf) {
   const src = log && typeof log === "object" ? log : {};
   const dropped = count(src.calls_dropped);
@@ -70,11 +86,16 @@ function reportCompleteness(log, nowMs, runStateOf) {
   const truncated = src.truncated === true;
   const counts = { truncated, calls_dropped: dropped, calls_deferred: deferred };
   if (truncated || dropped > 0 || deferred > 0) return Object.assign({ state: "partial" }, counts);
+  const unknown = (reason) => Object.assign({ state: "unknown", reason }, counts);
   const state = runStateOf ? runStateOf(src, nowMs).state : (src.run_state == null ? "finished" : "running");
-  if (state !== "finished") return Object.assign({ state: "unknown", reason: `run ${state}` }, counts);
-  if (typeof src.truncated !== "boolean") {
-    return Object.assign({ state: "unknown", reason: "the record does not say whether calls were left out" }, counts);
+  if (state !== "finished") return unknown(`run ${state}`);
+  const signal = exitSignal(src);
+  if (signal) return unknown(`the program was ended by ${signal}; calls made after the hook's last write are not in the record`);
+  if (runOrigin(src) === "unknown") return unknown("the record does not say where it came from");
+  if (reportScope(src).proc_sampling_only === true) {
+    return unknown("/proc sampling only; no runtime hook attached, so calls between samples are not seen");
   }
+  if (typeof src.truncated !== "boolean") return unknown("the record does not say whether calls were left out");
   return Object.assign({ state: "complete" }, counts);
 }
 
@@ -94,6 +115,21 @@ function completenessText(c) {
   return "complete (the writer says no recorded call was left out)";
 }
 
+// One line for run --json: "/proc sampling only", "hooks: node + /proc
+// sampling", "hooks: python", or "unknown" when the record does not say.
+function scopeLabel(scope) {
+  if (!scope || scope.runtimes == null) return "unknown";
+  if (scope.proc_sampling_only === true) return "/proc sampling only";
+  if (scope.runtimes.length === 0) return "no hook attached";
+  return `hooks: ${scope.runtimes.join(", ")}${scope.proc_sampling ? " + /proc sampling" : ""}`;
+}
+
+function exitText(exit) {
+  if (exit.signal) return `ended by ${exit.signal}`;
+  if (exit.code != null) return `exit code ${exit.code}`;
+  return "unknown";
+}
+
 function originText(origin) {
   if (origin === "demo") return "demo (written by vantio demo, not real traffic)";
   if (origin === "real") return "real (written by an Optics hook during vantio run or shield())";
@@ -105,7 +141,8 @@ function describeRecord(log, nowMs, runStateOf) {
   const origin = runOrigin(log);
   const scope = reportScope(log);
   const completeness = reportCompleteness(log, nowMs, runStateOf);
-  return { title: REPORT_TITLE, origin, scope, completeness, signed: false, unsigned_note: UNSIGNED_NOTE };
+  const exit = reportExit(log);
+  return { title: REPORT_TITLE, origin, scope, completeness, exit, signed: false, unsigned_note: UNSIGNED_NOTE };
 }
 
 function describeLines(info) {
@@ -117,6 +154,7 @@ function describeLines(info) {
     ["/proc sampling", s.proc],
     ["/proc sampling was the only source", s.only],
     ["Completeness", completenessText(info.completeness)],
+    ["Program exit", exitText(info.exit)],
     ["Signature", "unsigned"],
   ];
 }
@@ -150,7 +188,9 @@ module.exports = {
   describeRecord,
   isDemoRun,
   reportCompleteness,
+  reportExit,
   reportScope,
   runOrigin,
+  scopeLabel,
   splitByOrigin,
 };

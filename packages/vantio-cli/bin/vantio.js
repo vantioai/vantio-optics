@@ -57,6 +57,8 @@ const {
   ZERO_CALLS_TEXT,
   describeLines,
   describeRecord,
+  runOrigin,
+  scopeLabel,
 } = require("./optics-origin.cjs");
 const { runtimeOfName, scriptRuntime } = require("./run-shebang.cjs");
 
@@ -123,12 +125,17 @@ with \`vantio run\` (Node) or \`vantio run python\` after
 Calls are grouped by target host. The action label recorded for a local
 Optics run is OBSERVED.
 
+Runs written by \`vantio demo\` are left out unless --include-demo is given,
+and stderr names how many were left out. Runs of unknown origin (written
+before records said where they came from) are included and counted apart.
+
 Usage:
   vantio discover [options]
 
 Options:
   --since=<period>    Look back 24h, 7d, or 30d  (default: 24h)
   --host=<hostname>   Filter to a specific target host
+  --include-demo      Also count runs written by vantio demo
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   --local             Same local history (accepted; this command is always local)
   -h, --help          Show this help
@@ -534,16 +541,22 @@ function runCommand(rest) {
     }
     const rollup = rollupCalls(counted);
     const record = finalLog ? describeRecord(finalLog, Date.now(), runStateOf) : null;
+    const completeness = record ? record.completeness : { state: "unknown", reason: "no run record was written" };
+    // VAN-611: SUCCESS only when the record is complete. A record Optics
+    // could only partly see (no hook attached, calls left out) is PARTIAL.
+    const opticsStatus = signal ? "OPTICS_ERROR" : completeness.state === "complete" ? "SUCCESS" : "PARTIAL";
     process.stdout.write(JSON.stringify(withSchema({
       command: "run",
       trace_id: runTraceId,
       exit_code: exitCode,
       signal: signal || null,
-      optics_status: signal ? "OPTICS_ERROR" : "SUCCESS",
+      optics_status: opticsStatus,
       application_status: rollup.applicationStatus,
       calls_recorded: counted.length,
       origin: record ? record.origin : "unknown",
-      completeness: record ? record.completeness.state : "unknown",
+      scope: record ? scopeLabel(record.scope) : "unknown",
+      completeness: completeness.state,
+      ...(completeness.reason ? { completeness_reason: completeness.reason } : {}),
       ...(counted.length === 0 ? { note: ZERO_CALLS_TEXT } : {}),
     })) + "\n");
   }
@@ -779,7 +792,7 @@ function parseSincePeriod(since) {
   return 24 * 60 * 60 * 1000; // "24h" default
 }
 
-// Escape HTML entities — used in the HTML proof report generator.
+// Escape HTML entities — used in the HTML observation report generator.
 function escHtml(s) {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -965,6 +978,9 @@ function proofJson(log) {
     origin: record.origin,
     scope: record.scope,
     completeness: record.completeness,
+    // VAN-611: how the program ended, as `vantio run` wrote it.
+    exit_code: record.exit.code,
+    exit_signal: record.exit.signal,
     signed: false,
     unsigned_note: record.unsigned_note,
     trace_id: log.trace_id || null,
@@ -1321,7 +1337,7 @@ async function proveCommand(args) {
     try {
       writeFileSync(outPath, report, "utf8");
     } catch (err) {
-      const detail = err && err.message ? String(err.message).split("\n")[0] : "could not write the proof";
+      const detail = err && err.message ? String(err.message).split("\n")[0] : "could not write the report";
       process.stderr.write(`vantio prove: could not write ${outPath}: ${detail}\n`);
       process.exit(1);
     }
@@ -1342,7 +1358,7 @@ async function proveCommand(args) {
 // discover reads runsDir() only. It does not contact the
 // network and it does not read stored account config or environment secrets.
 
-function discoverLocalCommand(since, hostFilter, asJson) {
+function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
   const cutoff = Date.now() - parseSincePeriod(since);
 
   let files = [];
@@ -1356,6 +1372,10 @@ function discoverLocalCommand(since, hostFilter, asJson) {
   let runningRuns = 0;
   let unfinishedRuns = 0;
   let skippedRecords = 0;
+  // VAN-516 / VAN-611: the origin rule. Demo runs stay out of the history
+  // unless asked; runs of unknown origin are kept and counted apart.
+  let demoRunsSkipped = 0;
+  let unknownOriginRuns = 0;
   const hostNeedle = hostFilter ? String(hostFilter).toLowerCase() : "";
   for (const f of files) {
     const filePath = join(runsDir(), f);
@@ -1372,6 +1392,12 @@ function discoverLocalCommand(since, hostFilter, asJson) {
         continue;
       }
       if (log?.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
+      const origin = runOrigin(log);
+      if (origin === "demo" && !includeDemo) {
+        demoRunsSkipped++;
+        continue;
+      }
+      if (origin === "unknown") unknownOriginRuns++;
       scannedRuns++;
       const state = runStateName(log);
       if (state === "running") runningRuns++;
@@ -1405,6 +1431,8 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       running_runs: runningRuns,
       unfinished_runs: unfinishedRuns,
       skipped_records: skippedRecords,
+      demo_runs_skipped: demoRunsSkipped,
+      unknown_origin_runs: unknownOriginRuns,
       optics_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
       application_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
       // With --host the list is one host's rows, so this count is left out.
@@ -1419,8 +1447,15 @@ function discoverLocalCommand(since, hostFilter, asJson) {
     return;
   }
 
+  if (demoRunsSkipped > 0) {
+    process.stderr.write(`vantio discover: left out ${demoRunsSkipped} demo run(s) from vantio demo. Show them with --include-demo.\n`);
+  }
   process.stdout.write(`\nVantio Optics — local run history (last ${since})\n`);
   process.stdout.write(`  Scanned ${scannedRuns} run log(s) from ${runsDirLabel()}\n`);
+  if (unknownOriginRuns) {
+    process.stdout.write(`  ${unknownOriginRuns} run(s) of unknown origin (written before records said where they came from) are included.\n`);
+  }
+  if (includeDemo && scannedRuns) process.stdout.write("  Demo runs from vantio demo are included (--include-demo); their calls are not real traffic.\n");
   if (runningRuns) process.stdout.write(`  ${runningRuns} run(s) still running. Their calls so far are included.\n`);
   if (unfinishedRuns) {
     process.stdout.write(`  ${unfinishedRuns} run(s) unfinished: no update for a while, so the program may have crashed or been killed. Their last update is included.\n`);
@@ -1470,6 +1505,7 @@ async function discoverCommand(args) {
       host:  { type: "string" },
       json:  { type: "boolean", default: false },
       local: { type: "boolean", default: false },
+      "include-demo": { type: "boolean", default: false },
       help:  { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1486,7 +1522,7 @@ async function discoverCommand(args) {
     process.exit(1);
   }
 
-  discoverLocalCommand(values.since, values.host, values.json);
+  discoverLocalCommand(values.since, values.host, values.json, values["include-demo"]);
 }
 
 // ── inspect helpers (search / tail / diff) ───────────────────────────────────────────────────

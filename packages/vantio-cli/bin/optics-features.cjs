@@ -102,7 +102,8 @@ const NOT_COVERED = Object.freeze([
 const COVERAGE_HELP = `\
 vantio coverage — processes and connections recorded on this system
 
-Prints every AI process and connection in the local Optics records, and
+Prints the processes and connections in the local Optics records (supported
+calls only: what an Optics hook or /proc sampling recorded), and
 whether each path is on the allowlist a person wrote. Paths on that list
 are under authority. Paths that were seen and are not on the list are
 outside authority. On Linux, the local process table and sockets are read
@@ -735,7 +736,7 @@ function buildCoverage(input) {
   const observations = input.observations || [];
   const systems = new Map();
   const processes = [];
-  const processKeys = new Set();
+  const processKeys = new Map();
 
   function systemBucket(name, recorded) {
     const key = name || localHost;
@@ -753,13 +754,25 @@ function buildCoverage(input) {
     return systems.get(key);
   }
 
-  function addProcess(bucket, row) {
-    const base = [bucket.hostname, row.program, row.pid == null ? "" : row.pid, row.trace_id || ""].join("\n");
-    const key = row.pid == null ? `${base}\n${row.parent_program || ""}` : base;
-    if (processKeys.has(key)) return;
-    processKeys.add(key);
+  function addProcess(bucket, row, fromCall = false) {
+    // VAN-611: one row per process ID in a run. The record names the program
+    // (a.mjs) and its process list names the binary (node) for the same pid.
+    const key = row.pid == null
+      ? [bucket.hostname, row.program, "", row.trace_id || "", row.parent_program || ""].join("\n")
+      : [bucket.hostname, "pid", row.pid, row.trace_id || ""].join("\n");
+    const seen = processKeys.get(key);
+    if (seen) {
+      // Keep the name the calls use, so Processes and connections agree.
+      if (fromCall && !seen.fromCall) {
+        seen.fromCall = true;
+        for (const target of seen.rows) target.program = row.program;
+      }
+      return;
+    }
+    const global = Object.assign({ system_hostname: bucket.hostname }, row);
+    processKeys.set(key, { fromCall, rows: [row, global] });
     bucket.processes.push(row);
-    processes.push(Object.assign({ system_hostname: bucket.hostname }, row));
+    processes.push(global);
   }
 
   const pathBuckets = new Map();
@@ -813,7 +826,7 @@ function buildCoverage(input) {
         parent_program: null,
         covered: true,
         source: "run_log",
-      });
+      }, true);
     }
     if (observation.no_host) {
       noHostCalls += 1;

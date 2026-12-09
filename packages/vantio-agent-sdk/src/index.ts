@@ -261,7 +261,7 @@ export interface FetchPolicyOptions {
  * Optics does not fetch a policy and does not send VANTIO_API_KEY.
  *
  * This function warns and returns a permissive copy of DEFAULT_POLICY with
- * enforce and redact_pii false. Enforcement is provided by Phantom Engine.
+ * enforce and redact_pii false. Phantom Engine is in development (Roadmap).
  * The returned object is a fresh copy and safe to mutate.
  */
 export async function fetchPolicy(
@@ -271,7 +271,7 @@ export async function fetchPolicy(
   void apiKey;
   void opts;
   console.warn(
-    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Enforcement is provided by Phantom Engine. Optics stays observational.",
+    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Phantom Engine is in development (Roadmap). Optics stays observational.",
   );
   return {
     ...DEFAULT_POLICY,
@@ -294,7 +294,7 @@ export interface RedactionResult {
  * Optics does not rewrite request text.
  *
  * This function warns and returns the original text with an empty redaction
- * list. Enforcement is provided by Phantom Engine.
+ * list. Phantom Engine is in development (Roadmap).
  */
 export function redactPII(
   text: string,
@@ -302,7 +302,7 @@ export function redactPII(
 ): RedactionResult {
   void piiTypes;
   console.warn(
-    "[vantio] redactPII does not rewrite request text. Enforcement is provided by Phantom Engine.",
+    "[vantio] redactPII does not rewrite request text. Phantom Engine is in development (Roadmap).",
   );
   return { text, redactions: [] };
 }

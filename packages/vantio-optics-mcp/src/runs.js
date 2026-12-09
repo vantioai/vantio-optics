@@ -164,12 +164,27 @@ export function reportCompleteness(log, nowMs = Date.now()) {
     calls_deferred: positive(src.calls_deferred),
   };
   if (counts.truncated || counts.calls_dropped > 0 || counts.calls_deferred > 0) return { state: "partial", ...counts };
+  const unknown = (reason) => ({ state: "unknown", reason, ...counts });
   const state = runStateOf(src, nowMs);
-  if (state !== "finished") return { state: "unknown", reason: `run ${state}`, ...counts };
-  if (typeof src.truncated !== "boolean") {
-    return { state: "unknown", reason: "the record does not say whether calls were left out", ...counts };
+  if (state !== "finished") return unknown(`run ${state}`);
+  // VAN-611: a signal, an unknown origin or /proc sampling alone never reads complete.
+  const signal = exitSignal(src);
+  if (signal) return unknown(`the program was ended by ${signal}; calls made after the hook's last write are not in the record`);
+  if (runOrigin(src) === "unknown") return unknown("the record does not say where it came from");
+  if (reportScope(src).proc_sampling_only === true) {
+    return unknown("/proc sampling only; no runtime hook attached, so calls between samples are not seen");
   }
+  if (typeof src.truncated !== "boolean") return unknown("the record does not say whether calls were left out");
   return { state: "complete", ...counts };
+}
+
+function exitSignal(log) {
+  return log && typeof log.exit_signal === "string" && log.exit_signal ? log.exit_signal : null;
+}
+
+export function reportExit(log) {
+  const code = log && Number.isInteger(log.exit_code) ? log.exit_code : null;
+  return { code, signal: exitSignal(log) };
 }
 
 export function describeRecord(log, nowMs = Date.now()) {
@@ -178,6 +193,7 @@ export function describeRecord(log, nowMs = Date.now()) {
     origin: runOrigin(log),
     scope: reportScope(log),
     completeness: reportCompleteness(log, nowMs),
+    exit: reportExit(log),
     signed: false,
     unsigned_note: UNSIGNED_NOTE,
   };
@@ -203,6 +219,7 @@ function recordRows(info) {
     ["/proc sampling", yesNo(s.proc_sampling)],
     ["/proc sampling was the only source", yesNo(s.proc_sampling_only)],
     ["Completeness", completeness],
+    ["Program exit", info.exit.signal ? `ended by ${info.exit.signal}` : info.exit.code != null ? `exit code ${info.exit.code}` : "unknown"],
     ["Signature", "unsigned"],
   ];
 }
@@ -275,7 +292,7 @@ export function proveMarkdown(log) {
   return [
     `# ${REPORT_TITLE}`,
     "",
-    "**Plane:** Observe (Vantio Optics) · **Workflow:** Sight Loop",
+    "**Plane:** Observe (Vantio Optics)",
     "",
     "> Developer egress data log — metadata only. No prompts or completions.",
     "",
@@ -325,17 +342,21 @@ export function proveMarkdown(log) {
     // VAN-600: no present-tense enforcement claim in the report.
     "Optics records metadata on the attach path. Paths outside it (curl, raw sockets, unwrapped processes) leave no record here. A path with no record was not observed. Optics observes only. Phantom Engine is in development (Roadmap).",
     "",
-    "https://vantio.ai/optics · https://vantio.ai/pricing",
+    "https://vantio.ai/optics",
     "",
   ].join("\n");
 }
 
-export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()) {
+export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir(), options = {}) {
   const cutoff = Date.now() - sinceMs;
   const hostMap = new Map();
   // A call with no known host gets no row. It is counted on its own, and the
   // count is returned as `calls_without_host` on the list (VAN-394).
   let noHostCalls = 0;
+  // VAN-516 / VAN-611: demo runs stay out unless asked; unknown-origin runs
+  // are kept and counted apart (the CLI's discover does the same).
+  let demoRunsSkipped = 0;
+  let unknownOriginRuns = 0;
 
   for (const entry of listRunLogs(dir)) {
     if ((entry.mtime_ms || 0) < cutoff) continue;
@@ -345,6 +366,12 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
     } catch {
       continue;
     }
+    const origin = runOrigin(log);
+    if (origin === "demo" && !options.includeDemo) {
+      demoRunsSkipped += 1;
+      continue;
+    }
+    if (origin === "unknown") unknownOriginRuns += 1;
     const calls = Array.isArray(log.calls) ? log.calls : [];
     const optionA = hasNoHostField(log);
     for (const c of calls) {
@@ -379,29 +406,29 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
 
   const hosts = [...hostMap.values()].sort((a, b) => b.calls - a.calls);
   hosts.calls_without_host = noHostCalls;
+  hosts.demo_runs_skipped = demoRunsSkipped;
+  hosts.unknown_origin_runs = unknownOriginRuns;
   return hosts;
 }
 
+// VAN-601 / VAN-611: no prices (Optics does not read the shared pricing
+// config), no present-tense claim for an unshipped product.
 export const UPGRADE_PATH = {
   brand: "Vantio Optics",
   plane: "Observe",
-  workflow: "Sight Loop",
   fence: "This MCP is read-only. It cannot block, redact, cap spend, or change policy.",
   next: [
     {
       brand: "Vantio Phantom Engine",
-      sku: "$799 / enrolled Linux node / month",
-      workflow: "Rogue Reconciliation",
-      unlocks: "Observe, Enforce, and Control on enrolled Linux hosts in one purchase — Rogue Reconciliation (patent pending)",
+      status: "Roadmap",
+      unlocks: "Phantom Engine is in development (Roadmap). Optics observes only and does not depend on it.",
       url: "https://vantio.ai/phantom",
     },
     {
-      brand: "Enterprise",
-      sku: "Talk to sales",
-      workflow: "Governance + proof at scale",
-      unlocks: "Governance, compliance controls, and dedicated support for larger teams",
+      brand: "Vantio Enterprise",
+      status: "Contact Vantio",
+      unlocks: "Support and deployment help for larger teams. Contact Vantio.",
       url: "https://vantio.ai/enterprise",
     },
   ],
-  pricing: "https://vantio.ai/pricing",
 };
