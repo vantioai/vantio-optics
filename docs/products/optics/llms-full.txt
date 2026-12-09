@@ -117,7 +117,7 @@ The following were executed locally on 2026-09-27 against `node packages/vantio-
 | `vantio status` with `VANTIO_TELEMETRY_DISABLED=1` | Posture `disabled`. Provider SDK rows `Unsupported` in an empty directory |
 | `vantio prove --list`, `search`, `tail -n 5`, `tail -n 0`, `diff` | Read the demo files |
 | `vantio tail --json --follow` | Exit 1 |
-| `vantio run --json node -e 'process.exit(0)'` | Stdout `opticsStatus` `SUCCESS`, `applicationStatus` `NOT_OBSERVED`, `schema_status` `unstable-pre-1.0` |
+| `vantio run --json node -e 'process.exit(0)'` | Stdout `schema` `vantio.optics.cli.v1`, `optics_status` `SUCCESS`, `application_status` `NOT_OBSERVED`, `schema_status` `unstable-pre-1.0` (source after 0.3.27; 0.3.27 printed `opticsStatus` and `applicationStatus`) |
 | `vantio run node` with no in-scope call | Wrote a run file with `calls` `[]`, `schema_version` 2, no `schema_status` |
 | `vantio run node` POST to `127.0.0.1` with `VANTIO_EXTRA_LLM_HOSTS` | Recorded `action` `OBSERVED`, path `/v1/chat/completions`, HTTP 201, provider `local`. The prompt, the query token, and the response body were absent from the file |
 | `vantio run python3` without the SDK | Stderr warning. The process still printed and exited |
@@ -213,7 +213,7 @@ vantio diff 0xabc 0xdef
 vantio prove --format=md --out=report.md
 ```
 
-`--json` on these commands adds `"schema_status": "unstable-pre-1.0"`. The shape may change. The Node run file itself does not carry `schema_status`.
+`--json` on these commands prints one document that starts with `"schema": "vantio.optics.cli.v1"` and `"schema_status": "unstable-pre-1.0"`. Keys are snake_case, and a call's destination is `host`. Stdout carries only that document: `vantio run --json` sends the program's own stdout to stderr. The Node run file itself does not carry `schema` or `schema_status`.
 
 Exit status 0 means the command finished, including an empty result. Exit status 1 means bad arguments or a file that could not be read or parsed.
 
@@ -486,7 +486,7 @@ Node runtimes are `node`, `npx`, `tsx`, and `ts-node` (and the `.exe` / `.cmd` f
 
 The CLI sets `VANTIO_TRACE_ID` to the parent's value, or to `0x` plus 16 hex characters. One id covers that `vantio run` process. There is no per-call span id.
 
-`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema_status` `unstable-pre-1.0`. A signal sets `opticsStatus` to `OPTICS_ERROR` on that stdout object. That field is not written inside the run file.
+`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. The child's own stdout goes to stderr, so stdout holds only that object. A signal sets `optics_status` to `OPTICS_ERROR` on that stdout object. That field is not written inside the run file.
 
 `--audit` sets `VANTIO_AUDIT_MODE=1` on the child. It is not a column in the local proof.
 
@@ -956,17 +956,17 @@ JSON values are the tokens. Human words are labels. Unpublished Python 3.1.0 sou
 
 ## How the CLI derives display fields
 
-For each stored call, `displayCall` sets:
+For each stored call, the CLI sets these `--json` fields (`vantio.optics.cli.v1`):
 
-- `opticsStatus` = `SUCCESS` whenever the call object is being displayed. Optics status means "a record exists", not "the provider returned 200".
-- `applicationStatus` from the HTTP status only. The stored `ok` boolean is ignored.
+- `optics_status` = `SUCCESS` whenever the call object is being displayed, in every command and in `vantio export`. Optics status means "a record exists", not "the provider returned 200".
+- `application_status` from the HTTP status only. The stored `ok` boolean is ignored.
   - 200–399 → `SUCCESS`
   - 400–599 → `APPLICATION_ERROR`
   - missing or non-integer → `UNAVAILABLE`
 
 An empty call list rolls up to `NOT_OBSERVED` for both.
 
-If the calls in one run produce more than one application status, the rollup `applicationStatus` is `PARTIAL`. Optics status on that rollup stays `SUCCESS`.
+If the calls in one run produce more than one application status, the rollup `application_status` is `PARTIAL`. Optics status on that rollup stays `SUCCESS`.
 
 Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the client returns the response object (`requests`, `httpx`, `aiohttp` in the 3.0.14 source). urllib is different: a local check of the 3.0.14 wheel recorded HTTP 500 from `urlopen` with `ok` false and `error` `network_error`. Trust the HTTP status and the derived application token. The `error` string on that urllib file says `network_error` even though `status` is 500. Unpublished 3.1.0 source stores `ok` false for 400–599 and does not label that HTTP status as `network_error`. The CLI rule is the same either way: it does not read `ok`.
 
@@ -1443,7 +1443,7 @@ Use this file before answering questions about Vantio Optics. The version-matche
 
 This git tree contains CLI **0.3.27** and Python **3.1.2**, the same versions the registries serve. Describe only commands in `vantio --help` for 0.3.27 as part of `npm install -g @vantio/cli`. Python 3.0.14 is an older pin, not the unpinned install.
 
-`contract_version` is `unstable-pre-1.0`. Command `--json` output carries `schema_status` `unstable-pre-1.0` and may change. There is no stable public schema.
+`contract_version` is `unstable-pre-1.0`. Command `--json` output starts with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. Keys are snake_case, and a call's destination is `host`. A change to the keys bumps `schema`. Run files on disk have their own keys.
 
 Read [VERSION-METADATA.json](VERSION-METADATA.json) and the page that matches the question. If this manual and an older README disagree, follow this manual for public claims and say which file you used.
 
@@ -1471,7 +1471,7 @@ Preserve these tokens when they are the product's status. Do not paraphrase them
 
 `UNKNOWN`, `UNAVAILABLE`, `PARTIAL`, `NOT_OBSERVED`, `OBSERVED`, `UNSUPPORTED`, `APPLICATION_ERROR`, `OPTICS_ERROR`, `SUCCESS`.
 
-`SUCCESS` on Optics status means a call record exists. It does not mean the provider succeeded. Provider outcome is `applicationStatus`, derived from the HTTP status.
+`SUCCESS` on Optics status means a call record exists. It does not mean the provider succeeded. Provider outcome is `application_status` in `--json` output, derived from the HTTP status.
 
 If a field is absent, say it is absent. Do not fill `machine`, span id, or evidence origin.
 
@@ -1530,7 +1530,7 @@ Package changelogs live next to the packages (`packages/vantio-agent-sdk-py/CHAN
 
 `0.3.27` is the current public CLI. It fixes Python wrap installation with `vantio-agent-sdk` and records HTTP status for Node `http`/`https`/`http2` calls. `0.3.24` was the public CLI before 0.3.26. It is free, local, and account-free. `vantio login` is not part of the help surface. `vantio logout` only deletes a leftover `config.json`.
 
-Command `--json` output includes `schema_status` `unstable-pre-1.0`. That line means the JSON may change. It does not mean the Node run file contains `schema_status`. The Node run file does not.
+Command `--json` output includes `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. A key change bumps `schema` and is marked BREAKING in the changelog. `schema_status` means the JSON may still change before 1.0. It does not mean the Node run file contains `schema_status`. The Node run file does not.
 
 ## Manual changes
 

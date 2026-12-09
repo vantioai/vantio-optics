@@ -17,7 +17,7 @@ Node runtimes are `node`, `npx`, `tsx`, and `ts-node` (and the `.exe` / `.cmd` f
 
 The CLI sets `VANTIO_TRACE_ID` to the parent's value, or to `0x` plus 16 hex characters. One id covers that `vantio run` process. There is no per-call span id.
 
-`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema_status` `unstable-pre-1.0`. A signal sets `opticsStatus` to `OPTICS_ERROR` on that stdout object. That field is not written inside the run file.
+`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. The child's own stdout goes to stderr, so stdout holds only that object. A signal sets `optics_status` to `OPTICS_ERROR` on that stdout object. That field is not written inside the run file.
 
 `--audit` sets `VANTIO_AUDIT_MODE=1` on the child. It is not a column in the local proof.
 

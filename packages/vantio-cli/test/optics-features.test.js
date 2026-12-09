@@ -317,19 +317,25 @@ describe("vantio coverage, destinations, and export", () => {
     assert.equal(json.code, 0, json.stderr);
     const body = JSON.parse(json.stdout);
     assert.equal(body.schema_status, "unstable-pre-1.0");
-    assert.equal(body.schema, "vantio.optics.coverage.v1");
+    assert.equal(body.schema, "vantio.optics.cli.v1");
     assert.equal(body.command, "coverage");
     assert.equal(body.system.scope, "this_system");
-    assert.equal(body.system.hostname, hostname());
-    const system = body.systems.find((row) => row.hostname === hostname());
-    const recorded = (rows) => rows.filter((row) => row.source !== "proc").map((row) => row.destination).sort();
+    assert.equal(body.system.system_hostname, hostname());
+    const system = body.systems.find((row) => row.system_hostname === hostname());
+    // VAN-588: a connection row names its host, an MCP tool row its tool.
+    const recorded = (rows) => rows.filter((row) => row.source !== "proc").map((row) => row.host ?? row.tool).sort();
     const under = recorded(system.under_authority);
     const outside = recorded(system.outside_authority);
     assert.deepEqual(under, ["api.openai.example", "billing.internal.example", "mcp tools/read"]);
     assert.deepEqual(outside, ["203.0.113.50", "a.b.openai.example", "mcp (tool name not retained)", "mcp tools/write"]);
+    // VAN-588: an MCP tool row has `tool` and a null `host`; a connection row has no `tool`.
+    const toolRows = [...system.under_authority, ...system.outside_authority].filter((row) => row.kind === "mcp_tool");
+    assert.ok(toolRows.length > 0);
+    assert.ok(toolRows.every((row) => row.host === null && typeof row.tool === "string"));
+    assert.ok(body.connections.filter((row) => row.kind === "connection").every((row) => !("tool" in row)));
     assert.ok(body.not_covered.some((row) => row.id === "browser"));
     assert.ok(body.processes.some((row) => row.program === "curl" && row.parent_program === "agent.js" && row.covered === true));
-    const billing = body.connections.find((row) => row.destination === "billing.internal.example");
+    const billing = body.connections.find((row) => row.host === "billing.internal.example");
     assert.equal(billing.path, "/v1/tools");
     assert.equal(billing.authority, "under_authority");
     assert.doesNotMatch(json.stdout, new RegExp(CANARY));
@@ -342,7 +348,7 @@ describe("vantio coverage, destinations, and export", () => {
       const first = await runCli(["destinations", "--json"], { HOME: fresh });
       assert.equal(first.code, 0, first.stderr);
       const body = JSON.parse(first.stdout);
-      const destinations = body.alerts.map((alert) => `${alert.program} ${alert.destination}`).sort();
+      const destinations = body.alerts.map((alert) => `${alert.program} ${alert.host ?? alert.tool}`).sort();
       assert.deepEqual(destinations, [
         "agent.js 203.0.113.50",
         "agent.js a.b.openai.example",

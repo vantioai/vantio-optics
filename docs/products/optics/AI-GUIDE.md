@@ -11,7 +11,7 @@ Use this file before answering questions about Vantio Optics. The version-matche
 
 This git tree contains CLI **0.3.27** and Python **3.1.2**, the same versions the registries serve. Describe only commands in `vantio --help` for 0.3.27 as part of `npm install -g @vantio/cli`. Python 3.0.14 is an older pin, not the unpinned install.
 
-`contract_version` is `unstable-pre-1.0`. Command `--json` output carries `schema_status` `unstable-pre-1.0` and may change. There is no stable public schema.
+`contract_version` is `unstable-pre-1.0`. Command `--json` output starts with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. Keys are snake_case, and a call's destination is `host`. A change to the keys bumps `schema`. Run files on disk have their own keys.
 
 Read [VERSION-METADATA.json](VERSION-METADATA.json) and the page that matches the question. If this manual and an older README disagree, follow this manual for public claims and say which file you used.
 
@@ -39,7 +39,7 @@ Preserve these tokens when they are the product's status. Do not paraphrase them
 
 `UNKNOWN`, `UNAVAILABLE`, `PARTIAL`, `NOT_OBSERVED`, `OBSERVED`, `UNSUPPORTED`, `APPLICATION_ERROR`, `OPTICS_ERROR`, `SUCCESS`.
 
-`SUCCESS` on Optics status means a call record exists. It does not mean the provider succeeded. Provider outcome is `applicationStatus`, derived from the HTTP status.
+`SUCCESS` on Optics status means a call record exists. It does not mean the provider succeeded. Provider outcome is `application_status` in `--json` output, derived from the HTTP status.
 
 If a field is absent, say it is absent. Do not fill `machine`, span id, or evidence origin.
 

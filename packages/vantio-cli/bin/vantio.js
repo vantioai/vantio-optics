@@ -20,6 +20,7 @@ const {
   rollupCalls,
   telemetryPosture,
   withSchema,
+  publicCallView,
 } = require("./optics-cx.cjs");
 const {
   coverageCommand,
@@ -407,8 +408,8 @@ function runCommand(rest) {
       trace_id: runTraceId,
       exit_code: exitCode,
       signal: signal || null,
-      opticsStatus: signal ? "OPTICS_ERROR" : "SUCCESS",
-      applicationStatus: "NOT_OBSERVED",
+      optics_status: signal ? "OPTICS_ERROR" : "SUCCESS",
+      application_status: "NOT_OBSERVED",
     })) + "\n");
   }
 
@@ -439,7 +440,10 @@ function runCommand(rest) {
     for (const [name, handler] of forwarders) process.removeListener(name, handler);
   }
 
-  const child = spawn(program, programArgs, { stdio: "inherit", env: childEnv, shell: false });
+  // VAN-588: with --json, stdout carries only the JSON document. The program's
+  // own stdout goes to stderr, so `vantio run --json … | jq` always parses.
+  const childStdio = values.json ? ["inherit", process.stderr, "inherit"] : "inherit";
+  const child = spawn(program, programArgs, { stdio: childStdio, env: childEnv, shell: false });
 
   // A program that is not Node or Python has no in-process hook. Here the run
   // record is kept up to date from the process table while the program runs.
@@ -743,33 +747,22 @@ function proofJson(log) {
     duration_ms: log.duration_ms ?? null,
     run_state: runStateName(log),
     cli_version: log.cli_version || null,
-    opticsStatus: rollup.opticsStatus,
-    applicationStatus: rollup.applicationStatus,
+    optics_status: rollup.opticsStatus,
+    application_status: rollup.applicationStatus,
     summary: {
       total_calls: log.summary?.total_calls ?? counted.length,
       total_bytes: log.summary?.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0),
       // Left out for a log written before option A.
       ...(hasNoHostField(log) ? { calls_without_host: calls.length - counted.length } : {}),
-      opticsStatus: rollup.opticsStatus,
-      applicationStatus: rollup.applicationStatus,
+      optics_status: rollup.opticsStatus,
+      application_status: rollup.applicationStatus,
     },
     calls: calls.map((call, index) => Object.assign({ index: index + 1 }, publicCall(call))),
   });
 }
 
 function publicCall(call) {
-  const view = displayCall(call);
-  return {
-    hostname: view.hostname,
-    provider: view.provider,
-    method: view.method,
-    path: view.path,
-    bytes: view.bytes,
-    ts: view.ts,
-    httpStatus: view.httpStatus,
-    opticsStatus: view.opticsStatus,
-    applicationStatus: view.applicationStatus,
-  };
+  return publicCallView(call);
 }
 
 function generateMarkdownReport(log) {
@@ -1120,8 +1113,8 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       scanned_runs: scannedRuns,
       running_runs: runningRuns,
       unfinished_runs: unfinishedRuns,
-      opticsStatus: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
-      applicationStatus: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
+      optics_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
+      application_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
       // With --host the list is one host's rows, so this count is left out.
       ...(hostNeedle ? {} : { calls_without_host: noHostCalls }),
       hosts: hosts.map((h) => ({
@@ -1365,11 +1358,9 @@ async function searchCommand(args) {
       if (providerF && !(call.provider || "").toLowerCase().includes(providerF)) continue;
       if (actionF && !(call.action || "").toLowerCase().includes(actionF)) continue;
       if (query && !callSearchBlob(call, log.trace_id).includes(query)) continue;
-      hits.push(Object.assign({
-        trace_id: log.trace_id || null,
-        index: i + 1,
-      }, publicCall(call)));
-      if (call.hostname || !optionA) countedHits.push(hits[hits.length - 1]);
+      const hit = { trace_id: log.trace_id || null, index: i + 1, call };
+      hits.push(hit);
+      if (call.hostname || !optionA) countedHits.push(hit);
     }
   }
 
@@ -1380,9 +1371,9 @@ async function searchCommand(args) {
       matches: hits.length,
       // A hit with no known host is listed, but it is not counted for the
       // status (VAN-394), as in prove and discover.
-      opticsStatus: countedHits.length ? "SUCCESS" : "NOT_OBSERVED",
-      applicationStatus: rollupCalls(countedHits.map((hit) => ({ status: hit.httpStatus }))).applicationStatus,
-      calls: hits,
+      optics_status: countedHits.length ? "SUCCESS" : "NOT_OBSERVED",
+      application_status: rollupCalls(countedHits.map((hit) => ({ status: displayCall(hit.call).httpStatus }))).applicationStatus,
+      calls: hits.map((hit) => Object.assign({ trace_id: hit.trace_id, index: hit.index }, publicCall(hit.call))),
     }), null, 2) + "\n");
     return;
   }
@@ -1395,7 +1386,7 @@ async function searchCommand(args) {
   process.stdout.write(`\nSearch results — ${hits.length} call(s)\n\n`);
   printCallHeader();
   for (const h of hits) {
-    process.stdout.write(formatCallLine(h, h.trace_id) + "\n");
+    process.stdout.write(formatCallLine(h.call, h.trace_id) + "\n");
   }
   process.stdout.write(`\n${hits.length} match(es).\nNext: vantio prove --run=<trace-id>\n`);
 }
@@ -1421,8 +1412,8 @@ function printTailCalls(log, lines, asJson, showAll) {
       shown: shown.length,
       // From the whole run's counted calls, not from the rows shown, so that
       // `-n 1` says what prove, search and the run summary say.
-      opticsStatus: rollupCalls(counted).opticsStatus,
-      applicationStatus: rollupCalls(counted).applicationStatus,
+      optics_status: rollupCalls(counted).opticsStatus,
+      application_status: rollupCalls(counted).applicationStatus,
       calls: shown,
     }), null, 2) + "\n");
     return shown.length;
@@ -1733,10 +1724,10 @@ function demoCommand(args) {
       trace_id: traceId,
       method: "POST",
       path: "/v1/chat/completions",
-      httpStatus: 200,
+      http_status: 200,
       duration_ms: DEMO_DURATION_MS,
-      opticsStatus: view.opticsStatus,
-      applicationStatus: view.applicationStatus,
+      optics_status: view.opticsStatus,
+      application_status: view.applicationStatus,
       content: null,
     }), null, 2) + "\n");
     return;
@@ -1791,7 +1782,7 @@ function sdkRows() {
     return {
       name: sdk.name,
       spec: sdk.spec,
-      opticsStatus: importable ? "SUCCESS" : "UNSUPPORTED",
+      optics_status: importable ? "SUCCESS" : "UNSUPPORTED",
     };
   });
 }
@@ -1833,9 +1824,9 @@ function lookupRegistryVersion() {
   });
   const version = res && res.stdout ? String(res.stdout).trim() : "";
   if (!res || res.status !== 0 || !version || /[\r\n]/.test(version)) {
-    return { checked: true, version: null, opticsStatus: "UNAVAILABLE" };
+    return { checked: true, version: null, optics_status: "UNAVAILABLE" };
   }
-  return { checked: true, version, opticsStatus: "SUCCESS" };
+  return { checked: true, version, optics_status: "SUCCESS" };
 }
 
 function statusCommand(args) {
@@ -1856,23 +1847,23 @@ function statusCommand(args) {
   const runs = firstRunScan(runsDir());
   const registry = values["check-registry"]
     ? lookupRegistryVersion()
-    : { checked: false, version: null, opticsStatus: "NOT_OBSERVED" };
+    : { checked: false, version: null, optics_status: "NOT_OBSERVED" };
   const dataStatus = size.unreadable ? "OPTICS_ERROR" : (size.missing ? "NOT_OBSERVED" : "SUCCESS");
   const report = withSchema({
     command: "status",
     vocabulary: VOCABULARY,
     install: {
       version,
-      opticsStatus: version && version !== "unknown" ? "SUCCESS" : "OPTICS_ERROR",
+      optics_status: version && version !== "unknown" ? "SUCCESS" : "OPTICS_ERROR",
     },
     registry,
-    telemetry: { posture: telemetryPosture(process.env), opticsStatus: "SUCCESS" },
-    data: { bytes: size.bytes || 0, opticsStatus: dataStatus },
+    telemetry: { posture: telemetryPosture(process.env), optics_status: "SUCCESS" },
+    data: { bytes: size.bytes || 0, optics_status: dataStatus },
     first_run_since_install: runs.first_run_since_install,
     first_run_at: runs.first_run_at,
     runs: {
       count: runs.runs,
-      opticsStatus: runs.corrupt ? "OPTICS_ERROR" : (runs.first_run_since_install ? "NOT_OBSERVED" : "SUCCESS"),
+      optics_status: runs.corrupt ? "OPTICS_ERROR" : (runs.first_run_since_install ? "NOT_OBSERVED" : "SUCCESS"),
     },
     sdks: sdkRows(),
   });
@@ -1885,7 +1876,7 @@ function statusCommand(args) {
   const registryLine = registry.checked
     ? (registry.version || humanStatus("UNAVAILABLE"))
     : "not checked";
-  const sdkLines = report.sdks.map((sdk) => `  ${sdk.name}  ${humanStatus(sdk.opticsStatus)}`).join("\n");
+  const sdkLines = report.sdks.map((sdk) => `  ${sdk.name}  ${humanStatus(sdk.optics_status)}`).join("\n");
   process.stdout.write(
     "Vantio Optics | Free Observability for AI Agents\n" +
     "Free, local-first observability for supported AI-agent traffic. Prompts and completions are never stored.\n\n" +
@@ -1895,7 +1886,7 @@ function statusCommand(args) {
     `Local data:                  ${report.data.bytes} bytes\n` +
     `First run since install:     ${report.first_run_since_install ? "yes" : "no"}\n` +
     `First run at:                ${report.first_run_at || "none"}\n` +
-    `Run logs:                    ${humanStatus(report.runs.opticsStatus)}\n` +
+    `Run logs:                    ${humanStatus(report.runs.optics_status)}\n` +
     "Provider SDKs:\n" +
     `${sdkLines}\n\n` +
     "Next: vantio demo\n"
