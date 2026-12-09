@@ -166,7 +166,7 @@ export function createOpticsMcpServer() {
         does: [
           "Intercept LLM/agent egress metadata (host, process, bytes, time, trace)",
           "Write local run logs for prove/discover",
-          "Write unsigned Optics observation reports with zero prompts/completions",
+          "Export a Markdown observation report of a local run, without prompts or completions",
         ],
         does_not: [
           "Capture prompts or completions (blind by design)",
