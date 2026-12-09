@@ -559,19 +559,24 @@ function runCommand(rest) {
   const startedAt = new Date().toISOString();
   // Installed before the program starts: a signal that arrives right after
   // the start must not find the default action (end this process at once).
-  // Pass SIGTERM, SIGINT and SIGHUP to the child, then wait for it. This
-  // process does not create a process group, so the signal goes to the child
-  // only. A second signal is passed on too while the child is alive. Once the
-  // child is gone a signal is dropped here: it is not sent to a pid that may
-  // belong to another process by then, and the handlers stay installed until
-  // the final record is written, so it cannot end this process before that.
-  // From a terminal, Ctrl+C also reaches the child directly, so the child can
-  // see that signal twice.
+  // Pass SIGTERM, SIGINT, SIGHUP and SIGQUIT to the child, then wait for it.
+  // This process does not create a process group, so the signal goes to the
+  // child only. A second signal is passed on too while the child is alive.
+  // Once the child is gone a signal is dropped here: it is not sent to a pid
+  // that may belong to another process by then, and the handlers stay
+  // installed until the final record is written, so it cannot end this
+  // process before that.
+  // Ctrl+C, Ctrl+\ and a hangup from the terminal go to the whole foreground
+  // process group, so the child already has them. Those are not sent again
+  // (VAN-402): a program that treats a second Ctrl+C as "quit now" would skip
+  // its cleanup. The same signals from kill, a supervisor or a parent are
+  // passed on. SIGTERM is always passed on.
   const forwardedSignals = ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"];
   const forwarders = new Map();
   for (const name of forwardedSignals) {
     const handler = () => {
       if (child.exitCode !== null || child.signalCode !== null) return;
+      if (name !== "SIGTERM" && signalFromTerminal()) return;
       try { child.kill(name); } catch { /* the child is already gone */ }
     };
     forwarders.set(name, handler);
