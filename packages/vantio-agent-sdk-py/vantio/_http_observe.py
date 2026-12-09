@@ -3243,11 +3243,14 @@ def _write_run_log(running: bool = False) -> None:
         # in .json.
         _run_tmp_seq += 1
         tmp = f"{path}.{os.getpid()}.{_run_tmp_seq}.tmp"
+        # VAN-584: json.dumps builds the text with the C encoder and one
+        # write. json.dump(fh, indent=2) wrote each token separately and
+        # took about 4x as long on a record with thousands of calls.
+        text = json.dumps(payload, indent=2) + "\n"
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh, indent=2)
-                fh.write("\n")
+                fh.write(text)
             os.replace(tmp, path)
         except Exception:
             try:
