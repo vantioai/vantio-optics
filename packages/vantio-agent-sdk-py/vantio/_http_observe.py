@@ -135,9 +135,8 @@ _policy: dict[str, Any] = {
     "allowed_hosts": [],
     "blocked_hosts": [],
 }
-_spent_usd = 0.0
-# Same estimator as interceptor.cjs (rough token→USD; not a billing meter).
-_USD_PER_BYTE = (5 / 1_000_000) / 4
+# Cost is unknown (VAN-583): no token counts are recorded, so no cost figure
+# is kept. A byte-based guess is not a cost.
 
 # HTTP orig calls mark this so inner socket.connect is not ingested twice.
 _http_owns_connect: ContextVar[bool] = ContextVar("vantio_http_owns_connect", default=False)
@@ -236,12 +235,10 @@ def _in_scope(hostname: str, port: Optional[str] = None) -> bool:
 
 
 def _reset_policy() -> None:
-    global _spent_usd
     _policy.update({
         "allowed_hosts": [],
         "blocked_hosts": [],
     })
-    _spent_usd = 0.0
 
 
 def _is_control_plane(hostname: str, path: str) -> bool:
@@ -738,14 +735,13 @@ def _dispatch_gate(
 
 
 def _account_response_bytes(headers: Any) -> None:
-    global _spent_usd
+    """Record the response Content-Length for the call (VAN-589). No spend estimate (VAN-583)."""
     if not headers:
         return
     try:
         cl = headers.get("content-length") if hasattr(headers, "get") else None
         if cl:
             n = int(cl)
-            _spent_usd += n * _USD_PER_BYTE
             if n >= 0:
                 _resp_bytes_cv.set(n)
     except (TypeError, ValueError, AttributeError):
@@ -2105,7 +2101,6 @@ def _apply_cli_gate(
     tool: str, argv: list[str], kwargs: Optional[dict[str, Any]] = None
 ) -> None:
     """Record in-scope CLI HTTP tools. Optics does not block or rewrite argv."""
-    global _spent_usd
     skipped: list[str] = []
     urls, data_bytes = _parse_cli_argv(tool, argv, kwargs, skipped)
     if not urls and not skipped:
@@ -2126,11 +2121,10 @@ def _apply_cli_gate(
             request_bytes=data_bytes,
             bytes=data_bytes,
         )
-        _spent_usd += (data_bytes or 0) * _USD_PER_BYTE
     # Main would have read a -K or -i file to find the URL, and it could not
     # be read in full: a FIFO, device or socket that the child alone may read,
     # or a file over the cap (VAN-394). That file could hold a watched URL, so
-    # the call is recorded with no host. It adds no spend, and the run summary
+    # the call is recorded with no host. The run summary
     # leaves it out of the call count.
     if not urls and skipped:
         _record(None, "OBSERVED", mediation, path=None, bytes_observed=data_bytes)

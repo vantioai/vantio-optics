@@ -1,10 +1,12 @@
 /**
- * Operator policy normalization and the allow/deny decision.
- * A mode other than "enforce" is observe. A dropped rule never becomes an allow.
+ * Operator pins and the recorded judgement of one frame.
+ * Optics observes only (VAN-583): the judgement is written to the record and
+ * never withholds or changes a frame. The operator file keeps only its
+ * `approved` pins (tool-definition pinning, which feeds rug-pull findings).
+ * Allow/deny rules are not read: rule-based control is Phantom Engine (Roadmap).
+ * A frame with a finding that could make two readers disagree is WOULD_FLAG.
  */
 
-import { MAX_RETAIN_BYTES, MAX_RETAIN_KEYS } from "./bounds.js";
-import { pathPrefixMatch } from "./path-prefix.js";
 import {
   argumentShape,
   callParts,
@@ -18,7 +20,6 @@ import {
   propertyNamesFrom,
   readEnvelope,
   rememberTool,
-  retainValues,
   samplingTexts,
   schemaPin,
   takePending,
@@ -27,9 +28,8 @@ import {
 import { scanText } from "./injection.js";
 import { foldKey, parseJson } from "./parse.js";
 
-const KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
-const OPS = new Set(["prefix", "suffix", "equals", "enum", "type", "exists", "absent", "len_lte", "len_gte"]);
-const TYPES = new Set(["string", "number", "boolean", "object", "array", "null"]);
+// Keys of a server entry that used to carry allow/deny rules. They are ignored.
+export const RULE_KEYS = ["default", "tools", "class_defaults", "argument_rules", "server_requests"];
 
 function blank() {
   return Object.create(null);
@@ -37,49 +37,31 @@ function blank() {
 
 export function normalizePolicy(raw) {
   const root = raw && typeof raw === "object" ? raw : {};
-  const mode = root.mode === "enforce" ? "enforce" : "observe";
-  const injection = root.injection === "block" ? "block" : "log";
-  const rug_pull = root.rug_pull === "block" ? "block" : "log";
+  // `mode`, `injection` and `rug_pull` are fixed. A removed "enforce" or
+  // "block" value reads as observe and log.
   const servers = blank();
   const source = root.servers && typeof root.servers === "object" ? root.servers : {};
   for (const serverId of Object.keys(source)) {
     servers[serverId] = normalizeServer(source[serverId]);
   }
-  return { schema: "vantio.mcp_policy.v1", mode, injection, rug_pull, servers };
+  return { schema: "vantio.mcp_policy.v1", mode: "observe", injection: "log", rug_pull: "log", servers, rules_ignored: hasRules(root) };
+}
+
+/** True when an operator file still carries allow/deny rules (which are ignored). */
+export function hasRules(raw) {
+  const servers = raw && typeof raw === "object" && raw.servers && typeof raw.servers === "object" ? raw.servers : {};
+  return Object.keys(servers).some((id) => {
+    const row = servers[id];
+    return Boolean(row && typeof row === "object" && RULE_KEYS.some((key) => Object.prototype.hasOwnProperty.call(row, key)));
+  });
 }
 
 function normalizeServer(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
-  const invalid = [];
-  const tools = blank();
-  const toolSrc = src.tools && typeof src.tools === "object" ? src.tools : {};
-  for (const name of Object.keys(toolSrc)) {
-    const row = toolSrc[name] && typeof toolSrc[name] === "object" ? toolSrc[name] : {};
-    const tool = {};
-    if (row.class === "read" || row.class === "write" || (typeof row.class === "string" && KEY_RE.test(row.class))) {
-      tool.class = row.class;
-    }
-    if (row.effect === "allow" || row.effect === "deny") tool.effect = row.effect;
-    else if (row.effect != null) invalid.push({ id: name, reason: "bad_effect" });
-    tools[name] = tool;
-  }
-  const class_defaults = blank();
-  const classSrc = src.class_defaults && typeof src.class_defaults === "object" ? src.class_defaults : {};
-  for (const name of Object.keys(classSrc)) {
-    if (classSrc[name] === "allow" || classSrc[name] === "deny") class_defaults[name] = classSrc[name];
-  }
-  const rules = [];
-  const seenKeys = new Set();
-  const ruleSrc = Array.isArray(src.argument_rules) ? src.argument_rules : [];
-  for (const rule of ruleSrc) {
-    const built = normalizeRule(rule, seenKeys);
-    if (built.ok) rules.push(built.rule);
-    else invalid.push(built.reason);
-  }
-  if (seenKeys.size > MAX_RETAIN_KEYS) {
-    invalid.push({ reason: "retain_key_cap" });
-  }
   const approved = blank();
+  // The tools the operator pinned are the names it knows; confusable and
+  // exact-name checks compare against them.
+  const tools = blank();
   const approvedSrc = src.approved && typeof src.approved === "object" ? src.approved : {};
   for (const name of Object.keys(approvedSrc)) {
     const row = approvedSrc[name] && typeof approvedSrc[name] === "object" ? approvedSrc[name] : {};
@@ -87,19 +69,12 @@ function normalizeServer(raw) {
       description_sha256: hexOrNull(row.description_sha256),
       schema_sha256: hexOrNull(row.schema_sha256),
     };
+    tools[name] = {};
   }
-  let def = "deny";
-  if (src.default === "allow" || src.default === "deny") def = src.default;
   return {
-    default: def,
-    class_defaults,
     tools,
-    argument_rules: seenKeys.size > MAX_RETAIN_KEYS ? [] : rules,
     approved,
     approved_instructions_sha256: hexOrNull(src.approved_instructions_sha256),
-    invalid_rules: invalid,
-    policy_incomplete: invalid.length > 0 || seenKeys.size > MAX_RETAIN_KEYS,
-    retain_keys: seenKeys.size > MAX_RETAIN_KEYS ? [] : [...seenKeys],
   };
 }
 
@@ -107,51 +82,12 @@ function hexOrNull(value) {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : null;
 }
 
-function normalizeRule(rule, seenKeys) {
-  if (!rule || typeof rule !== "object") return { ok: false, reason: { reason: "rule_missing_tool" } };
-  if (typeof rule.tool !== "string" || rule.tool.length === 0) {
-    return { ok: false, reason: { id: rule.id, reason: "rule_missing_tool" } };
-  }
-  if (rule.effect !== "allow" && rule.effect !== "deny") {
-    return { ok: false, reason: { id: rule.id, reason: "bad_effect" } };
-  }
-  if (!OPS.has(rule.op)) return { ok: false, reason: { id: rule.id, reason: "bad_op" } };
-  if (rule.op !== "exists" && rule.op !== "absent") {
-    if (typeof rule.key !== "string" || !KEY_RE.test(rule.key)) {
-      return { ok: false, reason: { id: rule.id, reason: "bad_key" } };
-    }
-  } else if (rule.key != null && (typeof rule.key !== "string" || !KEY_RE.test(rule.key))) {
-    return { ok: false, reason: { id: rule.id, reason: "bad_key" } };
-  }
-  if (rule.key) seenKeys.add(rule.key);
-  let value = rule.value;
-  if (rule.op === "enum") {
-    if (!Array.isArray(value) || value.length > 16 || value.some((v) => typeof v !== "string" || Buffer.byteLength(v) > MAX_RETAIN_BYTES)) {
-      return { ok: false, reason: { id: rule.id, reason: "bad_enum" } };
-    }
-    value = value.slice();
-  } else if (rule.op === "prefix" || rule.op === "suffix" || rule.op === "equals") {
-    if (typeof value !== "string" || Buffer.byteLength(value) > MAX_RETAIN_BYTES) {
-      return { ok: false, reason: { id: rule.id, reason: "bad_value" } };
-    }
-  } else if (rule.op === "type") {
-    if (!TYPES.has(value)) return { ok: false, reason: { id: rule.id, reason: "bad_type" } };
-  } else if (rule.op === "len_lte" || rule.op === "len_gte") {
-    if (!Number.isSafeInteger(value) || value < 0) return { ok: false, reason: { id: rule.id, reason: "bad_len" } };
-  }
-  return {
-    ok: true,
-    rule: { id: typeof rule.id === "string" ? rule.id : "rule", tool: rule.tool, key: rule.key, op: rule.op, value, effect: rule.effect },
-  };
-}
-
 function finding(kind) {
   return { kind };
 }
 
-function posture(mode, deny, informational) {
-  if (mode === "enforce") return deny ? "BLOCK" : informational ? "LOG" : "ALLOW";
-  if (deny) return "WOULD_BLOCK";
+function posture(flag, informational) {
+  if (flag) return "WOULD_FLAG";
   if (informational) return "LOG";
   return "ALLOW";
 }
@@ -160,21 +96,32 @@ function posture(mode, deny, informational) {
  * Decide one parsed envelope. `hmacHex` closes over the process key.
  * The return value has no argument strings, descriptions, or raw string ids.
  */
-export function decideEnvelope({ policy, session, direction, envelope, hmacHex }) {
-  const mode = policy && policy.mode === "enforce" ? "enforce" : "observe";
+export function decideEnvelope(input) {
+  const listed = Boolean(input.policy && input.policy.servers && input.policy.servers[input.session.serverId]);
+  const out = decideFrame(input, listed);
+  // VAN-599: a server with no entry in the operator file gets the same scan.
+  // The record keeps a marker so readers can tell listed from unlisted.
+  if (!listed && out.partial) out.partial.server_unlisted = true;
+  return out;
+}
+
+// A server with no entry has no pins and no operator names.
+const UNLISTED = Object.freeze({ tools: Object.freeze(Object.create(null)), approved: Object.freeze(Object.create(null)), approved_instructions_sha256: null });
+
+function decideFrame({ policy, session, direction, envelope, hmacHex }, listed) {
   const findings = [];
   let next = session;
-  const server = policy && policy.servers ? policy.servers[session.serverId] : undefined;
+  const server = listed ? policy.servers[session.serverId] : UNLISTED;
 
   if (envelope && envelope.reason === "duplicate_key") {
     // Two keys a reader may take either way (method and Method, or a key given
-    // twice). Refused in enforce whatever the policy says.
+    // twice). Recorded as a deny whatever the policy says.
     findings.push(finding("duplicate_key"));
-    return finish(mode, posture(mode, true, false), findings, next, envelope, hmacHex, { reason: "duplicate_key" });
+    return finish(posture(true, false), findings, next, envelope, hmacHex, { reason: "duplicate_key" });
   }
   if (!envelope || envelope.batch || envelope.malformed) {
     findings.push(finding(envelope && envelope.batch ? "batch_rejected" : "malformed_json"));
-    return finish(mode, "GAP", findings, next, envelope, hmacHex, null);
+    return finish("GAP", findings, next, envelope, hmacHex, null);
   }
   if (envelope.dups) findings.push(finding("duplicate_key"));
   if (envelope.truncated) findings.push(finding("truncated_shape"));
@@ -183,20 +130,6 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   const labeled = methodLabel(envelope.method);
   const idHmac = envelope.idType === "string" ? hmacHex(envelope.idString) : undefined;
   const pendingKey = envelope.idType === "number" ? `n:${envelope.idNumber}` : idHmac ? `h:${idHmac}` : undefined;
-
-  if (!server) {
-    findings.push(finding("server_unlisted"));
-    return finish(mode === "enforce" ? "enforce" : "observe", mode === "enforce" ? "BLOCK" : "LOG", findings, next, envelope, hmacHex, {
-      labeled,
-      idHmac,
-      deny: mode === "enforce",
-    });
-  }
-
-  if (server.policy_incomplete) {
-    findings.push(finding("policy_incomplete"));
-    return finish(mode, mode === "enforce" ? "BLOCK" : "LOG", findings, next, envelope, hmacHex, { labeled, idHmac });
-  }
 
   if (envelope.kind === "request" && pendingKey && labeled.method) {
     const pending = upsertPending(next, pendingKey, labeled.method);
@@ -234,7 +167,7 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   }
 
   if (correlated === "tools/list" && envelope.kind === "result") {
-    next = applyList(next, envelope, server, operatorNames, hmacHex, findings, policy);
+    next = applyList(next, envelope, server, operatorNames, hmacHex, findings);
   } else if (envelope.kind === "result" && listTools(envelope.map) && correlated !== "tools/list") {
     findings.push(finding("unmatched_result"));
   }
@@ -266,18 +199,18 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   // MCP: every method outside notifications/ is a request, and a request has
   // a string or integer id. Without one the frame would pass as a notification
   // while a server may still run it. A frame with a method and a result or an
-  // error is two messages in one. Both are refused in enforce.
+  // error is two messages in one. Both are recorded as a deny.
   const needsId = typeof envelope.method === "string" && !envelope.method.startsWith("notifications/");
   const noId = needsId && envelope.idType !== "number" && envelope.idType !== "string";
   if (envelope.mixed || noId) {
     const reason = envelope.mixed ? "mixed_frame" : "missing_id";
     findings.push(finding(reason));
-    return finish(mode, posture(mode, true, false), findings, next, envelope, hmacHex, { labeled, idHmac, nameInfo, toolHmac, reason });
+    return finish(posture(true, false), findings, next, envelope, hmacHex, { labeled, idHmac, nameInfo, toolHmac, reason });
   }
 
-  const security = securityDeny(findings, policy, mode, labeled.method, envelope.kind);
+  const security = securityDeny(findings, envelope.kind);
   if (security.blocked) {
-    return finish(mode, posture(mode, true, false), findings, next, envelope, hmacHex, {
+    return finish(posture(true, false), findings, next, envelope, hmacHex, {
       labeled,
       idHmac,
       nameInfo,
@@ -289,7 +222,7 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   }
 
   if (labeled.method === "tools/list" && envelope.kind === "request") {
-    return finish(mode, findings.length ? "LOG" : "ALLOW", findings, next, envelope, hmacHex, {
+    return finish(findings.length ? "LOG" : "ALLOW", findings, next, envelope, hmacHex, {
       labeled,
       idHmac,
       reason: findings.length ? findings[0].kind : "allow",
@@ -297,29 +230,20 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   }
 
   if (labeled.method === "tools/call" && envelope.kind === "request") {
-    return decideCall(mode, policy, server, next, envelope, hmacHex, findings, nameInfo, toolHmac, call, labeled, idHmac);
+    return decideCall(server, next, envelope, hmacHex, findings, nameInfo, toolHmac, call, labeled, idHmac);
   }
 
   if (findings.some((f) => f.kind === "unmatched_result")) {
-    return finish(mode, mode === "enforce" ? "BLOCK" : findings.length > 1 ? "LOG" : "ALLOW", findings, next, envelope, hmacHex, {
+    return finish(findings.length > 1 ? "LOG" : "ALLOW", findings, next, envelope, hmacHex, {
       labeled,
       idHmac,
       reason: "unmatched_result",
     });
   }
 
-  if (envelope.kind === "request" && !PASSTHROUGH_REQUESTS.has(labeled.method)) {
-    const deny = server.default !== "allow";
-    return finish(mode, posture(mode, deny, findings.length > 0 && !deny), findings, next, envelope, hmacHex, {
-      labeled,
-      idHmac,
-      reason: findings[0] ? findings[0].kind : "default_effect",
-    });
-  }
-
   if (findings.length) {
     const deny = findings.some((f) => f.kind === "duplicate_key" || f.kind === "truncated_shape" || f.kind === "hash_unbounded");
-    return finish(mode, posture(mode, deny, !deny), findings, next, envelope, hmacHex, {
+    return finish(posture(deny, !deny), findings, next, envelope, hmacHex, {
       labeled,
       idHmac,
       nameInfo,
@@ -327,12 +251,10 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
       reason: findings[0].kind,
     });
   }
-  return finish(mode, "ALLOW", findings, next, envelope, hmacHex, { labeled, idHmac, reason: "allow" });
+  return finish("ALLOW", findings, next, envelope, hmacHex, { labeled, idHmac, reason: "allow" });
 }
 
-const PASSTHROUGH_REQUESTS = new Set(["tools/list", "initialize", "ping"]);
-
-function decideCall(mode, policy, server, session, envelope, hmacHex, findings, nameInfo, toolHmac, call, labeled, idHmac) {
+function decideCall(server, session, envelope, hmacHex, findings, nameInfo, toolHmac, call, labeled, idHmac) {
   const toolName = nameInfo && nameInfo.operatorExact ? call.nameNode.v : undefined;
   if (session.stale) findings.push(finding("stale_catalog"));
   const row = toolName ? session.tools[toolName] : undefined;
@@ -343,55 +265,33 @@ function decideCall(mode, policy, server, session, envelope, hmacHex, findings, 
     findings.push(finding("hash_unbounded"));
   }
 
-  const allow = new Set(server.retain_keys);
+  // Argument names are kept only when the tool's schema matched its pin.
+  const allow = new Set();
   if (row && row.schemaPin === "match") for (const name of row.propertyNames) allow.add(name);
-  // Argument keys are matched as a reader that folds letter case matches
-  // them: `Path` is `path`. Two keys that fold to one name are ambiguous.
-  const folded = foldArguments(call.args);
-  if (folded.ambiguous) findings.push(finding("duplicate_key"));
-  const retained = retainValues(folded.args, [...allow].map(foldKey));
-  if (retained.truncated) findings.push(finding("retain_truncated"));
+  // Two argument keys that fold to one name (`path` and `Path`) are ambiguous.
+  if (ambiguousArguments(call.args)) findings.push(finding("duplicate_key"));
   const shape = argumentShape(call.args || { t: "null" }, allow, hmacHex);
 
   const spoof = findings.some((f) =>
     ["hidden_chars_in_name", "nfkc_mismatch", "mixed_script_name", "confusable_name", "tool_name_type", "duplicate_key", "duplicate_tool_name"].includes(f.kind),
   );
-  let effect = server.default;
-  let reason = "default_effect";
-  const staleOrUnknown = session.stale || findings.some((f) => f.kind === "catalog_unknown" || f.kind === "stale_catalog");
-  const rule = !spoof && !retained.truncated && toolName ? firstRule(server, toolName, folded.args, retained.retained) : null;
-  if (retained.truncated || findings.some((f) => f.kind === "truncated_shape" || f.kind === "hash_unbounded")) {
-    effect = "deny";
-    reason = retained.truncated ? "retain_truncated" : "truncated_shape";
+  let flag = false;
+  let reason = findings[0] ? findings[0].kind : "allow";
+  if (findings.some((f) => f.kind === "truncated_shape" || f.kind === "hash_unbounded")) {
+    flag = true;
+    reason = "truncated_shape";
   } else if (spoof || findings.some((f) => f.kind === "unadvertised_tool")) {
-    effect = "deny";
-    reason = folded.ambiguous ? "duplicate_key" : nameInfo && nameInfo.findings[0] ? nameInfo.findings[0] : "unadvertised_tool";
-  } else if (staleOrUnknown && mode === "enforce") {
-    effect = "deny";
-    reason = session.stale ? "stale_catalog" : "catalog_unknown";
-  } else if (rule) {
-    effect = rule.effect;
-    reason = rule.reject ? "path_rejected" : "argument_rule";
-    if (rule.reject) findings.push(finding("path_rejected"));
-  } else if (toolName && server.tools[toolName] && server.tools[toolName].effect) {
-    effect = server.tools[toolName].effect;
-    reason = "tool_effect";
-  } else if (toolName && server.tools[toolName] && server.tools[toolName].class && server.class_defaults[server.tools[toolName].class]) {
-    effect = server.class_defaults[server.tools[toolName].class];
-    reason = "class_effect";
-  }
-
-  if (findings.some((f) => f.kind === "rug_pull_description" || f.kind === "rug_pull_schema") && policy.rug_pull === "block") {
-    effect = "deny";
-    reason = findings.find((f) => f.kind.startsWith("rug_pull")).kind;
+    flag = true;
+    reason = findings.some((f) => f.kind === "duplicate_key") && !(nameInfo && nameInfo.findings[0])
+      ? "duplicate_key"
+      : nameInfo && nameInfo.findings[0] ? nameInfo.findings[0] : "unadvertised_tool";
   }
   if (findings.some((f) => f.kind === "pending_overflow")) {
-    effect = "deny";
+    flag = true;
     reason = "pending_overflow";
   }
 
-  const deny = effect === "deny";
-  return finish(mode, posture(mode, deny, findings.length > 0 && !deny), findings, session, envelope, hmacHex, {
+  return finish(posture(flag, findings.length > 0 && !flag), findings, session, envelope, hmacHex, {
     labeled,
     idHmac,
     nameInfo,
@@ -402,61 +302,17 @@ function decideCall(mode, policy, server, session, envelope, hmacHex, findings, 
   });
 }
 
-function firstRule(server, toolName, args, retained) {
-  for (const rule of server.argument_rules) {
-    if (rule.tool !== toolName) continue;
-    const matched = ruleMatches(rule, args, retained);
-    if (matched === "reject") return { id: rule.id, effect: "deny", reject: true };
-    if (matched === true) return rule;
-  }
-  return null;
-}
-
-// The top-level keys of `arguments` under their folded names. Argument rules
-// read top-level keys only, so nested objects are not folded.
-function foldArguments(args) {
-  if (!args || args.t !== "object") return { args, ambiguous: false };
-  const map = Object.create(null);
-  let ambiguous = false;
+// The top-level keys of `arguments`, folded as a reader that ignores letter
+// case folds them. Nested objects are not folded.
+function ambiguousArguments(args) {
+  if (!args || args.t !== "object") return false;
+  const seen = new Set();
   for (const name of args.order) {
     const key = foldKey(name);
-    if (Object.prototype.hasOwnProperty.call(map, key)) ambiguous = true;
-    else map[key] = args.map[name];
+    if (seen.has(key)) return true;
+    seen.add(key);
   }
-  return { args: { ...args, map }, ambiguous };
-}
-
-function ruleMatches(rule, args, retained) {
-  const key = rule.key ? foldKey(rule.key) : rule.key;
-  const present = args && args.t === "object" && key && Object.prototype.hasOwnProperty.call(args.map, key);
-  if (rule.op === "exists") return present === true;
-  if (rule.op === "absent") return present !== true;
-  if (!present) return false;
-  const node = args.map[key];
-  if (rule.op === "type") return nodeType(node) === rule.value;
-  if (rule.op === "len_lte" || rule.op === "len_gte") {
-    const n = node.t === "string" ? node.bytes : node.t === "array" ? node.total : node.t === "object" ? node.order.length : null;
-    if (n == null) return false;
-    return rule.op === "len_lte" ? n <= rule.value : n >= rule.value;
-  }
-  if (node.t !== "string") return false;
-  const value = retained[key];
-  if (typeof value !== "string") return false;
-  if (rule.op === "prefix") {
-    const matched = pathPrefixMatch(value, rule.value);
-    if (matched === "reject") return "reject";
-    return matched === "match";
-  }
-  if (rule.op === "suffix") return value.endsWith(rule.value);
-  if (rule.op === "equals") return value === rule.value;
-  if (rule.op === "enum") return rule.value.includes(value);
   return false;
-}
-
-function nodeType(node) {
-  if (!node) return "null";
-  if (node.t === "bool") return "boolean";
-  return node.t;
 }
 
 const SPOOF_KINDS = [
@@ -468,32 +324,17 @@ const SPOOF_KINDS = [
   "confusable_name",
   "tool_name_type",
 ];
-const INJECTION_KINDS = [
-  "embedded_jsonrpc",
-  "embedded_tool_catalog",
-  "chat_role_frame",
-  "control_token",
-  "hidden_unicode_channel",
-  "server_sampling_request",
-];
-
-function securityDeny(findings, policy, mode, method, kind) {
+// Injection and rug-pull findings are log-only: they are recorded and never
+// change the recorded allow/deny judgement.
+function securityDeny(findings, kind) {
   const kinds = new Set(findings.map((f) => f.kind));
   const spoof = SPOOF_KINDS.find((item) => kinds.has(item));
   if (spoof) return { blocked: true, reason: spoof };
   if (kinds.has("pending_overflow") && kind === "request") return { blocked: true, reason: "pending_overflow" };
-  const injectionHit = INJECTION_KINDS.find((item) => kinds.has(item));
-  if (injectionHit && policy.injection === "block") return { blocked: true, reason: injectionHit };
-  if (method === "sampling/createMessage" && policy.injection === "block") {
-    return { blocked: true, reason: "server_sampling_request" };
-  }
-  const rug = ["server_instructions_changed", "rug_pull_description", "rug_pull_schema"].find((item) => kinds.has(item));
-  if (rug && policy.rug_pull === "block") return { blocked: true, reason: rug };
-  if (kinds.has("hash_unbounded") && mode === "enforce") return { blocked: true, reason: "hash_unbounded" };
-  return { blocked: false, reason: injectionHit || "" };
+  return { blocked: false, reason: "" };
 }
 
-function applyList(session, envelope, server, operatorNames, hmacHex, findings, policy) {
+function applyList(session, envelope, server, operatorNames, hmacHex, findings) {
   const page = listTools(envelope.map);
   const next = {
     ...session,
@@ -586,7 +427,7 @@ function lookupTool(session, rawName, operatorExact, toolHmac) {
   return session.tools[`h:${toolHmac}`];
 }
 
-function finish(mode, action, findings, session, envelope, hmacHex, extra) {
+function finish(action, findings, session, envelope, hmacHex, extra) {
   const info = extra || {};
   const labeled = info.labeled || { method_class: "other" };
   const recordBase = {

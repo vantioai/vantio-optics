@@ -481,7 +481,7 @@ export function createFramer(transport) {
   // end in CRLF, then an empty CRLF line; the names are Content-Length (once,
   // digits only) and Content-Type. The body: exactly the declared bytes, with
   // no CR or LF in them, so a reader that splits lines finds no line of its
-  // own inside. Anything else is a malformed frame, which enforce withholds:
+  // own inside. Anything else is a malformed frame, recorded as a GAP:
   // the header lines read so far, or the first line when that one is at fault,
   // or the header and body when the body is at fault. What follows is framed
   // again from the next byte, so no byte passes without being part of a frame.

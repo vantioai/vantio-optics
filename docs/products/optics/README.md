@@ -4,7 +4,7 @@ Manual version 1. Audience: public. Contract: `unstable-pre-1.0`.
 
 This folder is the public manual for **Vantio Optics**: free, local-first observability for supported AI traffic. Optics records destination, process, size, and timing metadata. Prompts and completions are absent from Optics records.
 
-Enforcement is Phantom Engine. This manual does not document Phantom Engine installation or policy.
+Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap). This manual does not document Phantom Engine installation or policy.
 
 ## Version this manual is matched to
 

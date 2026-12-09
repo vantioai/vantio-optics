@@ -170,17 +170,12 @@ function responseMeta(response) {
 // Host lists stay empty. Optics does not load a cloud policy.
 const DEFAULT_POLICY = {
   allowed_hosts: [],
-  blocked_hosts: [],
 };
 
 let policy = { ...DEFAULT_POLICY };
 
-// Rough cost estimate: ~4 bytes/token (≈1 byte/char for ASCII), blended
-// $5 / 1M tokens. Applied per byte of request + response throughout, so the
-// constant is treated consistently as USD-per-byte.
-const USD_PER_BYTE = (5 / 1_000_000) / 4;
-
-let spentUsd = 0;
+// Cost is unknown (VAN-583). Optics records no token counts, so it shows no
+// cost figure. A byte-based guess is not a cost.
 const _calls = [];
 const _pushCall = _calls.push.bind(_calls);
 const LIVE_NOTED = Symbol.for("vantio.liveNoted");
@@ -349,7 +344,6 @@ function report() {
 function inScope(hostname, port) {
   return (
     catalogInScope(hostname, port, LLM_HOSTS) ||
-    hostListed(hostname, policy.blocked_hosts) ||
     hostListed(hostname, policy.allowed_hosts)
   );
 }
@@ -652,7 +646,6 @@ globalThis.fetch = function vantioFetch(input, init) {
     function gateBytes(n) {
       if (n <= 0) return;
       written += n;
-      spentUsd += n * USD_PER_BYTE;
       if (!frameReported) {
         frameReported = true;
         _calls.push({
@@ -1012,8 +1005,6 @@ globalThis.fetch = function vantioFetch(input, init) {
         } catch { /* ignore */ }
         req.on("response", (res) => {
           try {
-            const cl = parseInt(res && res.headers && res.headers["content-length"], 10);
-            if (Number.isFinite(cl) && cl > 0) spentUsd += cl * USD_PER_BYTE;
             recordHttpResponse(record, res && res.statusCode, res && res.headers, startedMs);
           } catch { /* ignore */ }
         });
@@ -1127,7 +1118,6 @@ globalThis.fetch = function vantioFetch(input, init) {
     ws.send = function vantioWsSend(data) {
       const n = sendByteLength(data);
       written += n;
-      if (n > 0) spentUsd += n * USD_PER_BYTE;
       if (!frameReported && n > 0) {
         frameReported = true;
         _calls.push({
@@ -1296,8 +1286,6 @@ globalThis.fetch = function vantioFetch(input, init) {
       if (stream && typeof stream.on === "function") {
         stream.on("response", (hdrs) => {
           try {
-            const cl = parseInt(hdrs && (hdrs["content-length"] || hdrs["Content-Length"]), 10);
-            if (Number.isFinite(cl) && cl > 0) spentUsd += cl * USD_PER_BYTE;
             recordHttpResponse(record, hdrs && hdrs[":status"], hdrs, startedMs);
           } catch { /* ignore */ }
         });
@@ -2040,12 +2028,11 @@ globalThis.fetch = function vantioFetch(input, init) {
       const dest = destFromCurlUrl(url);
       if (decideCurl(url, dest.hostname, dest.port, parsed.dataBytes) !== "observe") continue;
       recordCli(tool, dest.hostname, dest.port, parsed.dataBytes);
-      spentUsd += (parsed.dataBytes || 0) * USD_PER_BYTE;
     }
     // Main would have read a -K or -i file to find the URL, and it could not
     // be read in full: a FIFO, device or socket that the child alone may read,
     // or a file over the cap (VAN-394). That file could hold a watched URL, so
-    // the call is recorded with no host. It adds no spend, and the run summary
+    // the call is recorded with no host. The run summary
     // leaves it out of the call count and the byte totals.
     if (urls.length === 0 && parsed.skipped > 0) recordCli(tool, null, null, parsed.dataBytes);
   }
@@ -2369,6 +2356,7 @@ process.on("exit", () => {
     `  LLM calls:    ${c.yellow}${counted.length}${c.reset}`,
     `  Hosts:        ${c.cyan}${hosts.join(", ") || "none"}${c.reset}`,
     `  Total bytes:  ${totalBytes > 0 ? totalBytes.toLocaleString() : (counted.length === 0 ? "0" : "unknown")}`,
+    `  Cost:         unknown (no token counts are recorded)`,
     `  Duration:     ${durationS}s`,
   ];
   if (noHost > 0) lines.push(`  Calls with no known host: ${noHost} (not counted above)`);

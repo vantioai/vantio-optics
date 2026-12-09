@@ -185,6 +185,7 @@ export function proveMarkdown(log) {
     `- Hosts: ${hosts.length ? hosts.map((h) => `\`${h}\``).join(", ") : "—"}`,
     `- Providers: ${providers.length ? providers.map((p) => `\`${p}\``).join(", ") : "—"}`,
     `- Errors / non-OK: **${summary.errors ?? 0}**`,
+    "- Cost: unknown (no token counts are recorded)",
     "",
     `## Calls (${calls.length})`,
     "",

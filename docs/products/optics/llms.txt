@@ -1,6 +1,6 @@
 # Vantio Optics
 
-> Public manual version 1 for Vantio Optics. Free local metadata for supported AI calls. Registry check 2026-11-19: CLI `@vantio/cli@0.3.27`, PyPI `vantio-agent-sdk` 3.1.2. This tree is the same versions. Contract `unstable-pre-1.0`. Optics observes. Enforcement is Phantom Engine, outside this manual.
+> Public manual version 1 for Vantio Optics. Free local metadata for supported AI calls. Registry check 2026-11-19: CLI `@vantio/cli@0.3.27`, PyPI `vantio-agent-sdk` 3.1.2. This tree is the same versions. Contract `unstable-pre-1.0`. Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap), outside this manual.
 
 Installable behavior is CLI 0.3.27 and Python 3.1.2.
 
