@@ -23,6 +23,15 @@ export function runStateOf(log, nowMs = Date.now()) {
   return Math.max(0, nowMs - stamp) <= Math.max(15000, interval * 3) ? "running" : "unfinished";
 }
 
+// The machine a run was recorded on. Writers set system_hostname. An older
+// record may carry machine instead (VAN-590).
+export function runMachine(log) {
+  for (const value of [log?.system_hostname, log?.machine]) {
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return null;
+}
+
 export function listRunLogs(dir = runsDir()) {
   let names;
   try {
@@ -45,7 +54,7 @@ export function listRunLogs(dir = runsDir()) {
         path,
         trace_id: log.trace_id || name.replace(/\.json$/, ""),
         pid: log.pid ?? null,
-        machine: log.machine ?? null,
+        machine: runMachine(log),
         started_at: log.started_at ?? null,
         generated_at: log.generated_at ?? null,
         duration_ms: log.duration_ms ?? null,
@@ -94,26 +103,33 @@ export function loadRun(traceOrPrefix, dir = runsDir()) {
     return { log: JSON.parse(readFileSync(entries[0].path, "utf8")), path: entries[0].path };
   }
 
-  const needle = String(traceOrPrefix).replace(/^0x/i, "").toLowerCase();
-  const matches = entries.filter((e) =>
-    String(e.trace_id).toLowerCase().replace(/^0x/, "").includes(needle),
-  );
+  // VAN-590: an exact trace id, or a prefix that matches one run. A fragment
+  // from the middle or the end of an id does not match. A leading 0x and
+  // letter case are ignored. An empty id (for example "0x") matches nothing.
+  const bare = (id) => String(id).toLowerCase().replace(/^0x/, "");
+  const needle = bare(traceOrPrefix);
+  if (!needle) {
+    return {
+      error: "not_found",
+      message: `No run matching '${traceOrPrefix}'. Pass a trace_id or its prefix. Use optics_list_runs.`,
+    };
+  }
+  const exact = entries.find((e) => e.trace_id === traceOrPrefix)
+    || entries.find((e) => bare(e.trace_id) === needle);
+  if (exact) return { log: JSON.parse(readFileSync(exact.path, "utf8")), path: exact.path };
+  const matches = entries.filter((e) => bare(e.trace_id).startsWith(needle));
   if (!matches.length) {
     return {
       error: "not_found",
       message: `No run matching '${traceOrPrefix}'. Use optics_list_runs.`,
     };
   }
-  if (matches.length > 1 && matches[0].trace_id !== traceOrPrefix) {
-    const exact = matches.find((m) => m.trace_id === traceOrPrefix);
-    if (!exact) {
-      return {
-        error: "ambiguous",
-        message: `'${traceOrPrefix}' matches ${matches.length} runs. Pass a longer trace_id.`,
-        candidates: matches.slice(0, 8).map((m) => m.trace_id),
-      };
-    }
-    return { log: JSON.parse(readFileSync(exact.path, "utf8")), path: exact.path };
+  if (matches.length > 1) {
+    return {
+      error: "ambiguous",
+      message: `'${traceOrPrefix}' matches ${matches.length} runs. Pass a longer trace_id.`,
+      candidates: matches.slice(0, 8).map((m) => m.trace_id),
+    };
   }
   return { log: JSON.parse(readFileSync(matches[0].path, "utf8")), path: matches[0].path };
 }
@@ -154,7 +170,7 @@ export function proveMarkdown(log) {
     `| Field | Value |`,
     `| --- | --- |`,
     `| Trace ID | \`${log.trace_id || "—"}\` |`,
-    `| Machine | ${log.machine || "—"} |`,
+    `| Machine | ${runMachine(log) || "—"} |`,
     `| PID | ${log.pid ?? "—"} |`,
     `| Node | ${log.node_version || "—"} |`,
     `| Platform | ${log.platform || "—"} ${log.arch || ""} |`,

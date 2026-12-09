@@ -78,7 +78,7 @@ pip install 'vantio-agent-sdk==3.1.2'
 vantio run python agent.py
 ```
 
-With the SDK installed, `vantio run python` injects the wrap (`sitecustomize` on `PYTHONPATH`) so you do not have to edit the script. Without the SDK, the prefix does not intercept. `shield()` is the in-process alternative when you want a trace id inside the process.
+With the SDK installed, `vantio run python` injects the wrap (`sitecustomize` on `PYTHONPATH`) so you do not have to edit the script. Your own `sitecustomize`, the next one on `sys.path`, still runs after the wrap's. Without the SDK, the prefix does not intercept. `shield()` is the in-process alternative when you want a trace id inside the process.
 
 Your code doesn't change. Your agent runs normally. Observed calls are recorded on this machine.
 
@@ -123,7 +123,9 @@ From a terminal, Ctrl+C already reaches the program directly. The program then s
 
 A program that does not exit, such as a service, keeps a run record in `~/.vantio/runs/` while it runs. The record is marked `"run_state": "running"` and carries `update_interval_ms`. It is rewritten with a temp file and a rename, so a reader never sees half a file. It holds the same metadata as the final record: no request bodies and no header values.
 
-- The record is rewritten every 5 seconds and when the program reaches a new destination (at most 4 times a second).
+- The record is rewritten every 5 seconds and when the program reaches a new destination (at most 4 times a second). A tick where no call changed is skipped. An unchanged record is still rewritten once half the reader's grace has passed (7.5 seconds by default), so it is not read as unfinished.
+- A record lists at most 100,000 calls. `VANTIO_RUN_RECORD_MAX_CALLS` changes the limit. Past it, `calls` stops growing, the summary keeps counting calls and hosts, and the record carries `"truncated": true`, `calls_limit` and `calls_dropped`. For a call past the limit, the Node summary counts bytes and errors known when the call was recorded, not a response that arrives later.
+- If the record cannot be written, the first failure is named once on stderr. The program continues.
 - A Python program that has made no call has no running record.
 - Only the first process of a run writes the record. A child process that loads the same hook does not write it, and its calls are not in the record.
 - A `vantio run` started inside another `vantio run` gets its own trace id and its own record.
@@ -263,6 +265,10 @@ vantio export --webhook=https://collector.example/optics
 
 Plaintext `http` and `grpc` are accepted only for loopback. Other hosts need `https` or `grpcs`. Optics does not start a collector. A one-shot export exits non-zero when a destination does not accept the batch and does not update the seen-destination file. An empty record set prints `No events.` and does not send.
 
+`live.jsonl` is renamed to `live.jsonl.1` when it reaches 64 MiB (`VANTIO_LIVE_JOURNAL_MAX_BYTES`), replacing an older `live.jsonl.1`, and a new journal starts. `vantio export --follow` and `vantio tail --follow` finish the renamed file before they read the new one.
+
+Runs written by `vantio demo` are left out of `vantio coverage`, `vantio destinations` and `vantio export`. `--include-demo` puts them back. In plain-text output, one line on stderr gives the number left out, so stdout (for example `export --jsonl=-`) stays the command's own output. The `--json` output has `demo_runs_skipped`.
+
 `vantio export --follow` reads `live.jsonl` as events are appended and sends them to the same destinations. A failed send is retried with backoff. While that batch is still waiting, newer lines stay in the journal. The buffer holds at most 1000 events and drops the oldest when it is full. `VANTIO_EXPORT_OTLP`, `VANTIO_EXPORT_OTLP_GRPC`, `VANTIO_EXPORT_JSONL`, `VANTIO_EXPORT_SYSLOG`, and `VANTIO_EXPORT_WEBHOOK` supply those destinations when the matching flag is omitted, so `vantio export --follow` can stay running.
 
 `vantio tail --follow` prints a New destination line when the call happens. The clock time is local `HH:MM:SS`. The line is also written on the wrapped process's stderr at that moment.
@@ -281,6 +287,8 @@ Prompts, completions, header values, and query strings are not export fields.
 | `VANTIO_TELEMETRY_DISABLED` | Set to `1` to explicitly disable telemetry (overrides `VANTIO_TELEMETRY=1`) |
 | `DO_NOT_TRACK` | Set to `1` to disable telemetry (overrides `VANTIO_TELEMETRY=1`) |
 | `VANTIO_RUN_RECORD_INTERVAL_MS` | Milliseconds between updates of the running record of a program that has not exited. Default `5000`. Values below `1000` become `1000`. `0` or `off` writes only the final record. |
+| `VANTIO_RUN_RECORD_MAX_CALLS` | Most calls one run record lists. Default `100000`. A positive whole number; anything else gives the default. Node and Python. |
+| `VANTIO_LIVE_JOURNAL_MAX_BYTES` | Size at which `live.jsonl` becomes `live.jsonl.1`. Default `67108864` (64 MiB). Values below `4096` become `4096`. |
 | `VANTIO_EXPORT_JSONL` | JSON-lines path used by `vantio export` when `--jsonl` is omitted. |
 | `VANTIO_EXPORT_OTLP` | OTLP/HTTP base URL used when `--otlp` is omitted. |
 | `VANTIO_EXPORT_OTLP_GRPC` | OTLP/gRPC URL used when `--otlp-grpc` is omitted. |

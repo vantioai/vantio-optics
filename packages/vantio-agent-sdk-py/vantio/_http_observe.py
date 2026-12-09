@@ -127,6 +127,16 @@ _orig_os_system: Any = None
 _orig_asyncio_exec: Any = None
 _orig_asyncio_shell: Any = None
 _calls: list[dict[str, Any]] = []
+# VAN-590: _calls and the run record hold at most _run_max_calls calls. A call
+# past the limit is not kept: it is counted in _overflow so the summary totals
+# stay right. VANTIO_RUN_RECORD_MAX_CALLS sets the limit, same rule as the CLI.
+_RUN_MAX_CALLS_DEFAULT = 100_000
+_run_max_calls = _RUN_MAX_CALLS_DEFAULT
+_overflow: dict[str, Any] = {"calls": 0, "no_host": 0, "hosts": set()}
+# Bumped on every change to a recorded call. The periodic write is skipped when
+# it has not moved since the last write.
+_generation = 0
+_written_generation = -1
 _started_ms = 0.0
 _trace_id = ""
 # Host lists stay empty. Optics does not load a cloud policy.
@@ -340,9 +350,34 @@ def _host_port_from_url(url: Any) -> tuple[str, Optional[str], str]:
         return "", None, "/"
 
 
+def _run_record_max_calls(value: Optional[str] = None) -> int:
+    """The most calls one run record lists, from VANTIO_RUN_RECORD_MAX_CALLS.
+
+    Default 100000. ASCII digits, at least 1. Anything else gives the default.
+    Same rule as runRecordMaxCalls in the CLI.
+    """
+    if value is None:
+        value = os.environ.get("VANTIO_RUN_RECORD_MAX_CALLS", "")
+    raw = str(value).strip()
+    if not (raw.isascii() and raw.isdigit()):
+        return _RUN_MAX_CALLS_DEFAULT
+    number = int(raw)
+    return number if number >= 1 else _RUN_MAX_CALLS_DEFAULT
+
+
 def _append(rec: dict[str, Any]) -> None:
+    global _generation
     with _lock:
-        _calls.append(rec)
+        if len(_calls) < _run_max_calls:
+            _calls.append(rec)
+        else:
+            _overflow["calls"] += 1
+            host = rec.get("hostname")
+            if host:
+                _overflow["hosts"].add(host)
+            else:
+                _overflow["no_host"] += 1
+        _generation += 1
     _note_live(rec)
     _note_running(rec)
 
@@ -424,6 +459,30 @@ def _take_stale_seen_lock(lock: str) -> bool:
     return True
 
 
+_LIVE_JOURNAL_MAX_BYTES_DEFAULT = 64 * 1024 * 1024
+_LIVE_JOURNAL_MAX_BYTES_MIN = 4096
+
+
+def _live_journal_max_bytes(value: Optional[str] = None) -> int:
+    """VANTIO_LIVE_JOURNAL_MAX_BYTES. Same rule as liveJournalMaxBytes in the CLI."""
+    if value is None:
+        value = os.environ.get("VANTIO_LIVE_JOURNAL_MAX_BYTES", "")
+    raw = str(value).strip()
+    if not (raw.isascii() and raw.isdigit()):
+        return _LIVE_JOURNAL_MAX_BYTES_DEFAULT
+    return max(_LIVE_JOURNAL_MAX_BYTES_MIN, int(raw))
+
+
+def _rotate_live_journal(journal: str) -> None:
+    """Called under the seen lock. A full live.jsonl becomes live.jsonl.1 (VAN-590)."""
+    try:
+        size = os.stat(journal).st_size
+    except OSError:
+        return
+    if size >= _live_journal_max_bytes():
+        os.replace(journal, journal + ".1")
+
+
 def _note_live(rec: dict[str, Any]) -> None:
     """Record the destination while the call is happening. Does not stop the call."""
     try:
@@ -498,6 +557,7 @@ def _note_live(rec: dict[str, Any]) -> None:
                 "bytes": rec.get("bytes") if isinstance(rec.get("bytes"), int) else rec.get("bytes_observed"),
             }
             journal = os.path.join(home, "live.jsonl")
+            _rotate_live_journal(journal)
             with open(journal, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(event) + "\n")
             try:
@@ -1369,6 +1429,7 @@ def _observe_http_client_putrequest(
 
 
 def _observe_http_client_getresponse(self: Any, *args: Any, **kwargs: Any) -> Any:
+    global _generation
     if _http_owns():
         return _orig_http_getresponse(self, *args, **kwargs)
     pending = getattr(self, "_vantio_pending", None)
@@ -1381,6 +1442,7 @@ def _observe_http_client_getresponse(self: Any, *args: Any, **kwargs: Any) -> An
     if pending and isinstance(pending.get("rec"), dict):
         status = getattr(resp, "status", None)
         rec = pending["rec"]
+        _generation += 1
         rec["status"] = _normalize_http_status(status)
         rec["ok"] = _ok_for_http_status(status)
         rec["applicationStatus"] = _application_status(status)
@@ -2364,6 +2426,15 @@ def _run_record_interval_ms(value: Optional[str] = None) -> int:
         return _RUN_INTERVAL_DEFAULT_MS
 
 
+def _run_record_heartbeat_s(interval_ms: int) -> float:
+    """Seconds after which an unchanged running record is rewritten anyway.
+
+    Half the grace a reader allows (runStateOf: 3 intervals, at least 15 s).
+    Same rule as runRecordHeartbeatMs in the CLI.
+    """
+    return max(15000, interval_ms * 3) / 2 / 1000.0
+
+
 def start_running_record() -> None:
     """Keep ~/.vantio/runs/<trace>.json up to date while the process runs.
 
@@ -2393,8 +2464,14 @@ def start_running_record() -> None:
         stop = threading.Event()
         _run_stop = stop
 
+    heartbeat = _run_record_heartbeat_s(interval)
+
     def loop() -> None:
         while not stop.wait(interval / 1000.0):
+            # VAN-590: no rewrite when no call changed, except a heartbeat that
+            # keeps generated_at fresh enough to read as running.
+            if _written_generation == _generation and time.monotonic() - _run_last_write < heartbeat:
+                continue
             _write_running()
 
     thread = threading.Thread(target=loop, name="vantio-run-record", daemon=True)
@@ -2465,11 +2542,42 @@ def _note_running(rec: dict[str, Any]) -> None:
         return
 
 
+_run_write_warned = False
+
+
+def _warn_run_write_once(exc: BaseException) -> None:
+    """Name the first failed run-record write on stderr (VAN-590)."""
+    global _run_write_warned
+    if _run_write_warned:
+        return
+    _run_write_warned = True
+    try:
+        detail = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+        sys.stderr.write(
+            f"[ ∅ VANTIO ] could not write the run record: {detail}. "
+            "The agent continues. Later failures are not shown.\n"
+        )
+    except Exception:
+        pass
+
+
 def _write_run_log(running: bool = False) -> None:
-    global _run_tmp_seq
+    global _run_tmp_seq, _written_generation
     if _run_owner_pid is not None and _run_owner_pid != os.getpid():
         return
+    # No _lock here: uninstall() calls this while holding it.
+    generation = _generation
     calls_now = list(_calls)
+    over_calls = int(_overflow["calls"])
+    over_no_host = int(_overflow["no_host"])
+    over_hosts: set[str] = set()
+    for _ in range(3):
+        try:
+            # Another thread may add a host while this copies the set.
+            over_hosts = set(_overflow["hosts"])
+            break
+        except RuntimeError:
+            continue
     if not calls_now or not _trace_id:
         return
     try:
@@ -2481,7 +2589,7 @@ def _write_run_log(running: bool = False) -> None:
         # in `calls`, but it is left out of the call count. It is shown as its
         # own count instead.
         counted = _counted_calls(calls_now)
-        hosts = sorted({c["hostname"] for c in counted})
+        hosts = sorted({c["hostname"] for c in counted} | over_hosts)
         mediations = sorted({c.get("mediation") or "python_urllib" for c in calls_now})
         optics_status, application_status = _rollup_status(counted)
         customer = summarize_customer_fields(counted, application_status)
@@ -2506,10 +2614,13 @@ def _write_run_log(running: bool = False) -> None:
             "started_at": datetime.fromtimestamp(_started_ms, timezone.utc).isoformat() if _started_ms else now.isoformat(),
             "generated_at": now.isoformat(),
             **({"run_state": "running", "update_interval_ms": _run_interval_ms} if running else {}),
+            # VAN-590: `calls` lists at most calls_limit calls. The summary counts all.
+            "truncated": over_calls > 0,
+            **({"calls_limit": _run_max_calls, "calls_dropped": over_calls} if over_calls > 0 else {}),
             "calls": calls_now,
             "summary": {
-                "total_calls": len(counted),
-                "calls_without_host": len(calls_now) - len(counted),
+                "total_calls": len(counted) + (over_calls - over_no_host),
+                "calls_without_host": len(calls_now) - len(counted) + over_no_host,
                 "hosts": hosts,
                 "opticsStatus": optics_status,
                 "applicationStatus": application_status,
@@ -2539,8 +2650,10 @@ def _write_run_log(running: bool = False) -> None:
             except OSError:
                 pass
             raise
-    except Exception:
-        return
+        _written_generation = generation
+    except Exception as exc:
+        # A log write never stops the agent. The first failure is named once.
+        _warn_run_write_once(exc)
 
 
 def _finish_run_log() -> None:
@@ -2553,12 +2666,24 @@ def _finish_run_log() -> None:
         _run_owner_pid = None
 
 
+def _reset_overflow() -> None:
+    """Called under _lock when a new run starts."""
+    global _run_max_calls, _generation, _written_generation
+    _run_max_calls = _run_record_max_calls()
+    _overflow["calls"] = 0
+    _overflow["no_host"] = 0
+    _overflow["hosts"] = set()
+    _generation = 0
+    _written_generation = -1
+
+
 def install(trace_id: str) -> None:
     global _depth, _started_ms, _trace_id
     with _lock:
         _depth += 1
         if _depth == 1:
             _calls.clear()
+            _reset_overflow()
             _started_ms = time.time()
             _trace_id = trace_id
             _load_policy()
