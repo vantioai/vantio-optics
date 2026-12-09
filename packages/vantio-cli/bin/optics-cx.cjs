@@ -5,6 +5,11 @@
 
 const SCHEMA_STATUS = "unstable-pre-1.0";
 
+// VAN-588: one version for every `--json` document the CLI prints. A change to
+// a key name or meaning in that output bumps it. Run files on disk are not
+// covered by this identifier.
+const CLI_SCHEMA = "vantio.optics.cli.v1";
+
 const VOCABULARY = Object.freeze([
   "OBSERVED",
   "NOT_OBSERVED",
@@ -132,8 +137,27 @@ function telemetryPosture(env) {
   return "off";
 }
 
+// Every `--json` document starts with `schema`, then `schema_status`. A body
+// must not bring its own `schema`; the CLI schema always wins.
 function withSchema(body) {
-  return Object.assign({ schema_status: SCHEMA_STATUS }, body);
+  return Object.assign({ schema: CLI_SCHEMA, schema_status: SCHEMA_STATUS }, body, { schema: CLI_SCHEMA });
+}
+
+// VAN-588: one call in `--json` output. `host` is the destination host of the
+// call. Every key is snake_case.
+function publicCallView(call) {
+  const view = displayCall(call);
+  return {
+    host: view.hostname,
+    provider: view.provider,
+    method: view.method,
+    path: view.path,
+    bytes: view.bytes,
+    ts: view.ts,
+    http_status: view.httpStatus,
+    optics_status: view.opticsStatus,
+    application_status: view.applicationStatus,
+  };
 }
 
 // VAN-588: ANSI colour only when NO_COLOR is unset or empty, stdout is a
@@ -200,6 +224,7 @@ function parseArgsErrorLine(command, err, options) {
 }
 
 module.exports = {
+  CLI_SCHEMA,
   SCHEMA_STATUS,
   VOCABULARY,
   HUMAN,
@@ -219,4 +244,5 @@ module.exports = {
   editDistance,
   closestName,
   parseArgsErrorLine,
+  publicCallView,
 };

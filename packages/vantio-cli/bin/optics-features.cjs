@@ -34,7 +34,9 @@ const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
 const COVERAGE_SCHEMA = "vantio.optics.coverage.v1";
 const ALLOWLIST_SCHEMA = "vantio.optics.allowlist.v1";
 const SEEN_SCHEMA = "vantio.optics.seen_destinations.v1";
-const EXPORT_SCHEMA = "vantio.optics.export.v1";
+// v2 (VAN-588): `destination` is `host`, and a recorded call's optics_status
+// is SUCCESS, as in every other command. Only export output uses this.
+const EXPORT_SCHEMA = "vantio.optics.export.v2";
 const ALERT_SCHEMA = "vantio.optics.new_destination.v1";
 const LIVE_SCHEMA = "vantio.optics.live.v1";
 const LIVE_BUFFER_MAX = 1000;
@@ -1204,11 +1206,12 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     time: observation.time,
     program: observation.program,
     destination: observation.display,
+    target_kind: observation.kind === "mcp_tool" ? "mcp_tool" : "connection",
     method: observation.method,
     path: observation.path,
     bytes: observation.bytes,
     http_status: observation.http_status,
-    optics_status: "OBSERVED",
+    optics_status: "SUCCESS",
     // VAN-394: set only on a call with no known host, as in coverage --json.
     no_host: observation.no_host ? true : undefined,
     authority,
@@ -1231,11 +1234,12 @@ function exportEventFromAlert(alert, observation) {
     time: alert.first_connection,
     program: alert.program,
     destination: alert.destination,
+    target_kind: alert.kind === "mcp_tool" ? "mcp_tool" : "connection",
     method: observation ? observation.method : null,
     path: observation ? observation.path : null,
     bytes: observation ? observation.bytes : null,
     http_status: observation ? observation.http_status : null,
-    optics_status: "OBSERVED",
+    optics_status: "SUCCESS",
     authority: alert.authority,
     trace_id: alert.trace_id,
     otel_trace_id: otelHex(alert.trace_id || `${alert.program}\n${alert.destination}`, 32),
@@ -1391,7 +1395,9 @@ function publicExportEvent(event) {
     kind: event.kind,
     time: event.time,
     program: event.program,
-    destination: event.destination,
+    // VAN-588: an MCP tool is named in `tool`, never in `host`.
+    host: event.target_kind === "mcp_tool" ? null : event.destination,
+    tool: event.target_kind === "mcp_tool" ? event.destination : null,
     method: event.method,
     path: event.path,
     bytes: event.bytes,
@@ -1407,6 +1413,35 @@ function publicExportEvent(event) {
     system_hostname: event.system_hostname,
     no_host: event.no_host ? true : undefined,
   };
+}
+
+// VAN-588: key names for coverage and destinations `--json` output. `host` is
+// the destination host of a call; `system_hostname` is the machine. An MCP
+// tool row (`kind` `mcp_tool`) names a tool, not a host: it gets `tool`, and
+// `host` is null. The `allowlist` echo keeps the allowlist file's own keys.
+// A per-item `schema` is dropped: the document's top-level `schema` covers it.
+const OUTPUT_KEY_RENAMES = Object.freeze({
+  destination: "host",
+  hostname: "system_hostname",
+  host_source: "system_hostname_source",
+});
+
+function outputKeys(value, key) {
+  if (key === "allowlist") return value;
+  if (Array.isArray(value)) return value.map((item) => outputKeys(item, null));
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  const tool = value.kind === "mcp_tool";
+  for (const [name, item] of Object.entries(value)) {
+    if (name === "schema") continue;
+    if (tool && name === "destination") {
+      out.host = null;
+      out.tool = item;
+      continue;
+    }
+    out[OUTPUT_KEY_RENAMES[name] || name] = outputKeys(item, name);
+  }
+  return out;
 }
 
 function formatJsonLines(events) {
@@ -1744,7 +1779,7 @@ function coverageCommand(args) {
     procNote: proc.readable ? null : { id: "proc_unreadable", summary: proc.reason },
   });
   if (values.json) {
-    process.stdout.write(`${JSON.stringify(withSchema(Object.assign({ command: "coverage" }, coverage)), null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(withSchema(Object.assign({ command: "coverage" }, outputKeys(coverage, null))), null, 2)}\n`);
     return;
   }
   process.stdout.write(formatCoverageText(coverage));
@@ -1793,9 +1828,8 @@ function destinationsCommand(args) {
   }
   const report = withSchema({
     command: "destinations",
-    schema: ALERT_SCHEMA,
     dry_run: values["dry-run"] === true,
-    alerts: evaluated.alerts,
+    alerts: outputKeys(evaluated.alerts, null),
   });
   if (values.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -1853,6 +1887,9 @@ async function exportCommand(args) {
   if (values.jsonl === "-" && values.syslog === "-") {
     fail("export", "--jsonl=- and --syslog=- both write to stdout");
   }
+  // VAN-588: when stdout carries the events, the one-line status goes to
+  // stderr so stdout stays one event per line.
+  const statusOut = sinks.jsonl === "-" || sinks.syslog === "-" ? process.stderr : process.stdout;
   try {
     checkExportSinks(sinks);
   } catch (err) {
@@ -1878,7 +1915,7 @@ async function exportCommand(args) {
   if (values["dry-run"] || events.length === 0) {
     const report = withSchema({
       command: "export",
-      schema: EXPORT_SCHEMA,
+      event_schema: EXPORT_SCHEMA,
       dry_run: values["dry-run"] === true,
       events: events.length,
       alerts: evaluated.alerts.length,
@@ -1886,8 +1923,8 @@ async function exportCommand(args) {
       delivered: false,
     });
     if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    else if (events.length === 0) process.stdout.write("No events.\n");
-    else process.stdout.write(`Dry run. ${events.length} event(s), ${evaluated.alerts.length} new destination flag(s). Nothing was sent.\n`);
+    else if (events.length === 0) statusOut.write("No events.\n");
+    else statusOut.write(`Dry run. ${events.length} event(s), ${evaluated.alerts.length} new destination flag(s). Nothing was sent.\n`);
     return;
   }
   let delivered;
@@ -1906,7 +1943,7 @@ async function exportCommand(args) {
   }
   const report = withSchema({
     command: "export",
-    schema: EXPORT_SCHEMA,
+    event_schema: EXPORT_SCHEMA,
     dry_run: false,
     events: events.length,
     alerts: evaluated.alerts.length,
@@ -1914,7 +1951,7 @@ async function exportCommand(args) {
     delivered: true,
   });
   if (values.json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-  else process.stdout.write(`Exported ${events.length} event(s) to ${delivered.join(", ")}.\n`);
+  else statusOut.write(`Exported ${events.length} event(s) to ${delivered.join(", ")}.\n`);
 }
 
 function connectionDepth(conn, byPid) {
@@ -2296,7 +2333,7 @@ function liveToExportEvent(event) {
     path: event.path || null,
     bytes: event.bytes == null ? null : event.bytes,
     http_status: event.http_status == null ? null : event.http_status,
-    optics_status: "OBSERVED",
+    optics_status: "SUCCESS",
     authority: event.authority || "outside_authority",
     trace_id: event.trace_id || null,
     otel_trace_id: otelHex(trace, 32),

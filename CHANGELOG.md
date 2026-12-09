@@ -54,6 +54,49 @@ The package changelog in this tree records 3.1.1 as a publication of the 3.1.0 b
 
 As of 2026-11-19 the two versions below are also on the registries. The notes under them describe this tree.
 
+### `@vantio/cli` source after 0.3.27 (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
+
+Not on npm. For the next minor release. VAN-588, approved by Zach on 2026-12-09 (VAN-599 item 14): one breaking change, with no period that prints both key sets.
+
+**BREAKING.** Every `--json` document the CLI prints now follows one versioned contract, `vantio.optics.cli.v1`:
+
+- Every document starts with `"schema": "vantio.optics.cli.v1"`, then `schema_status` (still `unstable-pre-1.0`) and `command`. A later key change bumps the version.
+- Every key is snake_case.
+- `host` is the destination host of a call in every command. `system_hostname` is the machine. An MCP tool row names the tool in `tool` and has `host` null.
+- Status fields use the tokens `vantio status --json` lists in `vocabulary`. A recorded call's `optics_status` is `SUCCESS` everywhere, export included.
+- With `--json`, stdout carries only the JSON document. `vantio run --json` sends the program's own stdout to stderr. With `export --jsonl=-` or `--syslog=-`, the one-line status goes to stderr.
+- Export lines, syslog bodies and the webhook body move to `vantio.optics.export.v2`.
+
+Run files on disk (`~/.vantio/runs/*.json`, `live.jsonl`, `seen-destinations.json`) are **not** changed. They keep `hostname` and their own keys. The run-record schema is VAN-593. OTLP attributes are not changed.
+
+| Command | Old key | New key |
+| --- | --- | --- |
+| every `--json` document | (none) | `schema`: `vantio.optics.cli.v1` |
+| `run`, `demo`, `discover`, `prove`, `prove` summary, `search`, `tail`, `status` (all nested objects) | `opticsStatus` | `optics_status` |
+| `run`, `demo`, `discover`, `prove`, `prove` summary, `search`, `tail` | `applicationStatus` | `application_status` |
+| `demo`, and `calls[]` in `prove`, `search`, `tail` | `httpStatus` | `http_status` |
+| `calls[]` in `prove`, `search`, `tail` | `hostname` | `host` |
+| `coverage`: `connections[]`, `systems[].connections[]`, `systems[].under_authority[]`, `systems[].outside_authority[]` | `destination` | `host` (a connection row) |
+| `coverage` and `destinations`, an MCP tool row (`kind` `mcp_tool`) | `destination` (the tool label) | `tool`, with `host` null |
+| `coverage`: `system`, `systems[]` | `hostname` | `system_hostname` |
+| `coverage`: `systems[]` | `host_source` | `system_hostname_source` |
+| `coverage` | `schema`: `vantio.optics.coverage.v1` | `schema`: `vantio.optics.cli.v1` |
+| `destinations`: `alerts[]` | `destination` | `host` |
+| `destinations`: `alerts[]` | `schema`: `vantio.optics.new_destination.v1` | removed (the document's `schema` covers it) |
+| `destinations` | `schema`: `vantio.optics.new_destination.v1` | `schema`: `vantio.optics.cli.v1` |
+| `export --json` | `schema`: `vantio.optics.export.v1` | `schema`: `vantio.optics.cli.v1`, plus `event_schema`: `vantio.optics.export.v2` |
+| export lines, syslog body, webhook `events[]` | `destination` | `host`, or `tool` with `host` null for an MCP tool. Every line has both keys |
+| export lines, syslog body, webhook `events[]` | `optics_status`: `OBSERVED` | `optics_status`: `SUCCESS` |
+| export lines, syslog body, webhook body | `schema`: `vantio.optics.export.v1` | `schema`: `vantio.optics.export.v2` |
+
+Unchanged: `coverage`'s `allowlist` echo keeps the allowlist file's keys (`destinations`, `mcp_tools`). `discover` `hosts[].host` and `diff` `hosts_changed[].host` already used `host`.
+
+Output streams:
+
+| Command | Before | After |
+| --- | --- | --- |
+| `vantio run --json <program>` | The program's stdout and the JSON shared stdout | stdout is the JSON only. The program's stdout goes to stderr |
+| `vantio export --jsonl=-` / `--syslog=-` | `Exported N event(s) …` printed on stdout after the events | That line goes to stderr |
 ### `@vantio/cli` source after 0.3.27 (unreleased)
 
 Not on npm. VAN-588:

@@ -109,9 +109,9 @@ describe("vantio demo", () => {
       assert.equal(body.schema_status, "unstable-pre-1.0");
       assert.equal(body.method, "POST");
       assert.equal(body.path, "/v1/chat/completions");
-      assert.equal(body.httpStatus, 200);
-      assert.equal(body.opticsStatus, "SUCCESS");
-      assert.equal(body.applicationStatus, "SUCCESS");
+      assert.equal(body.http_status, 200);
+      assert.equal(body.optics_status, "SUCCESS");
+      assert.equal(body.application_status, "SUCCESS");
       assert.equal(body.duration_ms, 0);
       assert.equal(body.network, "none");
       assert.equal(body.content, null);
@@ -159,10 +159,10 @@ describe("vantio status", () => {
       assert.equal(body.schema_status, "unstable-pre-1.0");
       assert.equal(body.install.version, "0.3.27");
       assert.equal(body.registry.checked, false);
-      assert.equal(body.registry.opticsStatus, "NOT_OBSERVED");
+      assert.equal(body.registry.optics_status, "NOT_OBSERVED");
       assert.equal(body.telemetry.posture, "disabled");
       assert.equal(body.first_run_since_install, true);
-      assert.ok(body.sdks.some((sdk) => sdk.opticsStatus === "UNSUPPORTED"));
+      assert.ok(body.sdks.some((sdk) => sdk.optics_status === "UNSUPPORTED"));
       assert.ok(body.vocabulary.includes("PARTIAL"));
       assert.ok(body.vocabulary.includes("OPTICS_ERROR"));
       assert.doesNotMatch(stdout, ENFORCEMENT);
@@ -208,7 +208,7 @@ describe("vantio status", () => {
       const body = JSON.parse(stdout);
       assert.equal(body.registry.checked, true);
       assert.equal(body.registry.version, "0.3.24");
-      assert.equal(body.registry.opticsStatus, "SUCCESS");
+      assert.equal(body.registry.optics_status, "SUCCESS");
       assert.match(readFileSync(npmLog, "utf8"), /called/);
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -235,9 +235,9 @@ describe("stored HTTP fixtures", () => {
         assert.equal(proved.code, 0, proved.stderr);
         const body = JSON.parse(proved.stdout);
         assert.equal(body.schema_status, "unstable-pre-1.0");
-        assert.equal(body.calls[0].opticsStatus, "SUCCESS");
-        assert.equal(body.calls[0].applicationStatus, token);
-        assert.equal(body.calls[0].httpStatus, status);
+        assert.equal(body.calls[0].optics_status, "SUCCESS");
+        assert.equal(body.calls[0].application_status, token);
+        assert.equal(body.calls[0].http_status, status);
         assert.equal(body.calls[0].ok, undefined);
         const md = await runCli(["prove", "--run", `0x${name}fixture`, "--format=md"], { HOME: home });
         assert.equal(md.code, 0, md.stderr);
@@ -249,7 +249,7 @@ describe("stored HTTP fixtures", () => {
         assert.equal(searched.code, 0, searched.stderr);
         const found = JSON.parse(searched.stdout);
         assert.equal(found.schema_status, "unstable-pre-1.0");
-        assert.equal(found.calls[0].applicationStatus, token);
+        assert.equal(found.calls[0].application_status, token);
       } finally {
         rmSync(home, { recursive: true, force: true });
       }
@@ -380,7 +380,7 @@ describe("unstable json schema_status", () => {
       assert.equal(body.schema_status, "unstable-pre-1.0");
       assert.equal(body.command, "run");
       assert.equal(body.exit_code, 0);
-      assert.equal(body.opticsStatus, "SUCCESS");
+      assert.equal(body.optics_status, "SUCCESS");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
