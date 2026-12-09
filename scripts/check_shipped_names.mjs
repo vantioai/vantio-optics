@@ -76,27 +76,11 @@ export const ALLOW = {
 
 /**
  * Hits that open pull requests already remove, as file -> most hits allowed.
- * vantio-optics#64 (VAN-383): package descriptions and keywords, server.json,
- *   the MCP README, tool descriptions and tool output, extension.js.
- * vantio-optics#77: the "Shadow AI Discover" note in optics_discover_local
- *   (#64 keeps the name in its new wording).
- * vantio-optics#76: the MCP README Enforce lines and the Node and Python SDK
- *   README first lines (#19 and #63 change the SDK README lines too).
+ * Empty since the Optics trust release candidate (VAN-611) removed the last
+ * hits that #64, #76 and #77 were going to remove. Keep the mechanism for the
+ * next rename.
  */
-export const PENDING = {
-  "extensions/vantio-optics/extension.js": 2,
-  "extensions/vantio-optics/package.json": 2,
-  "packages/vantio-agent-sdk/package.json": 2,
-  "packages/vantio-agent-sdk/README.md": 1,
-  "packages/vantio-agent-sdk-py/pyproject.toml": 2,
-  "packages/vantio-agent-sdk-py/README.md": 1,
-  "packages/vantio-optics-mcp/README.md": 3,
-  "packages/vantio-optics-mcp/package.json": 1,
-  "packages/vantio-optics-mcp/server.json": 1,
-  "packages/vantio-optics-mcp/bin/vantio-optics-mcp.js": 1,
-  "packages/vantio-optics-mcp/src/runs.js": 4,
-  "packages/vantio-optics-mcp/src/server.js": 5,
-};
+export const PENDING = {};
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "__pycache__", "dist"]);
 

@@ -145,20 +145,20 @@ test("other text on an allowed line still counts", (t) => {
   assert.match(text, new RegExp(`FAIL ${ALLOWED_FILE}:${line}: sight-loop`));
 });
 
+// PENDING is empty in this checkout, so the limit is passed in (VAN-611).
 test("a pending file fails once it has more hits than its limit", (t) => {
   const root = fixture(t);
-  append(root, PENDING_FILE, `\n// ${SIGHT}\n`);
-  const { code, text } = report(checkShippedNames(root));
+  append(root, PENDING_FILE, `\n// ${SIGHT}\n// ${SIGHT}\n`);
+  const { code, text } = report(checkShippedNames(root, { pending: { [PENDING_FILE]: 1 } }));
   assert.equal(code, 1, text);
   assert.match(text, new RegExp(`FAIL ${PENDING_FILE}:\\d+: sight-loop`));
 });
 
-test("a pending file with fewer hits than its limit passes", (t) => {
+test("a pending file with no more hits than its limit passes", (t) => {
   const root = fixture(t);
-  const file = path.join(root, PENDING_FILE);
-  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/Sight Loop/g, "Observe"));
-  const { code, text } = report(checkShippedNames(root));
-  assert.equal(code, 0, text);
+  append(root, PENDING_FILE, `\n// ${SIGHT}\n`);
+  assert.equal(report(checkShippedNames(root, { pending: { [PENDING_FILE]: 1 } })).code, 0);
+  assert.equal(report(checkShippedNames(root)).code, 1, "negative: with no limit the same hit fails");
 });
 
 test("with no pending limits every remaining hit fails", (t) => {
