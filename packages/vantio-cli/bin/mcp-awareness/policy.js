@@ -1,6 +1,7 @@
 /**
- * Operator policy normalization and the allow/deny decision.
- * A mode other than "enforce" is observe. A dropped rule never becomes an allow.
+ * Operator policy normalization and the recorded allow/deny judgement.
+ * Optics observes only (VAN-583): the judgement is written to the record and
+ * never withholds or changes a frame. A dropped rule never becomes an allow.
  */
 
 import { MAX_RETAIN_BYTES, MAX_RETAIN_KEYS } from "./bounds.js";
@@ -37,15 +38,14 @@ function blank() {
 
 export function normalizePolicy(raw) {
   const root = raw && typeof raw === "object" ? raw : {};
-  const mode = root.mode === "enforce" ? "enforce" : "observe";
-  const injection = root.injection === "block" ? "block" : "log";
-  const rug_pull = root.rug_pull === "block" ? "block" : "log";
+  // `mode`, `injection` and `rug_pull` are fixed. A removed "enforce" or
+  // "block" value reads as observe and log.
   const servers = blank();
   const source = root.servers && typeof root.servers === "object" ? root.servers : {};
   for (const serverId of Object.keys(source)) {
     servers[serverId] = normalizeServer(source[serverId]);
   }
-  return { schema: "vantio.mcp_policy.v1", mode, injection, rug_pull, servers };
+  return { schema: "vantio.mcp_policy.v1", mode: "observe", injection: "log", rug_pull: "log", servers };
 }
 
 function normalizeServer(raw) {
@@ -149,8 +149,7 @@ function finding(kind) {
   return { kind };
 }
 
-function posture(mode, deny, informational) {
-  if (mode === "enforce") return deny ? "BLOCK" : informational ? "LOG" : "ALLOW";
+function posture(deny, informational) {
   if (deny) return "WOULD_BLOCK";
   if (informational) return "LOG";
   return "ALLOW";
@@ -161,20 +160,19 @@ function posture(mode, deny, informational) {
  * The return value has no argument strings, descriptions, or raw string ids.
  */
 export function decideEnvelope({ policy, session, direction, envelope, hmacHex }) {
-  const mode = policy && policy.mode === "enforce" ? "enforce" : "observe";
   const findings = [];
   let next = session;
   const server = policy && policy.servers ? policy.servers[session.serverId] : undefined;
 
   if (envelope && envelope.reason === "duplicate_key") {
     // Two keys a reader may take either way (method and Method, or a key given
-    // twice). Refused in enforce whatever the policy says.
+    // twice). Recorded as a deny whatever the policy says.
     findings.push(finding("duplicate_key"));
-    return finish(mode, posture(mode, true, false), findings, next, envelope, hmacHex, { reason: "duplicate_key" });
+    return finish(posture(true, false), findings, next, envelope, hmacHex, { reason: "duplicate_key" });
   }
   if (!envelope || envelope.batch || envelope.malformed) {
     findings.push(finding(envelope && envelope.batch ? "batch_rejected" : "malformed_json"));
-    return finish(mode, "GAP", findings, next, envelope, hmacHex, null);
+    return finish("GAP", findings, next, envelope, hmacHex, null);
   }
   if (envelope.dups) findings.push(finding("duplicate_key"));
   if (envelope.truncated) findings.push(finding("truncated_shape"));
@@ -186,16 +184,12 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
 
   if (!server) {
     findings.push(finding("server_unlisted"));
-    return finish(mode === "enforce" ? "enforce" : "observe", mode === "enforce" ? "BLOCK" : "LOG", findings, next, envelope, hmacHex, {
-      labeled,
-      idHmac,
-      deny: mode === "enforce",
-    });
+    return finish("LOG", findings, next, envelope, hmacHex, { labeled, idHmac });
   }
 
   if (server.policy_incomplete) {
     findings.push(finding("policy_incomplete"));
-    return finish(mode, mode === "enforce" ? "BLOCK" : "LOG", findings, next, envelope, hmacHex, { labeled, idHmac });
+    return finish("LOG", findings, next, envelope, hmacHex, { labeled, idHmac });
   }
 
   if (envelope.kind === "request" && pendingKey && labeled.method) {
@@ -234,7 +228,7 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   }
 
   if (correlated === "tools/list" && envelope.kind === "result") {
-    next = applyList(next, envelope, server, operatorNames, hmacHex, findings, policy);
+    next = applyList(next, envelope, server, operatorNames, hmacHex, findings);
   } else if (envelope.kind === "result" && listTools(envelope.map) && correlated !== "tools/list") {
     findings.push(finding("unmatched_result"));
   }
@@ -266,18 +260,18 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   // MCP: every method outside notifications/ is a request, and a request has
   // a string or integer id. Without one the frame would pass as a notification
   // while a server may still run it. A frame with a method and a result or an
-  // error is two messages in one. Both are refused in enforce.
+  // error is two messages in one. Both are recorded as a deny.
   const needsId = typeof envelope.method === "string" && !envelope.method.startsWith("notifications/");
   const noId = needsId && envelope.idType !== "number" && envelope.idType !== "string";
   if (envelope.mixed || noId) {
     const reason = envelope.mixed ? "mixed_frame" : "missing_id";
     findings.push(finding(reason));
-    return finish(mode, posture(mode, true, false), findings, next, envelope, hmacHex, { labeled, idHmac, nameInfo, toolHmac, reason });
+    return finish(posture(true, false), findings, next, envelope, hmacHex, { labeled, idHmac, nameInfo, toolHmac, reason });
   }
 
-  const security = securityDeny(findings, policy, mode, labeled.method, envelope.kind);
+  const security = securityDeny(findings, envelope.kind);
   if (security.blocked) {
-    return finish(mode, posture(mode, true, false), findings, next, envelope, hmacHex, {
+    return finish(posture(true, false), findings, next, envelope, hmacHex, {
       labeled,
       idHmac,
       nameInfo,
@@ -289,7 +283,7 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   }
 
   if (labeled.method === "tools/list" && envelope.kind === "request") {
-    return finish(mode, findings.length ? "LOG" : "ALLOW", findings, next, envelope, hmacHex, {
+    return finish(findings.length ? "LOG" : "ALLOW", findings, next, envelope, hmacHex, {
       labeled,
       idHmac,
       reason: findings.length ? findings[0].kind : "allow",
@@ -297,11 +291,11 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   }
 
   if (labeled.method === "tools/call" && envelope.kind === "request") {
-    return decideCall(mode, policy, server, next, envelope, hmacHex, findings, nameInfo, toolHmac, call, labeled, idHmac);
+    return decideCall(server, next, envelope, hmacHex, findings, nameInfo, toolHmac, call, labeled, idHmac);
   }
 
   if (findings.some((f) => f.kind === "unmatched_result")) {
-    return finish(mode, mode === "enforce" ? "BLOCK" : findings.length > 1 ? "LOG" : "ALLOW", findings, next, envelope, hmacHex, {
+    return finish(findings.length > 1 ? "LOG" : "ALLOW", findings, next, envelope, hmacHex, {
       labeled,
       idHmac,
       reason: "unmatched_result",
@@ -310,7 +304,7 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
 
   if (envelope.kind === "request" && !PASSTHROUGH_REQUESTS.has(labeled.method)) {
     const deny = server.default !== "allow";
-    return finish(mode, posture(mode, deny, findings.length > 0 && !deny), findings, next, envelope, hmacHex, {
+    return finish(posture(deny, findings.length > 0 && !deny), findings, next, envelope, hmacHex, {
       labeled,
       idHmac,
       reason: findings[0] ? findings[0].kind : "default_effect",
@@ -319,7 +313,7 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
 
   if (findings.length) {
     const deny = findings.some((f) => f.kind === "duplicate_key" || f.kind === "truncated_shape" || f.kind === "hash_unbounded");
-    return finish(mode, posture(mode, deny, !deny), findings, next, envelope, hmacHex, {
+    return finish(posture(deny, !deny), findings, next, envelope, hmacHex, {
       labeled,
       idHmac,
       nameInfo,
@@ -327,12 +321,12 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
       reason: findings[0].kind,
     });
   }
-  return finish(mode, "ALLOW", findings, next, envelope, hmacHex, { labeled, idHmac, reason: "allow" });
+  return finish("ALLOW", findings, next, envelope, hmacHex, { labeled, idHmac, reason: "allow" });
 }
 
 const PASSTHROUGH_REQUESTS = new Set(["tools/list", "initialize", "ping"]);
 
-function decideCall(mode, policy, server, session, envelope, hmacHex, findings, nameInfo, toolHmac, call, labeled, idHmac) {
+function decideCall(server, session, envelope, hmacHex, findings, nameInfo, toolHmac, call, labeled, idHmac) {
   const toolName = nameInfo && nameInfo.operatorExact ? call.nameNode.v : undefined;
   if (session.stale) findings.push(finding("stale_catalog"));
   const row = toolName ? session.tools[toolName] : undefined;
@@ -358,7 +352,6 @@ function decideCall(mode, policy, server, session, envelope, hmacHex, findings, 
   );
   let effect = server.default;
   let reason = "default_effect";
-  const staleOrUnknown = session.stale || findings.some((f) => f.kind === "catalog_unknown" || f.kind === "stale_catalog");
   const rule = !spoof && !retained.truncated && toolName ? firstRule(server, toolName, folded.args, retained.retained) : null;
   if (retained.truncated || findings.some((f) => f.kind === "truncated_shape" || f.kind === "hash_unbounded")) {
     effect = "deny";
@@ -366,9 +359,6 @@ function decideCall(mode, policy, server, session, envelope, hmacHex, findings, 
   } else if (spoof || findings.some((f) => f.kind === "unadvertised_tool")) {
     effect = "deny";
     reason = folded.ambiguous ? "duplicate_key" : nameInfo && nameInfo.findings[0] ? nameInfo.findings[0] : "unadvertised_tool";
-  } else if (staleOrUnknown && mode === "enforce") {
-    effect = "deny";
-    reason = session.stale ? "stale_catalog" : "catalog_unknown";
   } else if (rule) {
     effect = rule.effect;
     reason = rule.reject ? "path_rejected" : "argument_rule";
@@ -381,17 +371,13 @@ function decideCall(mode, policy, server, session, envelope, hmacHex, findings, 
     reason = "class_effect";
   }
 
-  if (findings.some((f) => f.kind === "rug_pull_description" || f.kind === "rug_pull_schema") && policy.rug_pull === "block") {
-    effect = "deny";
-    reason = findings.find((f) => f.kind.startsWith("rug_pull")).kind;
-  }
   if (findings.some((f) => f.kind === "pending_overflow")) {
     effect = "deny";
     reason = "pending_overflow";
   }
 
   const deny = effect === "deny";
-  return finish(mode, posture(mode, deny, findings.length > 0 && !deny), findings, session, envelope, hmacHex, {
+  return finish(posture(deny, findings.length > 0 && !deny), findings, session, envelope, hmacHex, {
     labeled,
     idHmac,
     nameInfo,
@@ -468,32 +454,17 @@ const SPOOF_KINDS = [
   "confusable_name",
   "tool_name_type",
 ];
-const INJECTION_KINDS = [
-  "embedded_jsonrpc",
-  "embedded_tool_catalog",
-  "chat_role_frame",
-  "control_token",
-  "hidden_unicode_channel",
-  "server_sampling_request",
-];
-
-function securityDeny(findings, policy, mode, method, kind) {
+// Injection and rug-pull findings are log-only: they are recorded and never
+// change the recorded allow/deny judgement.
+function securityDeny(findings, kind) {
   const kinds = new Set(findings.map((f) => f.kind));
   const spoof = SPOOF_KINDS.find((item) => kinds.has(item));
   if (spoof) return { blocked: true, reason: spoof };
   if (kinds.has("pending_overflow") && kind === "request") return { blocked: true, reason: "pending_overflow" };
-  const injectionHit = INJECTION_KINDS.find((item) => kinds.has(item));
-  if (injectionHit && policy.injection === "block") return { blocked: true, reason: injectionHit };
-  if (method === "sampling/createMessage" && policy.injection === "block") {
-    return { blocked: true, reason: "server_sampling_request" };
-  }
-  const rug = ["server_instructions_changed", "rug_pull_description", "rug_pull_schema"].find((item) => kinds.has(item));
-  if (rug && policy.rug_pull === "block") return { blocked: true, reason: rug };
-  if (kinds.has("hash_unbounded") && mode === "enforce") return { blocked: true, reason: "hash_unbounded" };
-  return { blocked: false, reason: injectionHit || "" };
+  return { blocked: false, reason: "" };
 }
 
-function applyList(session, envelope, server, operatorNames, hmacHex, findings, policy) {
+function applyList(session, envelope, server, operatorNames, hmacHex, findings) {
   const page = listTools(envelope.map);
   const next = {
     ...session,
@@ -586,7 +557,7 @@ function lookupTool(session, rawName, operatorExact, toolHmac) {
   return session.tools[`h:${toolHmac}`];
 }
 
-function finish(mode, action, findings, session, envelope, hmacHex, extra) {
+function finish(action, findings, session, envelope, hmacHex, extra) {
   const info = extra || {};
   const labeled = info.labeled || { method_class: "other" };
   const recordBase = {

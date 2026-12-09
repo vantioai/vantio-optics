@@ -1,19 +1,19 @@
 /**
  * Runtime closed over a process-local HMAC key.
  * Production code reaches this only through createRuntime(), which generates the key.
+ * Every entry point observes and records. None withholds or rewrites a frame (VAN-583).
  */
 
 import { createHmac, randomBytes } from "node:crypto";
-import { MAX_GATES, MAX_SESSIONS, MAX_TAPS, MAX_TOMBSTONES } from "./bounds.js";
+import { MAX_SESSIONS, MAX_TAPS, MAX_TOMBSTONES } from "./bounds.js";
 import { createSession, readEnvelope } from "./catalog.js";
 import { createFramer, parseJson } from "./parse.js";
 import { decideEnvelope, gapDecision, normalizePolicy } from "./policy.js";
-import { createInProcessGate, createStdioPairGate, tapReadable } from "./observe.js";
+import { tapReadable } from "./observe.js";
 
 export function assemble(key) {
   const store = createStore();
   let taps = 0;
-  let gates = 0;
 
   function hmacHex(text) {
     return createHmac("sha256", key).update(String(text), "utf8").digest("hex");
@@ -24,8 +24,6 @@ export function assemble(key) {
     const session = store.get(meta.serverId);
     if (fr.kind === "ignore") {
       return {
-        forward: true,
-        replacement: null,
         record: recordOf(meta, {
           action: "ALLOW",
           reason: fr.reason || "ignored_non_json",
@@ -44,12 +42,8 @@ export function assemble(key) {
     if (fr.kind !== "json") {
       const reason = fr.reason || fr.kind || "malformed_frame";
       const gap = gapDecision(reason === "oversize" ? "oversize" : reason);
-      const action = policy.mode === "enforce" ? "GAP" : "GAP";
-      const forward = policy.mode !== "enforce";
       return {
-        forward,
-        replacement: null,
-        record: recordOf(meta, { ...gap, action, session }),
+        record: recordOf(meta, { ...gap, action: "GAP", session }),
         session,
       };
     }
@@ -62,8 +56,6 @@ export function assemble(key) {
     if (!tree.ok) {
       const gap = gapDecision(tree.reason || "malformed_json");
       return {
-        forward: policy.mode !== "enforce",
-        replacement: forwardReplacement(policy, meta, fr, gap),
         record: recordOf(meta, { ...gap, session }),
         session,
       };
@@ -81,21 +73,12 @@ export function assemble(key) {
     } catch {
       const gap = gapDecision("malformed_json");
       return {
-        forward: policy.mode !== "enforce",
-        replacement: null,
         record: recordOf(meta, { ...gap, session }),
         session,
       };
     }
     if (decided.session) store.commit(meta.serverId, decided.session);
-    const forward = shouldForward(policy.mode, decided.action);
-    const withheld = !forward;
-    const replacement =
-      meta.pair === true && withheld ? errorFrame(envelope, decided.reason) : null;
     return {
-      forward,
-      replacement,
-      withheld,
       record: recordOf(meta, decided),
       session: decided.session,
     };
@@ -190,62 +173,6 @@ export function assemble(key) {
       if (tap.ok) taps += 1;
       return tap;
     },
-    createInProcessGate(meta) {
-      if (gates >= MAX_GATES) return { ok: false, reason: "cap" };
-      const safe = meta && typeof meta === "object" ? meta : {};
-      const policyObject = normalizePolicy(safe.policy);
-      gates += 1;
-      const stream = createInProcessGate(safe.transport || "stdio", (fr) => {
-        const out = evaluateFrame(
-          {
-            ...safe,
-            policyObject,
-            serverId: safe.serverId || "unspecified",
-            direction: safe.direction || "client_to_server",
-            pair: false,
-          },
-          fr,
-        );
-        if (safe.onRecord) safe.onRecord(out.record);
-        if (out.withheld && safe.onWithheld) safe.onWithheld(out.record);
-        return { forward: out.forward, replacement: null };
-      });
-      return { ok: true, stream };
-    },
-    createStdioPairGate(meta) {
-      if (gates >= MAX_GATES) return { ok: false, reason: "cap" };
-      if (!meta || typeof meta.fromChild?.on !== "function" || !meta.toChild || typeof meta.toChild.write !== "function") {
-        return { ok: false, reason: "not_a_stream" };
-      }
-      const policyObject = normalizePolicy(meta.policy);
-      gates += 1;
-      const gate = createStdioPairGate({
-        fromChild: meta.fromChild,
-        toChild: meta.toChild,
-        enforce: policyObject.mode === "enforce",
-        onFault: () => {
-          const gap = gapDecision("gate_error");
-          if (meta.onRecord) meta.onRecord(recordOf({ ...meta, direction: "client_to_server", transport: "stdio" }, { ...gap, action: "GAP" }));
-        },
-        onClientFrame: (fr) => {
-          const out = evaluateFrame(
-            { ...meta, policyObject, direction: "client_to_server", pair: true },
-            fr,
-          );
-          if (meta.onRecord) meta.onRecord(out.record);
-          return { forward: out.forward, replacement: out.replacement };
-        },
-        onServerFrame: (fr) => {
-          const out = evaluateFrame(
-            { ...meta, policyObject, direction: "server_to_client", pair: true },
-            fr,
-          );
-          if (meta.onRecord) meta.onRecord(out.record);
-          return { forward: out.forward, replacement: out.replacement };
-        },
-      });
-      return { ok: true, ...gate };
-    },
   };
 }
 
@@ -269,12 +196,6 @@ function gapRecord(meta) {
     decision: { action: "GAP", reason: "malformed_frame" },
     retention: { payload: false, values: false },
   };
-}
-
-function shouldForward(mode, action) {
-  if (action === "BLOCK") return false;
-  if (action === "GAP") return mode !== "enforce";
-  return true;
 }
 
 // One ISO string per millisecond. A CR-dense stream makes a record per line.
@@ -311,22 +232,6 @@ function recordOf(meta, decided) {
   if (partial.tool_hmac) record.tool_hmac = partial.tool_hmac;
   if (partial.argument_shape) record.argument_shape = partial.argument_shape;
   return record;
-}
-
-function errorFrame(envelope, reason) {
-  if (!envelope || envelope.idType !== "number" || typeof envelope.idNumber !== "number") {
-    const body = `{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"vantio_mcp_policy_block","data":{"finding":${JSON.stringify(reason || "policy")}}}}\n`;
-    return Buffer.from(body);
-  }
-  const body = `{"jsonrpc":"2.0","id":${envelope.idNumber},"error":{"code":-32001,"message":"vantio_mcp_policy_block","data":{"finding":${JSON.stringify(reason || "policy")}}}}\n`;
-  return Buffer.from(body);
-}
-
-function forwardReplacement(policy, meta, fr, gap) {
-  if (meta.pair !== true || policy.mode !== "enforce") return null;
-  return Buffer.from(
-    `{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"vantio_mcp_policy_block","data":{"finding":${JSON.stringify(gap.reason)}}}}\n`,
-  );
 }
 
 function createStore() {

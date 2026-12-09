@@ -1,8 +1,9 @@
 """MCP stdio awareness for Python children of `vantio run`.
 
-The Node library evaluates a copy of each complete line. This module does
-not listen and does not replace the child process. Observe forwards the
-original line. Enforce withholds a blocked line.
+Observe only (VAN-583). Every write goes to the child first, unchanged and
+at once. The Node library then evaluates a copy of each complete line for the
+record. This module does not listen, does not replace the child process, and
+never withholds or rewrites a byte.
 """
 
 from __future__ import annotations
@@ -24,12 +25,13 @@ def install() -> None:
     if getattr(subprocess, "_vantio_mcp_installed", False):
         return
     subprocess._vantio_mcp_installed = True  # type: ignore[attr-defined]
-    mode = os.environ.get("VANTIO_MCP_MODE") if os.environ.get("VANTIO_MCP_MODE") == "enforce" else "observe"
-    injection = "block" if os.environ.get("VANTIO_MCP_INJECTION") == "block" else "log"
-    rug = "block" if os.environ.get("VANTIO_MCP_RUG_PULL") == "block" else "log"
-    sys.stderr.write(
-        f"[ ∅ VANTIO ] mcp awareness mode={mode} injection={injection} rug_pull={rug}\n"
-    )
+    sys.stderr.write("[ ∅ VANTIO ] mcp awareness mode=observe injection=log rug_pull=log\n")
+    removed = _removed_settings()
+    if removed:
+        sys.stderr.write(
+            f"[ ∅ VANTIO ] {', '.join(removed)}: block mode was removed. "
+            "MCP findings are logged only and every frame is forwarded.\n"
+        )
     original = subprocess.Popen
 
     # A subclass, not a function: other code (vantio-agent-sdk, typing's
@@ -43,6 +45,18 @@ def install() -> None:
                 pass
 
     subprocess.Popen = _AwarePopen  # type: ignore[misc]
+
+
+def _removed_settings() -> list:
+    """`vantio run` already says this once; this covers a direct import."""
+    out = []
+    if os.environ.get("VANTIO_MCP_MODE") == "enforce":
+        out.append("VANTIO_MCP_MODE=enforce")
+    if os.environ.get("VANTIO_MCP_INJECTION") == "block":
+        out.append("VANTIO_MCP_INJECTION=block")
+    if os.environ.get("VANTIO_MCP_RUG_PULL") == "block":
+        out.append("VANTIO_MCP_RUG_PULL=block")
+    return out
 
 
 def _attach(proc: subprocess.Popen, args: tuple, original) -> None:
@@ -60,76 +74,45 @@ def _attach(proc: subprocess.Popen, args: tuple, original) -> None:
     pending = bytearray()
 
     def write(data):
-        if isinstance(data, str):
-            data = data.encode()
-        pending.extend(data)
-        while b"\n" in pending:
-            line, _, rest = bytes(pending).partition(b"\n")
-            del pending[: len(line) + 1]
-            _emit(proc, server_id, line + b"\n", orig_write, original, stdin)
-        return len(data)
+        # The caller's bytes go to the child first, unchanged. The record is
+        # made from a copy afterwards and cannot change what was sent.
+        written = orig_write(data)
+        try:
+            copy = data.encode() if isinstance(data, str) else bytes(data)
+            pending.extend(copy)
+            while b"\n" in pending:
+                line, _, _rest = bytes(pending).partition(b"\n")
+                del pending[: len(line) + 1]
+                _observe(server_id, line + b"\n", original)
+        except Exception:
+            pending.clear()
+        return written
 
     def close():
         if pending:
             tail = bytes(pending)
             pending.clear()
-            _emit(proc, server_id, tail, orig_write, original, stdin)
+            try:
+                _observe(server_id, tail, original)
+            except Exception:
+                pass
         return orig_close()
 
     stdin.write = write  # type: ignore[method-assign]
     stdin.close = close  # type: ignore[method-assign]
 
 
-def _emit(proc, server_id: str, line: bytes, orig_write, original, stdin) -> None:
+def _observe(server_id: str, line: bytes, original) -> None:
     verdict = _ask(line, server_id, original)
     records = verdict.get("records") if isinstance(verdict, dict) else []
     if isinstance(records, list):
         _log(records)
-    error = verdict.get("error") if isinstance(verdict, dict) else None
-    if error:
-        _inject(proc, error if isinstance(error, str) else str(error))
-        return
-    orig_write(_as_stream(line.decode("utf-8", errors="replace"), stdin) if _text(stdin) else line)
-
-
-def _inject(proc, error: str) -> None:
-    """Put the fixed error on the pipe the workload reads. The child keeps the write end."""
-    stdout = proc.stdout
-    if stdout is None or not hasattr(stdout, "read"):
-        return
-    bucket = getattr(stdout, "_vantio_inject", None)
-    if bucket is None:
-        bucket = bytearray()
-        stdout._vantio_inject = bucket  # type: ignore[attr-defined]
-        orig_read = stdout.read
-
-        def read(*args, **kwargs):
-            prefix = bytes(bucket)
-            bucket.clear()
-            data = orig_read(*args, **kwargs)
-            if isinstance(data, str):
-                return prefix.decode("utf-8") + (data or "")
-            return prefix + (data or b"")
-
-        stdout.read = read  # type: ignore[method-assign]
-    bucket.extend(error.encode("utf-8"))
-
-
-def _text(stream) -> bool:
-    return getattr(stream, "encoding", None) not in (None, "")
-
-
-def _as_stream(text: str, stream):
-    if _text(stream):
-        return text
-    return text.encode("utf-8")
 
 
 def _ask(line: bytes, server_id: str, original) -> dict:
     node = shutil.which("node")
-    enforce = os.environ.get("VANTIO_MCP_MODE") == "enforce"
     if node is None or not _HELPER.is_file():
-        return {"records": [], "error": _fixed_error() if enforce else None}
+        return {"records": []}
     env = dict(os.environ)
     try:
         proc = original(
@@ -141,13 +124,13 @@ def _ask(line: bytes, server_id: str, original) -> dict:
         )
         out, _err = proc.communicate(line, timeout=5)
     except Exception:
-        return {"records": [], "error": _fixed_error() if enforce else None}
+        return {"records": []}
     try:
         parsed = json.loads(out.decode("utf-8") if out else "{}")
     except (UnicodeError, json.JSONDecodeError):
-        return {"records": [], "error": _fixed_error() if enforce else None}
+        return {"records": []}
     if not isinstance(parsed, dict):
-        return {"records": [], "error": _fixed_error() if enforce else None}
+        return {"records": []}
     return parsed
 
 
@@ -180,10 +163,3 @@ def _server_id(command: str) -> str:
     if base and all(ch.isalnum() or ch in "_.:-" for ch in base) and len(base) <= 64:
         return base
     return "child"
-
-
-def _fixed_error() -> str:
-    return (
-        '{"jsonrpc":"2.0","id":null,"error":{"code":-32001,'
-        '"message":"vantio_mcp_policy_block","data":{"finding":"policy"}}}\n'
-    )

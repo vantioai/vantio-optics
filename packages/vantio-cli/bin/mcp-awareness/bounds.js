@@ -18,9 +18,8 @@ export const MAX_CANON = 64 * 1024;
 export const MAX_PROPERTY_NAMES = 64;
 export const MAX_ENUM = 16;
 export const MAX_TAPS = 64;
-export const MAX_GATES = 64;
 
-export const ACTIONS = ["ALLOW", "LOG", "WOULD_BLOCK", "BLOCK", "GAP"];
+export const ACTIONS = ["ALLOW", "LOG", "WOULD_BLOCK", "GAP"];
 
 export const KNOWN_METHODS = [
   "initialize",
