@@ -92,7 +92,6 @@ test("vendored library is present in the CLI package", () => {
     "injection.js",
     "observe.js",
     "parse.js",
-    "path-prefix.js",
     "policy.js",
     "runtime.js",
   ]);

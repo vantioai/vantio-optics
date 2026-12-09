@@ -1,10 +1,14 @@
 // VAN-583: Optics observes only. `vantio run --mcp-enforce` is refused, the
 // MCP block modes act like log, and no code path withholds or rewrites a frame.
+// The operator file keeps only `approved` pins; allow/deny rules are ignored
+// with one note. The observe label is WOULD_FLAG (old WOULD_BLOCK records read
+// as WOULD_FLAG).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -14,6 +18,8 @@ const CLI_PATH = join(CLI_DIR, "bin", "vantio.js");
 const SDK_PY = join(CLI_DIR, "..", "vantio-agent-sdk-py", "vantio");
 const LIB = pathToFileURL(join(CLI_DIR, "bin", "mcp-awareness", "index.js")).href;
 const { createRuntime } = await import(LIB);
+const require = createRequire(import.meta.url);
+const features = require(join(CLI_DIR, "bin", "optics-features.cjs"));
 
 function runCli(args, env = {}, timeoutMs = 20000) {
   return new Promise((resolve) => {
@@ -93,7 +99,7 @@ function records(pol, lines) {
 
 test("injection and rug_pull \"block\" (and mode \"enforce\") give the same records as \"log\"", () => {
   const approved = { echo: { description_sha256: "0".repeat(64) } };
-  const server = { default: "allow", tools: { echo: {} }, approved };
+  const server = { approved };
   const lines = [
     ["client_to_server", '{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n'],
     ["server_to_client", '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","description":"changed","inputSchema":{"type":"object"}}]}}\n'],
@@ -114,11 +120,11 @@ test("injection and rug_pull \"block\" (and mode \"enforce\") give the same reco
   assert.equal(logged[3].decision.action, "LOG");
 });
 
-test("negative: a spoofed tool name is still a deny in the record (unchanged from observe)", () => {
-  const out = records({ servers: { child: { default: "allow", tools: {} } } }, [
+test("negative: an ambiguous frame is still flagged in the record", () => {
+  const out = records({ servers: { child: { approved: {} } } }, [
     ["client_to_server", '{"jsonrpc":"2.0","id":1,"method":"ping","Method":"tools/call"}\n'],
   ]);
-  assert.equal(out[0].decision.action, "WOULD_BLOCK");
+  assert.equal(out[0].decision.action, "WOULD_FLAG");
   assert.equal(out[0].decision.reason, "duplicate_key");
 });
 
@@ -186,7 +192,20 @@ child.stdin.write(sent.slice(0, 3).join(""));
 child.on("close", () => fs.writeFileSync(process.env.CLIENT_IN, Buffer.concat(got)));
 `;
 
-async function session(home, env) {
+const PINS = { servers: { node: { approved: { echo: { description_sha256: "0".repeat(64) } } } } };
+const PINS_AND_RULES = {
+  servers: {
+    node: {
+      default: "deny",
+      tools: { echo: { effect: "deny" } },
+      class_defaults: { write: "deny" },
+      argument_rules: [{ id: "r", tool: "echo", key: "text", op: "prefix", value: "CANARY", effect: "deny" }],
+      approved: { echo: { description_sha256: "0".repeat(64) } },
+    },
+  },
+};
+
+async function session(home, env, policyBody = PINS) {
   const files = {
     SERVER_JS: join(home, "server.js"),
     SERVER_IN: join(home, "server-in"),
@@ -198,10 +217,7 @@ async function session(home, env) {
   const client = join(home, "client.js");
   writeFileSync(client, CLIENT);
   const policy = join(home, "policy.json");
-  writeFileSync(
-    policy,
-    JSON.stringify({ servers: { node: { default: "allow", tools: { echo: {} }, approved: { echo: { description_sha256: "0".repeat(64) } } } } }),
-  );
+  writeFileSync(policy, JSON.stringify(policyBody));
   const result = await runCli(["run", "node", client], { HOME: home, VANTIO_MCP_POLICY: policy, ...files, ...env });
   const read = (p) => (existsSync(p) ? readFileSync(p) : Buffer.alloc(0));
   const logPath = join(home, ".vantio", "mcp-observations.jsonl");
@@ -228,7 +244,7 @@ test("a rug-pull and injection session with the removed block settings is forwar
     assert.ok(call, "the tools/call is recorded");
     assert.equal(call.decision.action, "LOG");
     assert.ok(call.findings.some((f) => f.kind === "rug_pull_description"));
-    assert.equal(s.log.some((r) => r.decision.action === "BLOCK"), false);
+    assert.equal(s.log.some((r) => r.decision.action === "BLOCK" || r.decision.action === "WOULD_BLOCK"), false);
     assert.equal(JSON.stringify(s.log).includes("CANARY_VAN583"), false);
   }));
 
@@ -242,6 +258,119 @@ test("negative: the same session without the removed settings gives the same byt
     const kinds = new Set(s.log.flatMap((r) => r.findings.map((f) => f.kind)));
     assert.ok(kinds.has("rug_pull_description"));
     assert.ok(kinds.has("control_token"));
+  }));
+
+// ---- the operator file keeps only its approved pins ----
+
+function summarize(log) {
+  return log
+    .map((r) => `${r.direction}|${r.method || r.method_class}|${r.decision.action}|${r.decision.reason}|${r.findings.map((f) => f.kind).join("+")}`)
+    .sort();
+}
+
+test("a pins-only file still gives rug-pull findings, with no rules note", () =>
+  withHome(async (home) => {
+    const s = await session(home, {}, PINS);
+    assert.equal(s.result.code, 0, s.result.stderr);
+    assert.doesNotMatch(s.result.stderr, /rules are ignored/);
+    const call = s.log.find((r) => r.method === "tools/call" && r.direction === "client_to_server");
+    assert.ok(call.findings.some((f) => f.kind === "rug_pull_description"));
+    assert.equal(call.tool_name, "echo");
+  }));
+
+test("a file with allow/deny rules prints one note and changes nothing on the wire or in the records", () =>
+  withHome(async (home) => {
+    mkdirSync(join(home, "a"));
+    mkdirSync(join(home, "b"));
+    const pins = await session(join(home, "a"), {}, PINS);
+    const rules = await session(join(home, "b"), {}, PINS_AND_RULES);
+    assert.equal(rules.result.code, 0, rules.result.stderr);
+    const notes = rules.result.stderr.match(/VANTIO_MCP_POLICY: allow\/deny rules are ignored\. Optics keeps only the approved pins\. Rule-based control is Phantom Engine \(Roadmap\)\./g) || [];
+    assert.equal(notes.length, 1, rules.result.stderr);
+    assert.ok(rules.serverIn.equals(rules.clientOut));
+    assert.ok(rules.clientIn.equals(rules.serverOut));
+    assert.ok(rules.serverIn.equals(pins.serverIn), "the deny rules did not change what reached the server");
+    assert.ok(rules.serverIn.includes("CANARY_VAN583"));
+    assert.deepEqual(summarize(rules.log), summarize(pins.log));
+    assert.equal(rules.log.some((r) => r.decision.action === "WOULD_FLAG"), false);
+  }));
+
+test("the register on its own prints the rules note once; under vantio run it is not repeated", () =>
+  withHome(async (home) => {
+    const file = join(home, "policy.json");
+    writeFileSync(file, JSON.stringify(PINS_AND_RULES));
+    const register = join(CLI_DIR, "bin", "mcp-awareness-register.js");
+    const direct = await new Promise((resolve) => {
+      const child = spawn(process.execPath, ["--import", register, "-e", "1"], {
+        env: { PATH: process.env.PATH, HOME: home, VANTIO_MCP_AWARENESS: "on", VANTIO_MCP_POLICY: file },
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let stderr = "";
+      child.stderr.on("data", (c) => (stderr += c));
+      child.on("close", (code) => resolve({ code, stderr }));
+    });
+    assert.equal(direct.code, 0, direct.stderr);
+    assert.equal((direct.stderr.match(/rules are ignored/g) || []).length, 1);
+    // A node program that starts another node program: one note for the run.
+    const nested = await runCli(["run", "node", "-e", "require('child_process').spawnSync(process.execPath, ['-e', '1'], { stdio: 'inherit' })"], {
+      HOME: home,
+      VANTIO_MCP_POLICY: file,
+    });
+    assert.equal(nested.code, 0, nested.stderr);
+    assert.equal((nested.stderr.match(/rules are ignored/g) || []).length, 1, nested.stderr);
+  }));
+
+test("a Python child under vantio run with a rules file: one note, line forwarded unchanged", () =>
+  withHome(async (home) => {
+    const file = join(home, "policy.json");
+    writeFileSync(file, JSON.stringify(PINS_AND_RULES));
+    const agent = join(home, "agent.py");
+    const line = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"CANARY_VAN583"}}}\n';
+    writeFileSync(
+      agent,
+      [
+        "import os, subprocess, sys",
+        "p = subprocess.Popen(['cat'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)",
+        "out, _ = p.communicate(os.environ['LINE'].encode())",
+        "sys.stdout.write(out.decode())",
+        "",
+      ].join("\n"),
+    );
+    const result = await runCli(["run", "python3", agent], { HOME: home, VANTIO_MCP_POLICY: file, LINE: line });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout, line);
+    assert.equal((result.stderr.match(/rules are ignored/g) || []).length, 1, result.stderr);
+  }));
+
+// ---- WOULD_BLOCK was renamed WOULD_FLAG ----
+
+test("writers say WOULD_FLAG and never WOULD_BLOCK", () => {
+  const out = records({ servers: { child: { approved: {} } } }, [
+    ["client_to_server", '{"jsonrpc":"2.0","id":1,"method":"ping","Method":"tools/call"}\n'],
+  ]);
+  assert.equal(out[0].decision.action, "WOULD_FLAG");
+  for (const file of filesUnder(join(CLI_DIR, "bin"))) {
+    if (file.endsWith("optics-features.cjs")) continue; // the reader maps old records
+    assert.equal(readFileSync(file, "utf8").includes("WOULD_BLOCK"), false, file);
+  }
+});
+
+test("readers treat an old WOULD_BLOCK record as WOULD_FLAG and leave other actions alone", () =>
+  withHome(async (home) => {
+    const root = join(home, ".vantio");
+    const base = { schema: "vantio.mcp_observation.v1", at: "2026-12-01T00:00:00.000Z", transport: "stdio", direction: "client_to_server", server_id: "s", findings: [], retention: { payload: false, values: false } };
+    const lines = [
+      { ...base, decision: { action: "WOULD_BLOCK", reason: "duplicate_key" } },
+      { ...base, decision: { action: "WOULD_FLAG", reason: "duplicate_key" } },
+      { ...base, decision: { action: "LOG", reason: "control_token" } },
+    ];
+    require("node:fs").mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "mcp-observations.jsonl"), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    const got = features.listMcpRecords([root]);
+    assert.deepEqual(got.records.map((r) => r.decision.action), ["WOULD_FLAG", "WOULD_FLAG", "LOG"]);
+    assert.equal(got.records[0].decision.reason, "duplicate_key");
+    const coverage = await runCli(["coverage", "--json"], { HOME: home });
+    assert.equal(coverage.code, 0, coverage.stderr);
   }));
 
 // ---- no code path can answer with a withhold error ----

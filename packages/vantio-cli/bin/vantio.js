@@ -303,6 +303,25 @@ function parseArgsSafe(command, config) {
   }
 }
 
+// VAN-583: the operator file keeps only its `approved` pins. Allow/deny rules
+// are ignored; this reads the file only to say so once.
+const MCP_RULE_KEYS = ["default", "tools", "class_defaults", "argument_rules", "server_requests"];
+function mcpPolicyHasRules(file) {
+  if (!file) return false;
+  try {
+    const info = statSync(file);
+    if (!info.isFile() || info.size > 64 * 1024) return false;
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    const servers = parsed && typeof parsed === "object" && parsed.servers && typeof parsed.servers === "object" ? parsed.servers : {};
+    return Object.keys(servers).some((id) => {
+      const row = servers[id];
+      return Boolean(row && typeof row === "object" && MCP_RULE_KEYS.some((key) => Object.prototype.hasOwnProperty.call(row, key)));
+    });
+  } catch {
+    return false;
+  }
+}
+
 function runCommand(rest) {
   // Split at the first non-flag argument (the program name) so flags meant for
   // the child (e.g. node -e) are never consumed by vantio's own parser.
@@ -360,6 +379,7 @@ function runCommand(rest) {
   if (process.env.VANTIO_MCP_MODE === "enforce") removedMcpSettings.push("VANTIO_MCP_MODE=enforce");
   if (process.env.VANTIO_MCP_INJECTION === "block") removedMcpSettings.push("VANTIO_MCP_INJECTION=block");
   if (process.env.VANTIO_MCP_RUG_PULL === "block") removedMcpSettings.push("VANTIO_MCP_RUG_PULL=block");
+  const mcpRulesIgnored = mcpPolicyHasRules(process.env.VANTIO_MCP_POLICY);
   let extraNodeOptions = "";
   let extraPythonPath = "";
   const nodeRuntime = isNodeRuntime(program);
@@ -406,6 +426,7 @@ function runCommand(rest) {
       VANTIO_MCP_MODE: "observe",
       VANTIO_MCP_INJECTION: "log",
       VANTIO_MCP_RUG_PULL: "log",
+      ...(mcpRulesIgnored ? { VANTIO_MCP_RULES_NOTED: "1" } : {}),
     } : {}),
     ...(extraNodeOptions ? { NODE_OPTIONS: mergedNodeOptions } : {}),
     ...(mergedPythonPath ? { PYTHONPATH: mergedPythonPath } : {}),
@@ -427,6 +448,11 @@ function runCommand(rest) {
   }
 
   process.stderr.write(`[ ∅ VANTIO ] run trace_id=${runTraceId}\n`);
+  if (mcpRulesIgnored && (nodeRuntime || pythonRuntime) && !awarenessOff) {
+    process.stderr.write(
+      "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. Rule-based control is Phantom Engine (Roadmap).\n",
+    );
+  }
   if (removedMcpSettings.length && (nodeRuntime || pythonRuntime) && !awarenessOff) {
     process.stderr.write(
       `[ ∅ VANTIO ] ${removedMcpSettings.join(", ")}: block mode was removed. MCP findings are logged only and every frame is forwarded.\n`,

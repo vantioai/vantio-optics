@@ -19,11 +19,13 @@ const RM = '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"rm",
 const PING = '{"jsonrpc":"2.0","id":2,"method":"ping"}';
 const READ = '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"/data/a"}}}';
 
-function server(def, rules) {
-  return { default: def, tools: { rm: { effect: "deny" }, read_file: { effect: "allow" } }, argument_rules: rules || [] };
+// VAN-583: the operator file keeps only `approved` pins. `def` now only
+// chooses a listed server (pins for rm and read_file) or no entry.
+function server() {
+  return { approved: { rm: {}, read_file: {} } };
 }
-function policy(mode, def, rules) {
-  return { schema: "vantio.mcp_policy.v1", mode, injection: "log", rug_pull: "log", servers: def ? { child: server(def, rules) } : {} };
+function policy(mode, def) {
+  return { schema: "vantio.mcp_policy.v1", mode, injection: "log", rug_pull: "log", servers: def ? { child: server() } : {} };
 }
 const ALLOW = policy("observe", "allow");
 const DENY = policy("observe", "deny");
@@ -67,7 +69,7 @@ const SMUGGLE = {
 
 test("Content-Length: a malformed header line is a GAP record and what follows is judged as lines", () => {
   const { records } = judge([SMUGGLE["a call line inside the header block"]], ALLOW);
-  assert.deepEqual(records.map((r) => `${r.decision.action}/${r.decision.reason}`), ["GAP/content_length_rejected", "WOULD_BLOCK/tool_effect", "ALLOW/empty", "ALLOW/allow"]);
+  assert.deepEqual(records.map((r) => `${r.decision.action}/${r.decision.reason}`), ["GAP/content_length_rejected", "ALLOW/allow", "ALLOW/empty", "ALLOW/allow"]);
 });
 
 test("Content-Length: a header block that never ends is recorded when the input ends", () => {
@@ -105,12 +107,14 @@ test("Content-Length: a header block with anything but one Content-Length and Co
   }
 });
 
-test("negative: correct Content-Length frames are judged allow", () => {
-  const rules = policy("observe", "deny", [{ id: "data", tool: "read_file", key: "path", op: "prefix", value: "/data/", effect: "allow" }]);
+test("negative: correct Content-Length frames are judged, not flagged", () => {
+  const rules = policy("observe", "deny");
   const session = framed(PING) + framed(READ, "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n") + framed('{"jsonrpc":"2.0","method":"notifications/initialized"}') + `CONTENT-LENGTH:${PING_LEN}\r\n\r\n${PING}`;
   const { records } = judge([session], rules);
-  assert.deepEqual(judge(oneByOne(session), rules).records.map((r) => r.decision.action), ["ALLOW", "ALLOW", "ALLOW", "ALLOW"]);
-  assert.deepEqual(records.map((r) => r.decision.action), ["ALLOW", "ALLOW", "ALLOW", "ALLOW"]);
+  for (const recs of [records, judge(oneByOne(session), rules).records]) {
+    assert.equal(recs.length, 4);
+    assert.equal(recs.some((r) => r.decision.action === "WOULD_FLAG" || r.decision.action === "GAP"), false);
+  }
 });
 
 // ---- VAN-471: method plus result, no usable id, stripped prefix ----
@@ -124,7 +128,7 @@ test("a frame with a method and a result or an error is judged as a request and 
   for (const extra of ['"result":{}', '"error":{"code":1,"message":"x"}', '"Result":{}', '"ERROR":null']) {
     const mixed = `${RM.slice(0, -1)},${extra}}`;
     const { records } = judge([`${mixed}\n`], DENY);
-    assert.equal(records[0].decision.action, "WOULD_BLOCK");
+    assert.equal(records[0].decision.action, "WOULD_FLAG");
     assert.equal(records[0].decision.reason, "mixed_frame");
     assert.equal(records[0].method, "tools/call");
   }
@@ -168,7 +172,7 @@ const NO_ID = {
 for (const [name, frame] of Object.entries(NO_ID)) {
   test(`a request with no usable id (${name}) is recorded as missing_id`, () => {
     const { last } = action(`${frame}\n`, ALLOW);
-    assert.equal(last.action, "WOULD_BLOCK");
+    assert.equal(last.action, "WOULD_FLAG");
     assert.equal(last.reason, "missing_id");
   });
 }
@@ -191,54 +195,14 @@ test("negative: a stripped prefix is judged as JSON, and other text is not JSON"
 
 // ---- VAN-470: argument keys in another letter case ----
 
-const DENY_ETC = policy("observe", "allow", [{ id: "etc", tool: "read_file", key: "path", op: "prefix", value: "/etc/", effect: "deny" }]);
-const ALLOW_SAFE = policy("observe", "deny", [{ id: "safe", tool: "read_file", key: "path", op: "prefix", value: "/safe/", effect: "allow" }]);
-ALLOW_SAFE.servers.child.tools = { read_file: {} };
 const call = (args) => `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_file","arguments":${args}}}\n`;
-
-test("a deny rule on path sees Path, PATH and an escaped spelling", () => {
-  for (const key of ["path", "Path", "PATH", "pAtH", "\\u0050ath", "\\u0070ath"]) {
-    const { last } = action(call(`{"${key}":"/etc/shadow"}`), DENY_ETC);
-    assert.equal(last.reason, "argument_rule", key);
-  }
-});
 
 test("two argument keys that fold to one name are recorded as duplicate_key", () => {
   for (const args of ['{"path":"/safe/a","Path":"/etc/shadow"}', '{"Path":"/etc/shadow","path":"/safe/a"}', '{"PATH":"/safe/a","Path":"/safe/b"}', '{"mode":"r","Mode":"w","path":"/safe/a"}']) {
-    for (const pol of [ALLOW_SAFE, DENY_ETC, ALLOW]) {
+    for (const pol of [ALLOW, DENY]) {
       const { last } = action(call(args), pol);
-      assert.equal(last.action, "WOULD_BLOCK");
+      assert.equal(last.action, "WOULD_FLAG");
       assert.equal(last.reason, "duplicate_key", args);
     }
   }
-});
-
-test("rule keys and argument keys fold on both sides, for every rule operator that reads a key", () => {
-  const rules = (rule) => policy("observe", "allow", [{ id: "r", tool: "read_file", effect: "deny", ...rule }]);
-  const rows = [
-    [{ key: "filePath", op: "prefix", value: "/etc/" }, '{"filepath":"/etc/x"}'],
-    [{ key: "filePath", op: "equals", value: "/etc/x" }, '{"FILEPATH":"/etc/x"}'],
-    [{ key: "force", op: "exists" }, '{"Force":true}'],
-    [{ key: "force", op: "type", value: "boolean" }, '{"FORCE":true}'],
-    [{ key: "items", op: "len_gte", value: 2 }, '{"Items":[1,2]}'],
-    [{ key: "mode", op: "enum", value: ["w", "a"] }, '{"MODE":"w"}'],
-    [{ key: "source", op: "suffix", value: ".key" }, '{"ſource":"id.key"}'],
-  ];
-  for (const [rule, args] of rows) {
-    assert.equal(action(call(args), rules(rule)).last.reason, "argument_rule", args);
-  }
-  // `absent` denies only when no key folds to the name.
-  const absent = rules({ key: "confirm", op: "absent" });
-  assert.equal(action(call('{"Confirm":true}'), absent).last.action, "ALLOW");
-  assert.equal(action(call('{"other":true}'), absent).last.reason, "argument_rule");
-});
-
-test("negative: argument rules decide as before for exact keys, and a folded key can match an allow rule", () => {
-  assert.equal(action(call('{"path":"/data/a"}'), DENY_ETC).last.action, "ALLOW");
-  assert.equal(action(call('{"Path":"/data/a","mode":"r"}'), DENY_ETC).last.action, "ALLOW");
-  assert.equal(action(call('{"path":"/safe/a"}'), ALLOW_SAFE).last.reason, "argument_rule");
-  assert.equal(action(call('{"Path":"/safe/a"}'), ALLOW_SAFE).last.action, "ALLOW");
-  assert.equal(action(call('{"Path":"/etc/shadow"}'), ALLOW_SAFE).last.action, "WOULD_BLOCK");
-  // Nested keys are outside what argument rules read.
-  assert.equal(action(call('{"path":"/data/a","opts":{"a":1,"A":2}}'), DENY_ETC).last.action, "ALLOW");
 });

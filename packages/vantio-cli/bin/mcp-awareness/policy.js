@@ -1,11 +1,12 @@
 /**
- * Operator policy normalization and the recorded allow/deny judgement.
+ * Operator pins and the recorded judgement of one frame.
  * Optics observes only (VAN-583): the judgement is written to the record and
- * never withholds or changes a frame. A dropped rule never becomes an allow.
+ * never withholds or changes a frame. The operator file keeps only its
+ * `approved` pins (tool-definition pinning, which feeds rug-pull findings).
+ * Allow/deny rules are not read: rule-based control is Phantom Engine (Roadmap).
+ * A frame with a finding that could make two readers disagree is WOULD_FLAG.
  */
 
-import { MAX_RETAIN_BYTES, MAX_RETAIN_KEYS } from "./bounds.js";
-import { pathPrefixMatch } from "./path-prefix.js";
 import {
   argumentShape,
   callParts,
@@ -19,7 +20,6 @@ import {
   propertyNamesFrom,
   readEnvelope,
   rememberTool,
-  retainValues,
   samplingTexts,
   schemaPin,
   takePending,
@@ -28,9 +28,8 @@ import {
 import { scanText } from "./injection.js";
 import { foldKey, parseJson } from "./parse.js";
 
-const KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
-const OPS = new Set(["prefix", "suffix", "equals", "enum", "type", "exists", "absent", "len_lte", "len_gte"]);
-const TYPES = new Set(["string", "number", "boolean", "object", "array", "null"]);
+// Keys of a server entry that used to carry allow/deny rules. They are ignored.
+export const RULE_KEYS = ["default", "tools", "class_defaults", "argument_rules", "server_requests"];
 
 function blank() {
   return Object.create(null);
@@ -45,41 +44,24 @@ export function normalizePolicy(raw) {
   for (const serverId of Object.keys(source)) {
     servers[serverId] = normalizeServer(source[serverId]);
   }
-  return { schema: "vantio.mcp_policy.v1", mode: "observe", injection: "log", rug_pull: "log", servers };
+  return { schema: "vantio.mcp_policy.v1", mode: "observe", injection: "log", rug_pull: "log", servers, rules_ignored: hasRules(root) };
+}
+
+/** True when an operator file still carries allow/deny rules (which are ignored). */
+export function hasRules(raw) {
+  const servers = raw && typeof raw === "object" && raw.servers && typeof raw.servers === "object" ? raw.servers : {};
+  return Object.keys(servers).some((id) => {
+    const row = servers[id];
+    return Boolean(row && typeof row === "object" && RULE_KEYS.some((key) => Object.prototype.hasOwnProperty.call(row, key)));
+  });
 }
 
 function normalizeServer(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
-  const invalid = [];
-  const tools = blank();
-  const toolSrc = src.tools && typeof src.tools === "object" ? src.tools : {};
-  for (const name of Object.keys(toolSrc)) {
-    const row = toolSrc[name] && typeof toolSrc[name] === "object" ? toolSrc[name] : {};
-    const tool = {};
-    if (row.class === "read" || row.class === "write" || (typeof row.class === "string" && KEY_RE.test(row.class))) {
-      tool.class = row.class;
-    }
-    if (row.effect === "allow" || row.effect === "deny") tool.effect = row.effect;
-    else if (row.effect != null) invalid.push({ id: name, reason: "bad_effect" });
-    tools[name] = tool;
-  }
-  const class_defaults = blank();
-  const classSrc = src.class_defaults && typeof src.class_defaults === "object" ? src.class_defaults : {};
-  for (const name of Object.keys(classSrc)) {
-    if (classSrc[name] === "allow" || classSrc[name] === "deny") class_defaults[name] = classSrc[name];
-  }
-  const rules = [];
-  const seenKeys = new Set();
-  const ruleSrc = Array.isArray(src.argument_rules) ? src.argument_rules : [];
-  for (const rule of ruleSrc) {
-    const built = normalizeRule(rule, seenKeys);
-    if (built.ok) rules.push(built.rule);
-    else invalid.push(built.reason);
-  }
-  if (seenKeys.size > MAX_RETAIN_KEYS) {
-    invalid.push({ reason: "retain_key_cap" });
-  }
   const approved = blank();
+  // The tools the operator pinned are the names it knows; confusable and
+  // exact-name checks compare against them.
+  const tools = blank();
   const approvedSrc = src.approved && typeof src.approved === "object" ? src.approved : {};
   for (const name of Object.keys(approvedSrc)) {
     const row = approvedSrc[name] && typeof approvedSrc[name] === "object" ? approvedSrc[name] : {};
@@ -87,19 +69,12 @@ function normalizeServer(raw) {
       description_sha256: hexOrNull(row.description_sha256),
       schema_sha256: hexOrNull(row.schema_sha256),
     };
+    tools[name] = {};
   }
-  let def = "deny";
-  if (src.default === "allow" || src.default === "deny") def = src.default;
   return {
-    default: def,
-    class_defaults,
     tools,
-    argument_rules: seenKeys.size > MAX_RETAIN_KEYS ? [] : rules,
     approved,
     approved_instructions_sha256: hexOrNull(src.approved_instructions_sha256),
-    invalid_rules: invalid,
-    policy_incomplete: invalid.length > 0 || seenKeys.size > MAX_RETAIN_KEYS,
-    retain_keys: seenKeys.size > MAX_RETAIN_KEYS ? [] : [...seenKeys],
   };
 }
 
@@ -107,50 +82,12 @@ function hexOrNull(value) {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : null;
 }
 
-function normalizeRule(rule, seenKeys) {
-  if (!rule || typeof rule !== "object") return { ok: false, reason: { reason: "rule_missing_tool" } };
-  if (typeof rule.tool !== "string" || rule.tool.length === 0) {
-    return { ok: false, reason: { id: rule.id, reason: "rule_missing_tool" } };
-  }
-  if (rule.effect !== "allow" && rule.effect !== "deny") {
-    return { ok: false, reason: { id: rule.id, reason: "bad_effect" } };
-  }
-  if (!OPS.has(rule.op)) return { ok: false, reason: { id: rule.id, reason: "bad_op" } };
-  if (rule.op !== "exists" && rule.op !== "absent") {
-    if (typeof rule.key !== "string" || !KEY_RE.test(rule.key)) {
-      return { ok: false, reason: { id: rule.id, reason: "bad_key" } };
-    }
-  } else if (rule.key != null && (typeof rule.key !== "string" || !KEY_RE.test(rule.key))) {
-    return { ok: false, reason: { id: rule.id, reason: "bad_key" } };
-  }
-  if (rule.key) seenKeys.add(rule.key);
-  let value = rule.value;
-  if (rule.op === "enum") {
-    if (!Array.isArray(value) || value.length > 16 || value.some((v) => typeof v !== "string" || Buffer.byteLength(v) > MAX_RETAIN_BYTES)) {
-      return { ok: false, reason: { id: rule.id, reason: "bad_enum" } };
-    }
-    value = value.slice();
-  } else if (rule.op === "prefix" || rule.op === "suffix" || rule.op === "equals") {
-    if (typeof value !== "string" || Buffer.byteLength(value) > MAX_RETAIN_BYTES) {
-      return { ok: false, reason: { id: rule.id, reason: "bad_value" } };
-    }
-  } else if (rule.op === "type") {
-    if (!TYPES.has(value)) return { ok: false, reason: { id: rule.id, reason: "bad_type" } };
-  } else if (rule.op === "len_lte" || rule.op === "len_gte") {
-    if (!Number.isSafeInteger(value) || value < 0) return { ok: false, reason: { id: rule.id, reason: "bad_len" } };
-  }
-  return {
-    ok: true,
-    rule: { id: typeof rule.id === "string" ? rule.id : "rule", tool: rule.tool, key: rule.key, op: rule.op, value, effect: rule.effect },
-  };
-}
-
 function finding(kind) {
   return { kind };
 }
 
-function posture(deny, informational) {
-  if (deny) return "WOULD_BLOCK";
+function posture(flag, informational) {
+  if (flag) return "WOULD_FLAG";
   if (informational) return "LOG";
   return "ALLOW";
 }
@@ -184,11 +121,6 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
 
   if (!server) {
     findings.push(finding("server_unlisted"));
-    return finish("LOG", findings, next, envelope, hmacHex, { labeled, idHmac });
-  }
-
-  if (server.policy_incomplete) {
-    findings.push(finding("policy_incomplete"));
     return finish("LOG", findings, next, envelope, hmacHex, { labeled, idHmac });
   }
 
@@ -302,15 +234,6 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
     });
   }
 
-  if (envelope.kind === "request" && !PASSTHROUGH_REQUESTS.has(labeled.method)) {
-    const deny = server.default !== "allow";
-    return finish(posture(deny, findings.length > 0 && !deny), findings, next, envelope, hmacHex, {
-      labeled,
-      idHmac,
-      reason: findings[0] ? findings[0].kind : "default_effect",
-    });
-  }
-
   if (findings.length) {
     const deny = findings.some((f) => f.kind === "duplicate_key" || f.kind === "truncated_shape" || f.kind === "hash_unbounded");
     return finish(posture(deny, !deny), findings, next, envelope, hmacHex, {
@@ -324,8 +247,6 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   return finish("ALLOW", findings, next, envelope, hmacHex, { labeled, idHmac, reason: "allow" });
 }
 
-const PASSTHROUGH_REQUESTS = new Set(["tools/list", "initialize", "ping"]);
-
 function decideCall(server, session, envelope, hmacHex, findings, nameInfo, toolHmac, call, labeled, idHmac) {
   const toolName = nameInfo && nameInfo.operatorExact ? call.nameNode.v : undefined;
   if (session.stale) findings.push(finding("stale_catalog"));
@@ -337,47 +258,33 @@ function decideCall(server, session, envelope, hmacHex, findings, nameInfo, tool
     findings.push(finding("hash_unbounded"));
   }
 
-  const allow = new Set(server.retain_keys);
+  // Argument names are kept only when the tool's schema matched its pin.
+  const allow = new Set();
   if (row && row.schemaPin === "match") for (const name of row.propertyNames) allow.add(name);
-  // Argument keys are matched as a reader that folds letter case matches
-  // them: `Path` is `path`. Two keys that fold to one name are ambiguous.
-  const folded = foldArguments(call.args);
-  if (folded.ambiguous) findings.push(finding("duplicate_key"));
-  const retained = retainValues(folded.args, [...allow].map(foldKey));
-  if (retained.truncated) findings.push(finding("retain_truncated"));
+  // Two argument keys that fold to one name (`path` and `Path`) are ambiguous.
+  if (ambiguousArguments(call.args)) findings.push(finding("duplicate_key"));
   const shape = argumentShape(call.args || { t: "null" }, allow, hmacHex);
 
   const spoof = findings.some((f) =>
     ["hidden_chars_in_name", "nfkc_mismatch", "mixed_script_name", "confusable_name", "tool_name_type", "duplicate_key", "duplicate_tool_name"].includes(f.kind),
   );
-  let effect = server.default;
-  let reason = "default_effect";
-  const rule = !spoof && !retained.truncated && toolName ? firstRule(server, toolName, folded.args, retained.retained) : null;
-  if (retained.truncated || findings.some((f) => f.kind === "truncated_shape" || f.kind === "hash_unbounded")) {
-    effect = "deny";
-    reason = retained.truncated ? "retain_truncated" : "truncated_shape";
+  let flag = false;
+  let reason = findings[0] ? findings[0].kind : "allow";
+  if (findings.some((f) => f.kind === "truncated_shape" || f.kind === "hash_unbounded")) {
+    flag = true;
+    reason = "truncated_shape";
   } else if (spoof || findings.some((f) => f.kind === "unadvertised_tool")) {
-    effect = "deny";
-    reason = folded.ambiguous ? "duplicate_key" : nameInfo && nameInfo.findings[0] ? nameInfo.findings[0] : "unadvertised_tool";
-  } else if (rule) {
-    effect = rule.effect;
-    reason = rule.reject ? "path_rejected" : "argument_rule";
-    if (rule.reject) findings.push(finding("path_rejected"));
-  } else if (toolName && server.tools[toolName] && server.tools[toolName].effect) {
-    effect = server.tools[toolName].effect;
-    reason = "tool_effect";
-  } else if (toolName && server.tools[toolName] && server.tools[toolName].class && server.class_defaults[server.tools[toolName].class]) {
-    effect = server.class_defaults[server.tools[toolName].class];
-    reason = "class_effect";
+    flag = true;
+    reason = findings.some((f) => f.kind === "duplicate_key") && !(nameInfo && nameInfo.findings[0])
+      ? "duplicate_key"
+      : nameInfo && nameInfo.findings[0] ? nameInfo.findings[0] : "unadvertised_tool";
   }
-
   if (findings.some((f) => f.kind === "pending_overflow")) {
-    effect = "deny";
+    flag = true;
     reason = "pending_overflow";
   }
 
-  const deny = effect === "deny";
-  return finish(posture(deny, findings.length > 0 && !deny), findings, session, envelope, hmacHex, {
+  return finish(posture(flag, findings.length > 0 && !flag), findings, session, envelope, hmacHex, {
     labeled,
     idHmac,
     nameInfo,
@@ -388,61 +295,17 @@ function decideCall(server, session, envelope, hmacHex, findings, nameInfo, tool
   });
 }
 
-function firstRule(server, toolName, args, retained) {
-  for (const rule of server.argument_rules) {
-    if (rule.tool !== toolName) continue;
-    const matched = ruleMatches(rule, args, retained);
-    if (matched === "reject") return { id: rule.id, effect: "deny", reject: true };
-    if (matched === true) return rule;
-  }
-  return null;
-}
-
-// The top-level keys of `arguments` under their folded names. Argument rules
-// read top-level keys only, so nested objects are not folded.
-function foldArguments(args) {
-  if (!args || args.t !== "object") return { args, ambiguous: false };
-  const map = Object.create(null);
-  let ambiguous = false;
+// The top-level keys of `arguments`, folded as a reader that ignores letter
+// case folds them. Nested objects are not folded.
+function ambiguousArguments(args) {
+  if (!args || args.t !== "object") return false;
+  const seen = new Set();
   for (const name of args.order) {
     const key = foldKey(name);
-    if (Object.prototype.hasOwnProperty.call(map, key)) ambiguous = true;
-    else map[key] = args.map[name];
+    if (seen.has(key)) return true;
+    seen.add(key);
   }
-  return { args: { ...args, map }, ambiguous };
-}
-
-function ruleMatches(rule, args, retained) {
-  const key = rule.key ? foldKey(rule.key) : rule.key;
-  const present = args && args.t === "object" && key && Object.prototype.hasOwnProperty.call(args.map, key);
-  if (rule.op === "exists") return present === true;
-  if (rule.op === "absent") return present !== true;
-  if (!present) return false;
-  const node = args.map[key];
-  if (rule.op === "type") return nodeType(node) === rule.value;
-  if (rule.op === "len_lte" || rule.op === "len_gte") {
-    const n = node.t === "string" ? node.bytes : node.t === "array" ? node.total : node.t === "object" ? node.order.length : null;
-    if (n == null) return false;
-    return rule.op === "len_lte" ? n <= rule.value : n >= rule.value;
-  }
-  if (node.t !== "string") return false;
-  const value = retained[key];
-  if (typeof value !== "string") return false;
-  if (rule.op === "prefix") {
-    const matched = pathPrefixMatch(value, rule.value);
-    if (matched === "reject") return "reject";
-    return matched === "match";
-  }
-  if (rule.op === "suffix") return value.endsWith(rule.value);
-  if (rule.op === "equals") return value === rule.value;
-  if (rule.op === "enum") return rule.value.includes(value);
   return false;
-}
-
-function nodeType(node) {
-  if (!node) return "null";
-  if (node.t === "bool") return "boolean";
-  return node.t;
 }
 
 const SPOOF_KINDS = [

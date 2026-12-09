@@ -19,6 +19,8 @@ const MAX_FRAME = 256 * 1024;
 const MAX_LOG = 1024 * 1024;
 const MAX_POLICY = 64 * 1024;
 const ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const RULES_NOTE =
+  "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. Rule-based control is Phantom Engine (Roadmap).\n";
 
 const enabled = process.env.VANTIO_MCP_AWARENESS === "on" || process.env.VANTIO_MCP_AWARENESS === "1";
 
@@ -48,6 +50,10 @@ function install(runtime) {
     process.stderr.write(
       `[ ∅ VANTIO ] ${removed.join(", ")}: block mode was removed. MCP findings are logged only and every frame is forwarded.\n`,
     );
+  }
+  // `vantio run` says this once and sets VANTIO_MCP_RULES_NOTED for its children.
+  if (process.env.VANTIO_MCP_RULES_NOTED !== "1" && runtime.normalizePolicy(policy).rules_ignored) {
+    process.stderr.write(RULES_NOTE);
   }
   patchFetch(runtime, policy, writeLog);
   patchSpawn(runtime, policy, writeLog);

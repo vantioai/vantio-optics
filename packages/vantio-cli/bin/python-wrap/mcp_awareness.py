@@ -32,6 +32,12 @@ def install() -> None:
             f"[ ∅ VANTIO ] {', '.join(removed)}: block mode was removed. "
             "MCP findings are logged only and every frame is forwarded.\n"
         )
+    # `vantio run` says this once and sets VANTIO_MCP_RULES_NOTED for its children.
+    if os.environ.get("VANTIO_MCP_RULES_NOTED") != "1" and _policy_has_rules(os.environ.get("VANTIO_MCP_POLICY")):
+        sys.stderr.write(
+            "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. "
+            "Rule-based control is Phantom Engine (Roadmap).\n"
+        )
     original = subprocess.Popen
 
     # A subclass, not a function: other code (vantio-agent-sdk, typing's
@@ -45,6 +51,26 @@ def install() -> None:
                 pass
 
     subprocess.Popen = _AwarePopen  # type: ignore[misc]
+
+
+_RULE_KEYS = ("default", "tools", "class_defaults", "argument_rules", "server_requests")
+
+
+def _policy_has_rules(path) -> bool:
+    """The operator file keeps only its `approved` pins (VAN-583)."""
+    if not path:
+        return False
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > 64 * 1024:
+            return False
+        with open(path, encoding="utf-8") as handle:
+            parsed = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    servers = parsed.get("servers") if isinstance(parsed, dict) else None
+    if not isinstance(servers, dict):
+        return False
+    return any(isinstance(row, dict) and any(key in row for key in _RULE_KEYS) for row in servers.values())
 
 
 def _removed_settings() -> list:

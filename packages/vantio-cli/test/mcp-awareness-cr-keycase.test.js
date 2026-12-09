@@ -1,7 +1,7 @@
 // VAN-455: a lone CR ends a line for the check, and `method`/`jsonrpc` (and
 // params, name, id) are read in any letter case. Forwarded bytes never change.
 // VAN-583: Optics observes only. The withhold gate and its tests are gone; the
-// record tests stay, and a policy deny is recorded as WOULD_BLOCK.
+// record tests stay, and a policy deny is recorded as WOULD_FLAG.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -24,7 +24,8 @@ const CALL = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", param
 const PING = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" });
 
 function policy(mode, def) {
-  return { schema: "vantio.mcp_policy.v1", mode, injection: "log", rug_pull: "log", servers: def ? { child: { default: def, tools: {} } } : {} };
+  // VAN-583: pins only. `def` chooses a listed server or no entry.
+  return { schema: "vantio.mcp_policy.v1", mode, injection: "log", rug_pull: "log", servers: def ? { child: { approved: {} } } : {} };
 }
 
 function decide(line, pol) {
@@ -92,7 +93,7 @@ test("both method and Method: recorded as a duplicate_key deny, whatever the pol
   const ambiguous = '{"jsonrpc":"2.0","id":1,"method":"ping","Method":"tools/call","params":{"name":"write_file"}}\n';
   for (const pol of [ALLOW_POL, policy("observe", "deny"), policy("observe", null)]) {
     const records = decide(ambiguous, pol);
-    assert.equal(records[0].decision.action, "WOULD_BLOCK");
+    assert.equal(records[0].decision.action, "WOULD_FLAG");
     assert.equal(records[0].decision.reason, "duplicate_key");
   }
 });
@@ -181,8 +182,10 @@ test("vantio run observe with a cat child: bytes are identical, 1 MB binary and 
 
 // ---- keys past the 64-key cap (review round) ----
 
-function polTools(def, tools) {
-  return { schema: "vantio.mcp_policy.v1", mode: "observe", injection: "log", rug_pull: "log", servers: { child: { default: def, tools } } };
+function polTools(_def, tools) {
+  const approved = {};
+  for (const name of Object.keys(tools)) approved[name] = {};
+  return { schema: "vantio.mcp_policy.v1", mode: "observe", injection: "log", rug_pull: "log", servers: { child: { approved } } };
 }
 
 function filler(n, from = 0) {
@@ -206,7 +209,7 @@ test("METHOD past the 64th key is seen: the tools/list frame is a duplicate_key 
   const frame = capFrame(',"METHOD":"tools/call"');
   for (const pol of POLICIES) {
     const records = decide(frame, pol);
-    assert.equal(records[0].decision.action, "WOULD_BLOCK");
+    assert.equal(records[0].decision.action, "WOULD_FLAG");
     assert.equal(records[0].decision.reason, "duplicate_key");
   }
 });
@@ -231,7 +234,7 @@ test("a case-variant key that is the only method key is read, even past the cap"
   const line = `{"jsonrpc":"2.0","id":1,${JSON.stringify(filler(70)).slice(1, -1)},"METHOD":"tools/call","PARAMS":{"name":"write_file"}}\n`;
   const records = decide(line, ALLOW_POL);
   assert.equal(records[0].method, "tools/call");
-  assert.equal(records[0].decision.action, "WOULD_BLOCK");
+  assert.equal(records[0].decision.action, "WOULD_FLAG");
 });
 
 test("negative: 65 unrelated keys and no folding key are judged as before", () => {
@@ -240,7 +243,7 @@ test("negative: 65 unrelated keys and no folding key are judged as before", () =
   assert.equal(records[0].method, "ping");
   assert.equal(records[0].findings.some((f) => f.kind === "truncated_shape"), true);
   // As before this change: judged as ping, and a truncated shape is a deny in the record.
-  assert.equal(records[0].decision.action, "WOULD_BLOCK");
+  assert.equal(records[0].decision.action, "WOULD_FLAG");
   assert.equal(records[0].decision.reason, "truncated_shape");
   // A truncated tools/list is the one passthrough that is still logged and forwarded.
   const list = `{"jsonrpc":"2.0","id":2,"method":"tools/list",${JSON.stringify(filler(65)).slice(1, -1)}}\n`;
@@ -252,7 +255,7 @@ test("negative: a tools/call with a large arguments object is judged by its real
   const line = `${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "write_file", arguments: args } })}\n`;
   const [record] = decide(line, ALLOW_BY_DEFAULT);
   assert.equal(record.method, "tools/call");
-  assert.equal(record.decision.action, "WOULD_BLOCK");
+  assert.equal(record.decision.action, "WOULD_FLAG");
   assert.equal(record.decision.reason, "truncated_shape");
 });
 
@@ -262,23 +265,23 @@ test("negative: a tools/call with a large arguments object is judged by its real
 // behavior as built; the owners have been asked again whether to keep it.
 // Each row: direction, frame, then the result under default allow, default deny, no policy.
 function truncRow(direction, obj, def) {
-  const pol = { schema: "vantio.mcp_policy.v1", mode: "observe", injection: "log", rug_pull: "log", servers: def ? { child: { default: def, tools: { read_file: { effect: "allow" } } } } : {} };
+  const pol = { schema: "vantio.mcp_policy.v1", mode: "observe", injection: "log", rug_pull: "log", servers: def ? { child: { approved: { read_file: {} } } } : {} };
   const runtime = createRuntime();
   const records = runtime.observeBuffer(Buffer.from(`${JSON.stringify(obj)}\n`), { transport: "stdio", direction, serverId: "child", policy: pol }).records;
   return records.map((r) => `${r.decision.action}/${r.decision.reason}`).join(",");
 }
 
-test("a truncated request: what each method gets under default allow, default deny and no policy", () => {
+test("a truncated request: what each method gets with a listed server (two policies) and with no policy", () => {
   const big = filler(70);
   const rows = [
-    ["tools/call", "client_to_server", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: {}, x: big } }, ["WOULD_BLOCK/truncated_shape", "WOULD_BLOCK/truncated_shape", "LOG/truncated_shape"]],
+    ["tools/call", "client_to_server", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: {}, x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
     ["tools/list", "client_to_server", { jsonrpc: "2.0", id: 1, method: "tools/list", params: { x: big } }, ["LOG/truncated_shape", "LOG/truncated_shape", "LOG/truncated_shape"]],
-    ["initialize", "client_to_server", { jsonrpc: "2.0", id: 1, method: "initialize", params: { x: big } }, ["WOULD_BLOCK/truncated_shape", "WOULD_BLOCK/truncated_shape", "LOG/truncated_shape"]],
-    ["ping", "client_to_server", { jsonrpc: "2.0", id: 1, method: "ping", params: { x: big } }, ["WOULD_BLOCK/truncated_shape", "WOULD_BLOCK/truncated_shape", "LOG/truncated_shape"]],
-    ["resources/read", "client_to_server", { jsonrpc: "2.0", id: 1, method: "resources/read", params: { x: big } }, ["LOG/truncated_shape", "WOULD_BLOCK/truncated_shape", "LOG/truncated_shape"]],
-    ["prompts/get", "client_to_server", { jsonrpc: "2.0", id: 1, method: "prompts/get", params: { x: big } }, ["LOG/truncated_shape", "WOULD_BLOCK/truncated_shape", "LOG/truncated_shape"]],
-    ["notification", "client_to_server", { jsonrpc: "2.0", method: "notifications/initialized", params: { x: big } }, ["WOULD_BLOCK/truncated_shape", "WOULD_BLOCK/truncated_shape", "LOG/truncated_shape"]],
-    ["sampling/createMessage (server)", "server_to_client", { jsonrpc: "2.0", id: 1, method: "sampling/createMessage", params: { x: big } }, ["LOG/truncated_shape", "WOULD_BLOCK/truncated_shape", "LOG/truncated_shape"]],
+    ["initialize", "client_to_server", { jsonrpc: "2.0", id: 1, method: "initialize", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
+    ["ping", "client_to_server", { jsonrpc: "2.0", id: 1, method: "ping", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
+    ["resources/read", "client_to_server", { jsonrpc: "2.0", id: 1, method: "resources/read", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
+    ["prompts/get", "client_to_server", { jsonrpc: "2.0", id: 1, method: "prompts/get", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
+    ["notification", "client_to_server", { jsonrpc: "2.0", method: "notifications/initialized", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
+    ["sampling/createMessage (server)", "server_to_client", { jsonrpc: "2.0", id: 1, method: "sampling/createMessage", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
     ["result (server, no request seen)", "server_to_client", { jsonrpc: "2.0", id: 1, result: { x: big } }, ["LOG/unmatched_result", "LOG/unmatched_result", "LOG/truncated_shape"]],
   ];
   for (const [name, direction, obj, want] of rows) {
@@ -303,37 +306,6 @@ test("a params key in another case keeps the findings a server sampling request 
   assert.deepEqual(kinds({ Arguments: 1, ...base }), plain.length ? kinds({ arguments: 1, ...base }) : []);
   assert.deepEqual(kinds({ Arguments: 1, ...base }).filter((k) => k !== "unmatched_result"), plain);
   assert.deepEqual(kinds({ Name: "x", ...base }), kinds({ name: "x", ...base }));
-});
-
-const FILES_RULES = {
-  schema: "vantio.mcp_policy.v1",
-  mode: "observe",
-  injection: "log",
-  rug_pull: "log",
-  servers: {
-    child: {
-      default: "allow",
-      tools: { read_file: { effect: "allow" } },
-      argument_rules: [{ id: "etc", tool: "read_file", key: "path", op: "prefix", value: "/etc/", effect: "deny" }],
-    },
-  },
-};
-
-test("an argument rule denies /etc in the record in every spelling of params, name and arguments", () => {
-  const spellings = [
-    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: { path: "/etc/shadow" } } },
-    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", Arguments: { path: "/etc/shadow" } } },
-    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", ARGUMENTS: { path: "/etc/shadow" } } },
-    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { Name: "read_file", arguments: { path: "/etc/shadow" } } },
-    { jsonrpc: "2.0", id: 1, method: "tools/call", PARAMS: { NAME: "read_file", ARGUMENTS: { path: "/etc/shadow" } } },
-  ];
-  for (const obj of spellings) {
-    const [record] = decide(`${JSON.stringify(obj)}\n`, FILES_RULES);
-    assert.equal(record.decision.action, "WOULD_BLOCK", JSON.stringify(Object.keys(obj.params || obj.PARAMS)));
-    assert.equal(record.decision.reason, "argument_rule");
-  }
-  const ok = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", ARGUMENTS: { path: "/data/a" } } };
-  assert.equal(decide(`${JSON.stringify(ok)}\n`, FILES_RULES)[0].decision.action, "ALLOW");
 });
 
 test("tap: the last line of the child stream is judged when the stream ends", () => {
