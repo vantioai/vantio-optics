@@ -447,7 +447,10 @@ _LIVE_EXIT_BUDGET_S = 0.5
 
 
 def _live_home() -> str:
-    return os.environ.get("VANTIO_HOME") or os.path.join(os.path.expanduser("~"), ".vantio")
+    """Surrounding whitespace is trimmed and a blank VANTIO_HOME is unset, the
+    same rule as the CLI's primaryHome() and open-core's _vantio_home()."""
+    home = (os.environ.get("VANTIO_HOME") or "").strip()
+    return home or os.path.join(os.path.expanduser("~"), ".vantio")
 
 
 def _try_seen_lock(lock: str) -> bool:

@@ -50,6 +50,16 @@ class LiveSeenCacheTest(unittest.TestCase):
     def _rec(self, host: str) -> dict:
         return {"hostname": host, "method": "POST", "path": "/v1", "bytes": 1, "ts": "2026-12-08T10:00:00+00:00"}
 
+    def test_vantio_home_with_surrounding_spaces_resolves_to_the_trimmed_path(self) -> None:
+        os.environ["VANTIO_HOME"] = f"  {self.home} \t"
+        self.assertEqual(obs._live_home(), self.home)
+        with mock.patch("sys.stderr", new=io.StringIO()):
+            obs._note_live(self._rec("trim.example.test"))
+        self.assertIn("trim.example.test", self.seen.read_text(encoding="utf-8"))
+        # Negative case: a blank value is unset, so the default home is used.
+        os.environ["VANTIO_HOME"] = "   "
+        self.assertEqual(obs._live_home(), os.path.join(os.path.expanduser("~"), ".vantio"))
+
     def test_a_known_destination_takes_no_lock_and_does_not_rewrite_the_seen_file(self) -> None:
         with mock.patch("sys.stderr", new=io.StringIO()):
             obs._note_live(self._rec("known.example.test"))
