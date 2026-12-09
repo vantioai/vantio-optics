@@ -181,6 +181,18 @@ const _calls = [];
 const _pushCall = _calls.push.bind(_calls);
 const LIVE_NOTED = Symbol.for("vantio.liveNoted");
 
+function liveRecordFailed(err) {
+  const detail = err && err.message ? String(err.message).split("\n")[0] : "failed";
+  log(`[ ∅ VANTIO ] could not record the live destination: ${detail}`);
+}
+
+// A first sighting that meets a busy seen lock is finished later, off the
+// caller's path (VAN-584). Its alert is printed then.
+function announceLater(event, err) {
+  if (err) liveRecordFailed(err);
+  else if (event && event.flag === "new_destination") log(formatLiveAlert(event));
+}
+
 function announceLiveDestination(call) {
   try {
     const event = noteLiveCall(call, {
@@ -188,12 +200,11 @@ function announceLiveDestination(call) {
       trace_id: RUN_TRACE_ID,
       pid: process.pid,
       system_hostname: hostname(),
-    });
+    }, announceLater);
     if (event && event.flag === "new_destination") log(formatLiveAlert(event));
     return Boolean(event);
   } catch (err) {
-    const detail = err && err.message ? String(err.message).split("\n")[0] : "failed";
-    log(`[ ∅ VANTIO ] could not record the live destination: ${detail}`);
+    liveRecordFailed(err);
     return false;
   }
 }
