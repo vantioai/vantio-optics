@@ -2,10 +2,12 @@
 // TCP tables only for sockets it has not resolved yet.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const proc = require("../bin/optics-proc.cjs");
@@ -80,4 +82,38 @@ test("a resolved socket is not looked up again; an unresolved one is rechecked",
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// VAN-584: a Node or Python program records its own calls in-process, so the
+// wrapper reads /proc every 250 ms for it; a native program every 20 ms. The
+// wrapper alone is traced (no -f): each sample opens /proc/<child>/task once.
+const STRACE = ["/usr/bin/strace", "/bin/strace"].find((p) => existsSync(p));
+const VANTIO = fileURLToPath(new URL("../bin/vantio.js", import.meta.url));
+
+function sampleCount(args) {
+  const dir = mkdtempSync(join(tmpdir(), "vantio-van584-strace-"));
+  try {
+    const out = join(dir, "trace.txt");
+    const res = spawnSync(STRACE, ["-o", out, "-e", "trace=openat", process.execPath, VANTIO, "run", ...args], {
+      env: { PATH: process.env.PATH, HOME: dir, VANTIO_HOME: join(dir, ".vantio"), VANTIO_TELEMETRY_DISABLED: "1" },
+      encoding: "utf8",
+      timeout: 60000,
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return readFileSync(out, "utf8").split("\n").filter((l) => /openat\(.*"\/proc\/\d+\/task"/.test(l)).length;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a Node program is sampled every 250 ms, a native program every 20 ms", {
+  skip: process.platform !== "linux" ? "needs Linux /proc" : (STRACE ? false : "needs strace"),
+  timeout: 120000,
+}, () => {
+  // About 2 s each: 8-9 samples at 250 ms, about 100 at 20 ms.
+  const hooked = sampleCount([process.execPath, "-e", "setTimeout(() => {}, 2000)"]);
+  const native = sampleCount(["sleep", "2"]);
+  assert.ok(hooked >= 3 && hooked <= 25, `node run: ${hooked} samples in 2 s`);
+  // Negative case: a native program keeps the 20 ms interval.
+  assert.ok(native >= 40, `native run: ${native} samples in 2 s`);
 });

@@ -44,6 +44,9 @@ const {
   journalGapText,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
+// /proc sample intervals for `vantio run` (VAN-584).
+const NATIVE_SAMPLE_MS = 20;
+const HOOKED_SAMPLE_MS = 250;
 const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
 const { buildNodeOptions } = require("./node-options.cjs");
 
@@ -639,7 +642,11 @@ function runCommand(rest) {
     ? createWrapSampler({
       procRoot: "/proc",
       rootPid: child.pid,
-      intervalMs: 20,
+      // VAN-584: a Node or Python program records its own calls in-process
+      // (including curl, wget, httpie and aria2c it starts), so /proc is read
+      // every 250 ms. A native program has only /proc: every 20 ms. stop() at
+      // exit always reads the tree once more.
+      intervalMs: nodeRuntime || pythonRuntime ? HOOKED_SAMPLE_MS : NATIVE_SAMPLE_MS,
       // A hook loaded through a shebang does not see a native child (an npm
       // launcher that starts a native binary). Its new destinations still
       // print live from /proc. Node and Python processes print their own.
