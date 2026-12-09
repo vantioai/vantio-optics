@@ -59,6 +59,7 @@ Optics is the observe path. [Phantom Engine](https://vantio.ai/phantom-engine) i
 - [Install and versions](docs/products/optics/INSTALLATION.md)
 - [Quickstart](docs/products/optics/QUICKSTART.md)
 - [Public manual](docs/products/optics/README.md)
+- [Recipes for coding agents](docs/products/optics/recipes/README.md) (Roadmap: Claude Code, Gemini CLI, Codex CLI, Aider, OpenHands)
 - [Publishing](docs/publishing.md) (manual, disabled)
 
 ## Links
