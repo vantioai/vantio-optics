@@ -75,7 +75,7 @@ These stay optional. The schema names each one, so a test fails if a writer adds
 | Runtime | Fields |
 | --- | --- |
 | Node | `pid`, `ppid`, `node_version`, `platform`, `arch`, `free_mode`; call `content_type`, `redactions`; summary `providers`, `errors`, `by_host`, `by_provider`, `redacted`, `blocked` (always 0), `est_spend_usd` |
-| Python | `runtime`, `mediation`, `schema_status`, `workflow`, `status_labels`; call and summary outcome labels (`opticsStatus`, `applicationStatus`, `applicationLabel`, `nextAction` and others), call `failure_kind`, `failure_response`, `bytes_observed` |
+| Python | `runtime`, `mediation`, `schema_status`, `workflow`, `status_labels`; call and summary outcome labels (`opticsStatus`, `applicationStatus`, `applicationLabel`, `nextAction` and others), call `failure_kind`, `failure_response`, `bytes_observed`; when present, `run_id` and call `remote_addresses` |
 | `vantio run` | `processes`, `socket_observation`, `exit_code`, `exit_signal`; `pid`, `ppid`, `platform` when the runtime did not set them |
 
 Readers use: `trace_id`, `started_at`, `generated_at`, `duration_ms`, `cli_version`, `program`, `system_hostname`, `pid`, `ppid`, `node_version`, `platform`, `arch`, `runtime`, `run_state`, `update_interval_ms`, `processes`, `exit_code`, `exit_signal`, `schema_version`, `summary.total_calls`, `summary.total_bytes`, `summary.calls_without_host`, `summary.hosts`, `summary.providers`, `summary.errors`, `summary.by_host`, and per call `hostname`, `provider`, `method`, `path`, `action`, `status`, `ok`, `bytes`, `bytes_observed`, `duration_ms`, `ts`, `error`, `error_class`, `mediation`, `redactions`, `pid`, `ppid`, `program`. The MCP server also reads `machine`, which no writer sets; it shows `—`.

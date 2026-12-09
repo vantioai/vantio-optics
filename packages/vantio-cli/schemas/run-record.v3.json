@@ -55,6 +55,7 @@
     "schema_status": { "type": "string", "description": "Python runtime only." },
     "workflow": { "type": "string", "description": "Python runtime only." },
     "status_labels": { "type": "object", "description": "Python runtime only." },
+    "run_id": { "type": "string", "description": "Python runtime, when present: VANTIO_RUN_ID." },
     "processes": {
       "type": "array",
       "description": "`vantio run` only: the process tree it saw.",
@@ -114,7 +115,8 @@
         "nextAction": { "description": "Python runtime only. Display text; readers do not depend on it." },
         "failure_kind": { "description": "Python runtime only. Display text; readers do not depend on it." },
         "failure_response": { "description": "Python runtime only. Display text; readers do not depend on it." },
-        "bytes_observed": { "description": "Python runtime only: size seen on a call with no known host." }
+        "bytes_observed": { "description": "Python runtime only: size seen on a call with no known host." },
+        "remote_addresses": { "type": "array", "description": "Python runtime, when present: addresses the host name resolved to." }
       }
     },
     "summary": {
