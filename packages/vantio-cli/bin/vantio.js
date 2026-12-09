@@ -20,6 +20,8 @@ const {
   rollupCalls,
   telemetryPosture,
   withSchema,
+  closestName,
+  parseArgsErrorLine,
 } = require("./optics-cx.cjs");
 const {
   coverageCommand,
@@ -67,6 +69,7 @@ Environment (run):
                   hosts are recorded, so a local server or gateway needs this.
 
 --json output includes "schema_status": "unstable-pre-1.0" and may change without notice.
+Every command answers --help and -h. NO_COLOR (any non-empty value) turns off colour.
 
 Examples:
   vantio run node agent.js
@@ -174,7 +177,7 @@ Examples:
   vantio prove --format=md                   → Markdown to stdout
   vantio prove --format=html --out=proof.html
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
 `;
 
 const SEARCH_HELP = `\
@@ -195,7 +198,7 @@ Options:
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   -h, --help          Show this help
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
 
 Examples:
   vantio search openai
@@ -234,7 +237,7 @@ Examples:
   vantio tail --run=0x1a2b3c4d
   vantio tail -f
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
 `;
 
 const DIFF_HELP = `\
@@ -253,7 +256,7 @@ Options:
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   -h, --help          Show this help
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed. 1 bad arguments, a run ID that matches no run log, or a file that exists but cannot be read or parsed.
 
 Examples:
   vantio diff 0xabc123 0xdef456
@@ -301,6 +304,36 @@ Examples:
   vantio status --check-registry
 `;
 
+const RUN_HELP = `\
+vantio run — run a program under Vantio Optics
+
+Starts <program> and records its supported AI-agent calls to a local run log
+in ~/.vantio/runs/. Prompts and completions are never stored. Flags after
+<program> go to the program, not to vantio.
+
+Usage:
+  vantio run [options] <program> [...args]
+
+Options:
+  --summary, -s       Print a run summary on exit
+  --json              Unstable JSON on stdout when the program exits (schema_status unstable-pre-1.0; may change without notice)
+  --mcp-enforce       Opt in to in-process MCP withhold. Default is observe and log
+  -h, --help          Show this help
+
+Environment:
+  NO_COLOR            Any non-empty value turns off colour. Colour is also off when stdout or stderr is not a terminal
+
+Exit status: the program's exit status. 1 bad arguments, no program, or the program could not be started.
+
+Examples:
+  vantio run node agent.js
+  vantio run python agent.py
+  vantio run --summary tsx agent.ts
+`;
+
+// Commands offered by "did you mean". The hidden logout command is left out.
+const COMMANDS = ["run", "demo", "status", "discover", "prove", "search", "tail", "diff", "coverage", "destinations", "export"];
+
 // ── config store (~/.vantio/config.json) ───────────────────────────────────────────────────
 function configDir()  { return join(homedir(), ".vantio"); }
 function configPath() { return join(configDir(), "config.json"); }
@@ -327,8 +360,7 @@ function parseArgsSafe(command, config) {
   try {
     return parseArgs(config);
   } catch (err) {
-    const detail = err && err.message ? String(err.message).split("\n")[0] : "invalid arguments";
-    process.stderr.write(`vantio ${command}: ${detail}\n`);
+    process.stderr.write(`vantio ${command}: ${parseArgsErrorLine(command, err, config.options)}\n`);
     process.exit(1);
   }
 }
@@ -351,9 +383,12 @@ function runCommand(rest) {
       summary: { type: "boolean", short: "s", default: false },
       json:    { type: "boolean", default: false },
       "mcp-enforce": { type: "boolean", default: false },
+      help:    { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
   });
+
+  if (values.help) { process.stdout.write(RUN_HELP); return; }
 
   if (progArgs.length === 0) {
     process.stderr.write(
@@ -602,7 +637,16 @@ function runCommand(rest) {
 // Hidden local compatibility. Not listed in help, README, or usage errors.
 // Deletes ~/.vantio/config.json only. Does not read or print the file and
 // does not contact the network.
-function logoutCommand() {
+function logoutCommand(args = []) {
+  // VAN-588: --help and -h only describe the command. They delete nothing.
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(
+      "vantio logout — delete the local ~/.vantio/config.json\n\n" +
+      "Usage:\n  vantio logout\n\n" +
+      "Does not read or print the file and does not contact the network.\n",
+    );
+    return;
+  }
   clearConfig();
   process.stdout.write(
     "Vantio Optics | Free Observability for AI Agents\n" +
@@ -886,7 +930,7 @@ ${noHost > 0 ? `\n${noHostNote(noHost)}\n` : ""}
 `;
 }
 
-function listRuns(dir) {
+function listRuns(dir, asJson = false) {
   let entries = [];
   try {
     entries = readdirSync(dir)
@@ -907,6 +951,20 @@ function listRuns(dir) {
         return tb - ta;
       });
   } catch { /* dir doesn't exist */ }
+
+  // VAN-588: --list honours --json. Key names follow diff's run totals.
+  if (asJson) {
+    const runs = entries.map(({ log }) => ({
+      trace_id: log.trace_id || null,
+      total_calls: log.summary?.total_calls ?? (Array.isArray(log.calls) ? logCountedCalls(log).length : null),
+      total_bytes: log.summary?.total_bytes ?? null,
+      started_at: log.started_at || null,
+      generated_at: log.generated_at || null,
+      run_state: runStateName(log),
+    }));
+    process.stdout.write(JSON.stringify(withSchema({ command: "prove", list: true, count: runs.length, runs }), null, 2) + "\n");
+    return;
+  }
 
   if (entries.length === 0) {
     process.stdout.write(
@@ -976,6 +1034,14 @@ function readJsonFile(path) {
   }
 }
 
+// VAN-588: a run named on the command line that matches no run log is exit 1,
+// as a named run that cannot be read is.
+function failNoRun(cmd, ids) {
+  const which = ids.map((id) => `'${id}'`).join(" and ");
+  process.stderr.write(`vantio ${cmd}: no run log matched ${which}. See 'vantio prove --list'.\n`);
+  process.exit(1);
+}
+
 function failUnreadable(cmd, path, err) {
   const detail = err && err.message ? String(err.message).split("\n")[0] : "could not read the file";
   process.stderr.write(`vantio ${cmd}: could not read ${path}: ${detail}\n`);
@@ -1027,7 +1093,7 @@ async function proveCommand(args) {
 
   const dir = runsDir();
 
-  if (values.list) { listRuns(dir); return; }
+  if (values.list) { listRuns(dir, values.json); return; }
 
   let logPath;
   if (values.from) {
@@ -1038,10 +1104,7 @@ async function proveCommand(args) {
     }
   } else if (values.run) {
     const found = findRunByPrefix(dir, values.run, "prove");
-    if (!found.path) {
-      process.stdout.write(`No run log matched '${values.run}'.\nNext: vantio prove --list\n`);
-      return;
-    }
+    if (!found.path) failNoRun("prove", [values.run]);
     logPath = found.path;
   } else {
     logPath = findMostRecentRun(dir);
@@ -1377,10 +1440,7 @@ async function searchCommand(args) {
   let entries;
   if (values.run) {
     const found = findRunByPrefix(dir, values.run, "search");
-    if (!found.path) {
-      process.stdout.write(`No run log matched '${values.run}'.\nNext: vantio prove --list\n`);
-      return;
-    }
+    if (!found.path) failNoRun("search", [values.run]);
     entries = [{ path: found.path, log: loadRunLog(found.path, "search") }];
   } else {
     const sinceMs = values.since ? parseSincePeriod(values.since) : null;
@@ -1527,8 +1587,10 @@ async function tailCommand(args) {
   let logPath = null;
   let log = null;
   if (!found.path && !values.follow) {
-    const which = values.run ? `'${values.run}'` : "the local run directory";
-    process.stdout.write(`No run log matched ${which}.\nNext: vantio run node agent.js\n`);
+    // A run named with --run that does not exist is exit 1. No run at all
+    // is an empty result, exit 0 (VAN-588). --follow still waits, as before.
+    if (values.run) failNoRun("tail", [values.run]);
+    process.stdout.write("No run log matched the local run directory.\nNext: vantio run node agent.js\n");
     return;
   }
   if (found.path) {
@@ -1650,8 +1712,7 @@ async function diffCommand(args) {
   const foundB = findRunByPrefix(dir, positionals[1], "diff");
   if (!foundA.path || !foundB.path) {
     const missing = [foundA.path ? null : positionals[0], foundB.path ? null : positionals[1]].filter(Boolean);
-    process.stdout.write(`No run log matched ${missing.map((id) => `'${id}'`).join(" and ")}.\nNext: vantio prove --list\n`);
-    return;
+    failNoRun("diff", missing);
   }
   const a = runTotals(loadRunLog(foundA.path, "diff"));
   const b = runTotals(loadRunLog(foundB.path, "diff"));
@@ -1953,6 +2014,13 @@ function statusCommand(args) {
 
 const [command, ...rest] = process.argv.slice(2);
 
+// VAN-588: a reader that closes early (`vantio export --jsonl=- | head`)
+// ends the command quietly, with no stack trace.
+process.stdout.on("error", (err) => {
+  if (err && err.code === "EPIPE") process.exit(0);
+  throw err;
+});
+
 if (!command || command === "--help" || command === "-h" || command === "help") {
   process.stdout.write(USAGE);
   process.exit(0);
@@ -1973,7 +2041,7 @@ switch (command) {
     await statusCommand(rest);
     break;
   case "logout":
-    logoutCommand();
+    logoutCommand(rest);
     break;
   case "discover":
     await discoverCommand(rest);
@@ -1999,7 +2067,10 @@ switch (command) {
   case "export":
     await exportCommand(rest);
     break;
-  default:
-    process.stderr.write(`vantio: unknown command '${command}'\n\n${USAGE}`);
+  default: {
+    const guess = closestName(command, COMMANDS);
+    const hint = guess ? ` Did you mean '${guess}'?` : "";
+    process.stderr.write(`vantio: unknown command '${command}'.${hint}\n\n${USAGE}`);
     process.exit(1);
+  }
 }

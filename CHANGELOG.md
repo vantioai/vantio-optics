@@ -54,6 +54,17 @@ The package changelog in this tree records 3.1.1 as a publication of the 3.1.0 b
 
 As of 2026-11-19 the two versions below are also on the registries. The notes under them describe this tree.
 
+### `@vantio/cli` source after 0.3.27 (unreleased)
+
+Not on npm. VAN-588:
+
+- `prove --run`, `tail --run`, `search --run` and `diff` exit **1** with one stderr line when a named run matches no run log. They used to print a stdout message and exit 0. No run at all (`tail`, `prove --list` on an empty folder) still exits 0. `tail --run=<id> --follow` still waits.
+- `prove --list --json` prints JSON: `command`, `list`, `count`, and `runs[]` with `trace_id`, `total_calls`, `total_bytes`, `started_at`, `generated_at` and `run_state`. It used to ignore `--json`. Other `--json` shapes are unchanged.
+- `vantio run --help` and `-h` print the run help. Every command, including `logout`, answers `--help` and `-h`. `logout --help` deletes nothing.
+- An unknown command or flag gets a "Did you mean" hint when a known name is one or two edits away.
+- `vantio export --jsonl=- | head` ends with exit 0 and no stack trace when the reader closes.
+- `NO_COLOR` with any non-empty value, or a stdout or stderr that is not a terminal, turns off ANSI colour in `vantio run` output.
+
 ### `@vantio/cli` 0.3.26
 
 `packages/vantio-cli/package.json`. Not the npm release.

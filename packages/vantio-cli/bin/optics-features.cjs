@@ -26,7 +26,7 @@ const dgram = require("node:dgram");
 const net = require("node:net");
 const { parseArgs } = require("node:util");
 
-const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, withSchema } = require("./optics-cx.cjs");
+const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, parseArgsErrorLine, withSchema } = require("./optics-cx.cjs");
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
 const { discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
@@ -200,7 +200,7 @@ function parseArgsSafe(command, config) {
   try {
     return parseArgs(config);
   } catch (err) {
-    fail(command, detailOf(err));
+    fail(command, parseArgsErrorLine(command, err, config.options));
   }
   return { values: {}, positionals: [] };
 }
