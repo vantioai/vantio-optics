@@ -62,3 +62,9 @@ test("optics_list_runs entries carry origin", () => {
   const byId = Object.fromEntries(listRunLogs(dir).map((e) => [e.trace_id, e.origin]));
   assert.deepEqual(byId, { a: "demo", b: "unknown" });
 });
+
+test("optics_prove makes no present-tense enforcement claim; Phantom Engine is Roadmap", () => {
+  const md = proveMarkdown(base({ origin: "real", truncated: false }));
+  assert.match(md, /Phantom Engine is in development \(Roadmap\)\./);
+  assert.doesNotMatch(md, /Enforce|enforces|blocks|protects|\$799/);
+});

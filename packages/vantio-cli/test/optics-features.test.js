@@ -810,6 +810,7 @@ describe("live destination, follow, proc, and grpc", () => {
       program: "curl",
       destination,
       flag: null,
+      origin: "real",
     })}\n`;
     writeFileSync(path, line("queued.example"));
     let hits = 0;
@@ -1037,6 +1038,8 @@ describe("live destination, follow, proc, and grpc", () => {
         trace_id: "0xa1b2c3d4e5f60718",
         path: "/v1/tools",
         bytes: 1840,
+        // VAN-600: current writers mark live lines; export --follow skips unmarked ones.
+        origin: "real",
       };
       writeFileSync(join(home, ".vantio", "live.jsonl"), `${JSON.stringify(event)}\n`);
       const deadline = Date.now() + 2000;

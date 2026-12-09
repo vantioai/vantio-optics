@@ -493,6 +493,8 @@ def _note_live(rec: dict[str, Any]) -> None:
                 "program": program,
                 "destination": host,
                 "trace_id": _trace_id or None,
+                # VAN-600: a live line says where it came from, as the Node writer does.
+                "origin": "real",
                 "method": rec.get("method"),
                 "path": str(rec.get("path") or "").split("?", 1)[0] or None,
                 "bytes": rec.get("bytes") if isinstance(rec.get("bytes"), int) else rec.get("bytes_observed"),

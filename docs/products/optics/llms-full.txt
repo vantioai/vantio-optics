@@ -244,7 +244,7 @@ CLI 0.3.24 through 0.3.27 and published Python 3.1.x do not send the ping unless
 
 ## Local proof
 
-`vantio prove` reads a run log and writes an Optics observation report. The command name stays `prove`. The report is the same evidence, rendered. It is unsigned: it has no signature and no content hash. Default HTML is `vantio-proof-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
+`vantio prove` reads a run log and writes an Optics observation report. The command name stays `prove`. The report is the same evidence, rendered. It is unsigned: it has no signature and no content hash. Default HTML is `vantio-observation-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
 
 Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
 
@@ -361,7 +361,7 @@ vantio diff 0xabc 0xdef
 
 `discover` looks back 24 hours unless you set `--since` to `7d` or `30d`. It lists this machine's run logs. It is not a fleet inventory.
 
-`prove` writes an HTML file in the current directory by default (`vantio-proof-<id>.html`). `--format=md` writes Markdown to stdout unless you set `--out`.
+`prove` writes an HTML file in the current directory by default (`vantio-observation-<id>.html`). `--format=md` writes Markdown to stdout unless you set `--out`.
 
 Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 
@@ -844,7 +844,7 @@ Node writes on every exit hook, including zero calls. Python returns without wri
 
 `vantio prove --from <file>` renders a JSON object from that path. It does not require `vantio_run_log` on that render path, and it does not copy the file into `runs/`.
 
-There is no import command. `vantio prove` writes HTML (default, file `vantio-proof-<id>.html` in the current directory), Markdown (`--format=md`), or `--json` with `schema_status` `unstable-pre-1.0`. This source tree's `vantio export` appends JSON lines, sends OTLP/HTTP JSON, or POSTs a webhook. Published npm CLI 0.3.24 does not include `vantio export`.
+There is no import command. `vantio prove` writes HTML (default, file `vantio-observation-<id>.html` in the current directory), Markdown (`--format=md`), or `--json` with `schema_status` `unstable-pre-1.0`. This source tree's `vantio export` appends JSON lines, sends OTLP/HTTP JSON, or POSTs a webhook. Published npm CLI 0.3.24 does not include `vantio export`.
 
 Search, tail, and diff behavior: [NODE-GUIDE.md](NODE-GUIDE.md).
 
@@ -1069,7 +1069,7 @@ Free mode does not rewrite request bodies. A `redactions` count on a Node free-m
 | `~/.vantio/runs/<trace>.json` | Run log | File `0600`. Directory `0700` if that writer created it. |
 | `~/.vantio/telemetry-id` | Random telemetry id | `0600` when creation succeeds. |
 | `~/.vantio/config.json` | Leftover from older builds, if present | The current CLI does not read it for `run`. `vantio logout` deletes this file only. |
-| `./vantio-proof-<id>.html` | `vantio prove` HTML default | The HTML writer does not pass mode `0600`. |
+| `./vantio-observation-<id>.html` | `vantio prove` HTML default | The HTML writer does not pass mode `0600`. |
 
 Unix modes are subject to umask and are not reapplied when the directory already exists. Python chmod errors are ignored. Windows ACLs are not set by these writers. A `~/.vantio` directory created earlier by telemetry can be wider than `0700` while a newly created `runs` directory is `0700`.
 

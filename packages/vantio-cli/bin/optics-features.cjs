@@ -182,7 +182,8 @@ Options:
 
 A run record whose origin is not demo or real (for example, one written
 before records carried an origin) is unknown. It is not read as real traffic,
-and a one-shot export leaves it out unless --include-unknown is given.
+and export leaves it out unless --include-unknown is given. --follow applies
+the same rule to each live event and names what it left out on stderr.
 
 Exit status: 0 when every selected destination accepted the batch, including an empty batch that is not sent. 1 bad arguments, an unreadable file, or a destination that did not accept the batch.
 
@@ -1874,7 +1875,10 @@ async function exportCommand(args) {
     fail("export", detailOf(err));
   }
   if (values.follow) {
-    await runFollowExport(sinks);
+    await runFollowExport(sinks, {
+      includeDemo: values["include-demo"],
+      includeUnknown: values["include-unknown"],
+    });
     return;
   }
   const bundle = loadBundle(values.since, values.allowlist, Date.now(), {
@@ -2251,6 +2255,8 @@ function noteLiveCall(call, meta) {
       http_status: observation.http_status,
       authority: alert ? alert.authority : authorityFor(observation, allow.allowlist),
       system_hostname: observation.system_hostname,
+      // VAN-600: a live line says where it came from, like the run record.
+      ...(source.origin === "real" || source.origin === "demo" ? { origin: source.origin } : {}),
     };
     const path = liveJournalPath();
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -2273,6 +2279,7 @@ function noteWrappedSocket(conn, meta) {
     trace_id: meta && meta.trace_id,
     pid: Number.isInteger(conn.pid) ? conn.pid : null,
     system_hostname: meta && meta.system_hostname,
+    origin: "real",
   });
 }
 
@@ -2428,6 +2435,12 @@ async function stepFollowExport(state) {
           state.badLine = true;
           continue;
         }
+        // VAN-600: the same origin rule as a one-shot export. A live line
+        // with no origin (an older writer) is unknown.
+        const origin = event.origin === "real" || event.origin === "demo" ? event.origin : "unknown";
+        const filter = state.originFilter || {};
+        if (origin === "demo" && !filter.includeDemo) { state.skippedDemo = (state.skippedDemo || 0) + 1; continue; }
+        if (origin === "unknown" && !filter.includeUnknown) { state.skippedUnknown = (state.skippedUnknown || 0) + 1; continue; }
         state.dropped = state.buffer.push(liveToExportEvent(event));
       }
     }
@@ -2446,7 +2459,7 @@ async function stepFollowExport(state) {
   }
 }
 
-async function runFollowExport(sinks) {
+async function runFollowExport(sinks, originFilter) {
   const buffer = createFollowBuffer(LIVE_BUFFER_MAX);
   const resource = {
     hostname: osHostname(),
@@ -2472,8 +2485,12 @@ async function runFollowExport(sinks) {
     readError: null,
     badLine: false,
     lastError: null,
+    originFilter: originFilter || {},
+    skippedDemo: 0,
+    skippedUnknown: 0,
   };
   let announced = 0;
+  let announcedSkips = 0;
   let stopped = false;
   const stop = () => { stopped = true; };
   process.on("SIGINT", stop);
@@ -2488,6 +2505,10 @@ async function runFollowExport(sinks) {
     if (state.badLine) {
       process.stderr.write("vantio export: skipped a live line that is not JSON\n");
       state.badLine = false;
+    }
+    if (state.skippedDemo + state.skippedUnknown > announcedSkips) {
+      process.stderr.write(`vantio export: left out ${state.skippedDemo} demo event(s) and ${state.skippedUnknown} event(s) of unknown origin so far. Send them with --include-demo or --include-unknown.\n`);
+      announcedSkips = state.skippedDemo + state.skippedUnknown;
     }
     if (state.dropped > announced) {
       process.stderr.write(`vantio export: buffer full, dropped ${droppedDelta(announced, state.dropped)}\n`);

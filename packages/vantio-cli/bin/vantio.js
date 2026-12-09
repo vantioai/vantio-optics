@@ -142,7 +142,7 @@ Options:
   --from=<file>       Generate a report from an explicit log file path
   --format=html|md    Output format (default: html)
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
-  --out=<file>        Write output to a file (default: vantio-proof-<id>.html)
+  --out=<file>        Write output to a file (default: vantio-observation-<id>.html)
   -h, --help          Show this help
 
 Examples:
@@ -150,7 +150,7 @@ Examples:
   vantio prove --list                        → list available runs
   vantio prove --run=0x1a2b3c4d             → specific run by trace ID
   vantio prove --format=md                   → Markdown to stdout
-  vantio prove --format=html --out=proof.html
+  vantio prove --format=html --out=report.html
 
 Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
 `;
@@ -944,7 +944,7 @@ function listRuns(dir) {
   }
   process.stdout.write(`${div}\n${entries.length} run log(s)\n\n`);
   process.stdout.write(
-    "Generate a proof artifact:\n" +
+    "Write an Optics observation report (unsigned):\n" +
     "  vantio prove                   → most recent run (HTML)\n" +
     "  vantio prove --run=<trace-id>  → specific run\n" +
     "  vantio prove --format=md       → Markdown to stdout\n"
@@ -1056,7 +1056,7 @@ async function proveCommand(args) {
       process.stdout.write(
         "No local run logs found. Run an agent first:\n" +
         "  vantio run node agent.js\n\n" +
-        "Then generate a proof artifact:\n" +
+        "Then write an Optics observation report:\n" +
         "  vantio prove\n"
       );
       return;
@@ -1109,7 +1109,7 @@ async function proveCommand(args) {
     writeProof(values.out);
   } else if (!values.json && format === "html") {
     const safeid = (log.trace_id || "unknown").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
-    writeProof(`vantio-proof-${safeid}.html`);
+    writeProof(`vantio-observation-${safeid}.html`);
   } else {
     process.stdout.write(report);
   }

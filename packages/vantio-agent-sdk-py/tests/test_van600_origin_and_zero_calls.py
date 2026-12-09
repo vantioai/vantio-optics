@@ -108,6 +108,13 @@ class Van600RecordTests(unittest.TestCase):
         self.assertEqual(rec["origin"], "real")
         self.assertEqual(len(rec["calls"]), 1)
         self.assertNotEqual(rec["summary"]["applicationLabel"], ZERO_CALLS_TEXT)
+        # The live line for the same call says where it came from too.
+        journal = Path(self.home) / "live.jsonl"
+        self.assertTrue(journal.exists())
+        lines = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines() if line.strip()]
+        mine = [line for line in lines if line.get("trace_id") == "van600-one"]
+        self.assertTrue(mine)
+        self.assertTrue(all(line.get("origin") == "real" for line in mine), mine)
 
     def test_negative_a_short_shield_block_with_no_call_writes_nothing(self) -> None:
         import asyncio

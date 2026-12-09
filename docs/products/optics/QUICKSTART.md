@@ -69,7 +69,7 @@ vantio diff 0xabc 0xdef
 
 `discover` looks back 24 hours unless you set `--since` to `7d` or `30d`. It lists this machine's run logs. It is not a fleet inventory.
 
-`prove` writes an HTML file in the current directory by default (`vantio-proof-<id>.html`). `--format=md` writes Markdown to stdout unless you set `--out`.
+`prove` writes an HTML file in the current directory by default (`vantio-observation-<id>.html`). `--format=md` writes Markdown to stdout unless you set `--out`.
 
 Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 

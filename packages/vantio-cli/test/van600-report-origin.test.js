@@ -3,8 +3,8 @@
 // unknown origin stays unknown and stays out of export unless asked.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -315,5 +315,91 @@ describe("VAN-600 MCP prove", { skip: !existsSync(MCP_RUNS_PATH) && "MCP package
     assert.equal(mcp.ZERO_CALLS_TEXT, ORIGIN.ZERO_CALLS_TEXT);
     assert.equal(mcp.REPORT_TITLE, ORIGIN.REPORT_TITLE);
     assert.equal(mcp.UNSIGNED_NOTE, ORIGIN.UNSIGNED_NOTE);
+  });
+});
+
+describe("VAN-600 export --follow applies the same origin rule", () => {
+  const live = (destination, origin) => JSON.stringify(Object.assign({
+    schema: "vantio.optics.live.v1",
+    kind: "observation",
+    time: "2026-12-09T00:00:00.000Z",
+    program: "agent",
+    destination,
+    trace_id: `0x600-${destination}`,
+  }, origin ? { origin } : {}));
+
+  async function follow(flags) {
+    const h = home();
+    const out = join(h, "follow.jsonl");
+    writeFileSync(join(h, ".vantio", "live.jsonl"), "");
+    const child = spawn(process.execPath, [CLI_PATH, "export", "--follow", `--jsonl=${out}`, ...flags], {
+      env: { PATH: process.env.PATH, HOME: h, VANTIO_TELEMETRY_DISABLED: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    try {
+      const ready = Date.now() + 10000;
+      while (!stderr.includes("Following live events") && Date.now() < ready) await new Promise((r) => setTimeout(r, 50));
+      appendFileSync(join(h, ".vantio", "live.jsonl"),
+        `${live("real.example.test", "real")}\n${live("demo.example.test", "demo")}\n${live("legacy.example.test", null)}\n`);
+      const deadline = Date.now() + 10000;
+      const sent = () => (existsSync(out) ? readFileSync(out, "utf8") : "");
+      while (Date.now() < deadline && !(sent().includes("real.example.test") && (flags.length || stderr.includes("left out")))) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return { sent: sent(), stderr };
+    } finally {
+      child.kill("SIGTERM");
+      await new Promise((r) => child.once("close", r));
+    }
+  }
+
+  test("default: only the real live event is sent; stderr names what was left out", async () => {
+    const { sent, stderr } = await follow([]);
+    assert.match(sent, /real\.example\.test/);
+    assert.doesNotMatch(sent, /demo\.example\.test|legacy\.example\.test/);
+    assert.match(stderr, /left out 1 demo event\(s\) and 1 event\(s\) of unknown origin/);
+  });
+
+  test("negative: --include-demo and --include-unknown send all three", async () => {
+    const { sent } = await follow(["--include-demo", "--include-unknown"]);
+    for (const host of ["real", "demo", "legacy"]) assert.match(sent, new RegExp(`${host}\\.example\\.test`));
+  });
+});
+
+describe("VAN-600 report file name and list wording", () => {
+  test("the default HTML file is vantio-observation-<id>.html, not vantio-proof-", () => {
+    const h = home();
+    write(h, record("0x600name", REAL));
+    const cwd = mkdtempSync(join(tmpdir(), "van600-cwd-"));
+    const run = spawnSync(process.execPath, [CLI_PATH, "prove", "--run=0x600name"], {
+      cwd, env: { PATH: process.env.PATH, HOME: h }, encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(existsSync(join(cwd, "vantio-observation-0x600name.html")));
+    assert.ok(!existsSync(join(cwd, "vantio-proof-0x600name.html")));
+    assert.match(run.stdout, /Optics observation report written to: vantio-observation-0x600name\.html/);
+  });
+
+  test("prove --list and prove help say observation report, not proof artifact", () => {
+    const h = home();
+    write(h, record("0x600list", REAL));
+    const list = cli(h, ["prove", "--list"]).stdout;
+    assert.match(list, /Optics observation report/);
+    const help = cli(h, ["prove", "--help"]).stdout;
+    for (const text of [list, help]) assert.doesNotMatch(text, /proof artifact|vantio-proof-/);
+  });
+
+  test("a recorded call's live line carries origin real", () => {
+    const h = home();
+    const dir = mkdtempSync(join(tmpdir(), "van600-agent-"));
+    const agent = join(dir, "agent.js");
+    writeFileSync(agent, `require("node:child_process").spawnSync("curl", ["-d", "abcde", "https://${WATCHED}/v1/x"], { stdio: "ignore" });\n`);
+    cli(h, ["run", "node", agent], { VANTIO_TRACE_ID: "van600-live" });
+    const lines = readFileSync(join(h, ".vantio", "live.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const mine = lines.filter((e) => e.trace_id === "van600-live");
+    assert.ok(mine.length >= 1);
+    assert.ok(mine.every((e) => e.origin === "real"), JSON.stringify(mine));
   });
 });

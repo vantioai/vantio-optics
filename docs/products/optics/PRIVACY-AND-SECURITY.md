@@ -46,7 +46,7 @@ Free mode does not rewrite request bodies. A `redactions` count on a Node free-m
 | `~/.vantio/runs/<trace>.json` | Run log | File `0600`. Directory `0700` if that writer created it. |
 | `~/.vantio/telemetry-id` | Random telemetry id | `0600` when creation succeeds. |
 | `~/.vantio/config.json` | Leftover from older builds, if present | The current CLI does not read it for `run`. `vantio logout` deletes this file only. |
-| `./vantio-proof-<id>.html` | `vantio prove` HTML default | The HTML writer does not pass mode `0600`. |
+| `./vantio-observation-<id>.html` | `vantio prove` HTML default | The HTML writer does not pass mode `0600`. |
 
 Unix modes are subject to umask and are not reapplied when the directory already exists. Python chmod errors are ignored. Windows ACLs are not set by these writers. A `~/.vantio` directory created earlier by telemetry can be wider than `0700` while a newly created `runs` directory is `0700`.
 

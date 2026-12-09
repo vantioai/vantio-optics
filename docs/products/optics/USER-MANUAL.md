@@ -98,7 +98,7 @@ CLI 0.3.24 through 0.3.27 and published Python 3.1.x do not send the ping unless
 
 ## Local proof
 
-`vantio prove` reads a run log and writes an Optics observation report. The command name stays `prove`. The report is the same evidence, rendered. It is unsigned: it has no signature and no content hash. Default HTML is `vantio-proof-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
+`vantio prove` reads a run log and writes an Optics observation report. The command name stays `prove`. The report is the same evidence, rendered. It is unsigned: it has no signature and no content hash. Default HTML is `vantio-observation-<id>.html` in the current directory. `--from` can render a JSON file you supply, including one Optics did not write.
 
 Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
 

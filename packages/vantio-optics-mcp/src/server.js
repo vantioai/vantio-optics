@@ -166,8 +166,8 @@ export function createOpticsMcpServer() {
         ],
         does_not: [
           "Capture prompts or completions (blind by design)",
-          "Block, redact, or cap spend (that is Vantio Phantom Engine)",
-          "Provide host protection / Rogue Reconciliation (that is Phantom Engine)",
+          "Block, redact, or cap spend (Optics observes only; Phantom Engine is in development (Roadmap))",
+          "Provide host protection / Rogue Reconciliation (Phantom Engine is in development (Roadmap))",
         ],
         fence: UPGRADE_PATH.fence,
         latest_run: latest

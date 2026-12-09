@@ -142,7 +142,7 @@ vantio prove                           # HTML report — most recent run
 vantio prove --list                    # list all local run logs
 vantio prove --run=<trace-id>          # report for a specific run
 vantio prove --format=md               # Markdown to stdout
-vantio prove --format=html --out=proof.html
+vantio prove --format=html --out=report.html
 ```
 
 `vantio prove` reads the run logs that `vantio run` automatically writes to

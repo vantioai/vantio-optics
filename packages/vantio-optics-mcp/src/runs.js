@@ -282,7 +282,8 @@ export function proveMarkdown(log) {
     ...(noHost > 0 ? [`Calls with no known host: ${noHost} (listed above, not counted in the summary)`, ""] : []),
     "## Residual (honest)",
     "",
-    "Optics fills your data log on the attach path. Ungoverned paths (curl, raw sockets, unwrapped processes) stay silent. Upgrade to **Vantio Phantom Engine** ($799/node/mo) for Observe, Enforce, and Control on enrolled Linux hosts. [Enterprise](https://vantio.ai/enterprise) adds governance for larger teams.",
+    // VAN-600: no present-tense enforcement claim in the report.
+    "Optics records metadata on the attach path. Paths outside it (curl, raw sockets, unwrapped processes) leave no record here. A path with no record was not observed. Optics observes only. Phantom Engine is in development (Roadmap).",
     "",
     "https://vantio.ai/optics · https://vantio.ai/pricing",
     "",

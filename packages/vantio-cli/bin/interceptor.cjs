@@ -189,6 +189,7 @@ function announceLiveDestination(call) {
       trace_id: RUN_TRACE_ID,
       pid: process.pid,
       system_hostname: hostname(),
+      origin: "real",
     });
     if (event && event.flag === "new_destination") log(formatLiveAlert(event));
     return Boolean(event);
