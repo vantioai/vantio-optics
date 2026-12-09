@@ -26,12 +26,15 @@ const {
   destinationsCommand,
   exportCommand,
   formatLiveAlert,
+  inProcessCallCount,
+  liveJournalOffset,
   noteWrappedSocket,
   recordWrappedRun,
   describeRunState,
   runRecordIntervalMs,
   runStateOf,
   watchLiveJournal,
+  ZERO_CALL_HINT,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
 
@@ -58,6 +61,11 @@ Flags (run):
   --json          Unstable JSON on stdout when the program exits.
   --mcp-enforce   Opt in to in-process MCP withhold. Default is observe and log.
 
+Environment (run):
+  VANTIO_EXTRA_LLM_HOSTS=host1,host2
+                  Also record calls to these hosts. By default only known AI
+                  hosts are recorded, so a local server or gateway needs this.
+
 --json output includes "schema_status": "unstable-pre-1.0" and may change without notice.
 
 Examples:
@@ -80,6 +88,31 @@ Examples:
   vantio coverage --json
   vantio destinations
   vantio export --otlp=http://127.0.0.1:4318
+`;
+
+const RUN_HELP = `\
+vantio run — run a program and record its supported AI calls
+
+Usage:
+  vantio run [flags] <program> [...args]
+
+Flags:
+  --summary, -s   Print a run summary on exit.
+  --json          Unstable JSON on stdout when the program exits.
+  --mcp-enforce   Opt in to in-process MCP withhold. Default is observe and log.
+  -h, --help      Show this help
+
+Environment:
+  VANTIO_EXTRA_LLM_HOSTS=host1,host2
+                  Also record calls to these hosts. By default only known AI
+                  hosts are recorded, so a local server or gateway needs this.
+
+A Node or Python run that records 0 calls prints one line on stderr at exit.
+
+Examples:
+  vantio run node agent.js
+  VANTIO_EXTRA_LLM_HOSTS=127.0.0.1 vantio run node agent.js
+  vantio run python agent.py
 `;
 
 const DISCOVER_HELP = `\
@@ -306,6 +339,10 @@ function runCommand(rest) {
   const splitAt  = rest.findIndex((a) => !a.startsWith("-"));
   const ourArgs  = splitAt === -1 ? rest : rest.slice(0, splitAt);
   const progArgs = splitAt === -1 ? []   : rest.slice(splitAt);
+  if (ourArgs.includes("--help") || ourArgs.includes("-h")) {
+    process.stdout.write(RUN_HELP);
+    process.exit(0);
+  }
 
   const { values } = parseArgsSafe("run", {
     args: ourArgs,
@@ -413,6 +450,15 @@ function runCommand(rest) {
   }
 
   process.stderr.write(`[ ∅ VANTIO ] run trace_id=${runTraceId}\n`);
+
+  // VAN-581. A Node run that records no calls says so once at exit. The
+  // Python SDK prints the same line itself, because only it knows that it
+  // loaded. --json keeps stderr to the JSON events.
+  const journalOffset = nodeRuntime ? liveJournalOffset() : 0;
+  function writeZeroCallHint() {
+    if (!nodeRuntime || values.json) return;
+    if (inProcessCallCount(runTraceId, journalOffset) === 0) process.stderr.write(ZERO_CALL_HINT);
+  }
 
   const startedAt = new Date().toISOString();
   // Installed before the program starts: a signal that arrives right after
@@ -538,6 +584,7 @@ function runCommand(rest) {
 
   child.on("exit", (code, signal) => {
     saveWrappedRun(signal === null ? (code ?? 1) : null, signal);
+    writeZeroCallHint();
     if (signal !== null) {
       writeRunJson(null, signal);
       // The record is written. With the default disposition back, this ends
