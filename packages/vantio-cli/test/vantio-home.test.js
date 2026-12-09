@@ -112,7 +112,7 @@ describe("VANTIO_HOME run-log readers", () => {
     const body = JSON.parse(status.stdout);
     assert.equal(body.runs.count, 2);
     assert.ok(body.data.bytes > 0);
-    assert.equal(body.data.opticsStatus, "SUCCESS");
+    assert.equal(body.data.optics_status, "SUCCESS");
   });
 
   test("a run log written by vantio run under VANTIO_HOME is found by prove", async () => {

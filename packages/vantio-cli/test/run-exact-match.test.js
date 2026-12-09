@@ -47,7 +47,7 @@ test("a full trace id that is also a prefix of another picks its own run", async
     assert.equal(JSON.parse(proved.stdout).trace_id, "0xabc");
     const searched = await runCli(["search", "--run=0xabc", "--json", "api"], home);
     assert.equal(searched.code, 0, searched.stderr);
-    assert.deepEqual(JSON.parse(searched.stdout).calls.map((c) => c.hostname), ["api.openai.com"]);
+    assert.deepEqual(JSON.parse(searched.stdout).calls.map((c) => c.host), ["api.openai.com"]);
     const tailed = await runCli(["tail", "--run=0xabc", "--json"], home);
     assert.equal(tailed.code, 0, tailed.stderr);
     assert.equal(JSON.parse(tailed.stdout).trace_id, "0xabc");

@@ -40,6 +40,7 @@ function writeRun(runs, traceId, calls) {
     vantio_run_log: "1",
     trace_id: traceId,
     program: "agent.js",
+    origin: "real",
     system_hostname: hostname(),
     pid: 42,
     runtime: "node",

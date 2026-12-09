@@ -240,7 +240,7 @@ describe("VAN-589 vantio status", () => {
       const json = JSON.parse((await runCli(["status", "--json"], baseEnv(home), home)).stdout);
       assert.equal(json.sdks.find((s) => s.name === "openai").installed, false);
       // The JSON token is unchanged for existing readers.
-      assert.equal(json.sdks.find((s) => s.name === "openai").opticsStatus, "UNSUPPORTED");
+      assert.equal(json.sdks.find((s) => s.name === "openai").optics_status, "UNSUPPORTED");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

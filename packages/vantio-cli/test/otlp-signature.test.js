@@ -105,6 +105,7 @@ function homeWithCalls(calls) {
     vantio_run_log: "1",
     trace_id: "van598run",
     program: "agent.js",
+    origin: "real",
     generated_at: new Date().toISOString(),
     started_at: new Date().toISOString(),
     summary: { total_calls: calls.length, total_bytes: calls.reduce((n, c) => n + c.bytes, 0), hosts: calls.map((c) => c.hostname) },

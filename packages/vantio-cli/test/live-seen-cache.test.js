@@ -286,7 +286,7 @@ test("export --follow sees every call, in order, within one flush interval", { t
   follow.stderr.on("data", (c) => (followErr += c));
   const caller = `
 const features = require(process.env.FEATURES);
-const meta = { program: "agent.js", trace_id: "0xfollow", pid: process.pid };
+const meta = { program: "agent.js", trace_id: "0xfollow", pid: process.pid, origin: "real" };
 for (let i = 0; i < 21; i++) features.noteLiveCall({ hostname: "follow.example.test", method: "POST", path: "/v1/" + i }, meta, () => {});
 process.stdout.write("done\\n");
 setTimeout(() => {}, 4000); // stay alive: the exit flush must not be what writes the lines

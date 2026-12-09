@@ -157,8 +157,10 @@ describe("old unmasked records are masked on read", { timeout: 120000 }, () => {
     const jsonl = join(fresh, "out.jsonl");
     try {
       const port = server.address().port;
+      // Old records carry no origin, so export leaves them out unless asked.
       const r = await runCli([
         "export",
+        "--include-unknown",
         `--otlp=http://127.0.0.1:${port}`,
         `--webhook=http://127.0.0.1:${port}/hook`,
         `--jsonl=${jsonl}`,

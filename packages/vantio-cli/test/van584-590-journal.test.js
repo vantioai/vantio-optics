@@ -44,7 +44,7 @@ async function until(fn, ms, what) {
 // 64-line trigger, the timer and the exit flush. Prints "tick" every 50.
 const NODE_WRITER = `
 const features = require(process.env.FEATURES);
-const meta = { program: "w-" + process.env.TAG, trace_id: "0xjournal", pid: process.pid };
+const meta = { program: "w-" + process.env.TAG, trace_id: "0xjournal", pid: process.pid, origin: "real" };
 const total = Number(process.env.CALLS);
 let i = 0;
 function burst() {

@@ -367,6 +367,7 @@ describe("demo runs stay out of coverage, destinations and export", () => {
       vantio_run_log: "1",
       schema_version: 2,
       trace_id: trace,
+      origin: "real",
       program,
       system_hostname: "test-host",
       started_at: "2026-12-08T00:00:00.000Z",
@@ -417,7 +418,11 @@ describe("demo runs stay out of coverage, destinations and export", () => {
 
   // Plain text names the left-out demo runs once, on stderr (owner decision,
   // Dec 8). stdout is the command's own output only.
-  const DEMO_LINE = (cmd) => new RegExp(`^vantio ${cmd}: left out 1 demo run\\(s\\) from vantio demo\\. Show them with --include-demo\\.$`, "m");
+  // export (VAN-600, #109) names demo and unknown-origin runs in one line.
+  const DEMO_LINE = (cmd) => (cmd === "export"
+    ? /^vantio export: left out 1 demo run\(s\) and 0 run\(s\) of unknown origin\. Send them with --include-demo or --include-unknown\.$/m
+    : new RegExp(`^vantio ${cmd}: left out 1 demo run\\(s\\) from vantio demo\\. Show them with --include-demo\\.$`, "m"));
+  const DEMO_COUNT = (cmd) => (cmd === "export" ? "demo run(s) and" : "demo run(s) from vantio demo");
 
   for (const [cmd, args] of [
     ["coverage", ["coverage"]],
@@ -429,7 +434,7 @@ describe("demo runs stay out of coverage, destinations and export", () => {
       const r = cli(env, args);
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stderr, DEMO_LINE(cmd));
-      assert.equal(r.stderr.split("demo run(s) from vantio demo").length - 1, 1, r.stderr);
+      assert.equal(r.stderr.split(DEMO_COUNT(cmd)).length - 1, 1, r.stderr);
       assert.doesNotMatch(r.stdout, /demo run\(s\)|include-demo|optics-demo\.invalid/);
     });
 
@@ -437,7 +442,7 @@ describe("demo runs stay out of coverage, destinations and export", () => {
       const { env } = homeWithRuns();
       const r = cli(env, [...args, "--include-demo"]);
       assert.equal(r.status, 0, r.stderr);
-      assert.doesNotMatch(r.stderr, /demo run\(s\) from vantio demo/);
+      assert.doesNotMatch(r.stderr, /demo run\(s\)/);
     });
   }
 
@@ -455,7 +460,7 @@ describe("demo runs stay out of coverage, destinations and export", () => {
     assert.equal(withDemo.status, 0, withDemo.stderr);
     assert.equal(without.status, 0, without.stderr);
     assert.match(withDemo.stderr, DEMO_LINE("export"));
-    assert.doesNotMatch(without.stderr, /demo run\(s\) from vantio demo/);
+    assert.doesNotMatch(without.stderr, /demo run\(s\)/);
     const strip = (text) => text.split("\n").filter(Boolean).map((line) => {
       try { return JSON.stringify({ ...JSON.parse(line), time: null }); } catch { return line; }
     }).sort();
