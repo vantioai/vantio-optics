@@ -437,6 +437,8 @@ function runCommand(rest) {
   const childEnv = Object.assign(Object.create(null), process.env, {
     VANTIO_TRACE_ID: runTraceId,
     VANTIO_RUN_ISSUED_TRACE_ID: runTraceId,
+    // The Python SDK writes this into its run record (VAN-589).
+    VANTIO_CLI_VERSION: getVersion(),
     ...(values.audit     ? { VANTIO_AUDIT_MODE: "1" } : {}),
     ...(values.summary   ? { VANTIO_SUMMARY:    "1" } : {}),
     ...(values.json      ? { VANTIO_JSON:       "1" } : {}),
@@ -677,6 +679,29 @@ function formatBytes(n) {
   return (n / (1024 * 1024)).toFixed(2) + " MB";
 }
 
+// Total bytes, or null when the log does not know them (VAN-589). A Python
+// record before VAN-589 has no total_bytes and no per-call bytes; a missing
+// size is unknown, not 0.
+function knownTotalBytes(log, counted) {
+  const summary = log.summary || {};
+  if (typeof summary.total_bytes === "number" && Number.isFinite(summary.total_bytes)) return summary.total_bytes;
+  if (Object.prototype.hasOwnProperty.call(summary, "total_bytes")) return null;
+  let total = 0;
+  for (const call of counted) {
+    if (typeof call.bytes !== "number" || !Number.isFinite(call.bytes)) return null;
+    total += call.bytes;
+  }
+  return total;
+}
+
+function versionText(log) {
+  return log.cli_version ? `v${log.cli_version}` : "unknown";
+}
+
+function durationText(log, fallback) {
+  return log.duration_ms != null ? `${Number(log.duration_ms).toLocaleString()} ms` : fallback;
+}
+
 // Owner decision, option A (VAN-394): a call with no known host is listed,
 // but it is left out of the call count, the byte totals and the run status.
 // The rule itself is countedCalls in optics-cx.cjs.
@@ -692,7 +717,7 @@ function generateHtmlReport(log) {
   const noHost     = calls.length - counted.length;
   const summary    = log.summary || {};
   const totalCalls = summary.total_calls ?? counted.length;
-  const totalBytes = summary.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0);
+  const totalBytes = knownTotalBytes(log, counted);
   const hosts      = Array.isArray(summary.hosts) ? summary.hosts
                      : [...new Set(counted.map((c) => c.hostname))];
   const rollup     = rollupCalls(counted);
@@ -700,8 +725,8 @@ function generateHtmlReport(log) {
   const pid        = escHtml(log.pid         || "—");
   const startedAt  = escHtml(log.started_at  || "—");
   const genAt      = escHtml(log.generated_at || new Date().toISOString());
-  const durationMs = log.duration_ms != null ? `${Number(log.duration_ms).toLocaleString()} ms` : "—";
-  const cliVer     = escHtml(log.cli_version || "—");
+  const durationMs = durationText(log, "unknown");
+  const cliVer     = escHtml(versionText(log));
 
   const rows = calls.map((c, i) => {
     const view = displayCall(c);
@@ -759,7 +784,7 @@ function generateHtmlReport(log) {
 
     <div class="privacy-banner">
       ✓ <strong>Prompts and completions are never stored.</strong>
-      This report contains hostnames, byte counts, process IDs, trace IDs, Optics status, and Application outcome. CLI v${cliVer}.
+      This report contains hostnames, byte counts, process IDs, trace IDs, Optics status, and Application outcome. CLI ${cliVer}.
     </div>
 
     <h2>Run identity</h2>
@@ -770,13 +795,13 @@ function generateHtmlReport(log) {
       ${runStateNote(log) ? `<dt>Run state</dt>    <dd>${escHtml(runStateNote(log))}</dd>` : ""}
       <dt>Duration</dt>     <dd>${durationMs}</dd>
       <dt>Process ID</dt>   <dd>${pid}</dd>
-      <dt>CLI version</dt>  <dd>@vantio/cli v${cliVer}</dd>
+      <dt>CLI version</dt>  <dd>@vantio/cli ${cliVer}</dd>
     </dl>
 
     <h2>Summary</h2>
     <div class="metrics">
       <div class="metric"><div class="metric-value">${totalCalls.toLocaleString()}</div><div class="metric-label">Total calls</div></div>
-      <div class="metric"><div class="metric-value">${totalBytes > 0 ? formatBytes(totalBytes) : "—"}</div><div class="metric-label">Total bytes</div></div>
+      <div class="metric"><div class="metric-value">${totalBytes == null ? "unknown" : (totalBytes > 0 ? formatBytes(totalBytes) : "—")}</div><div class="metric-label">Total bytes</div></div>
       <div class="metric"><div class="metric-value">${hosts.length}</div><div class="metric-label">Unique hosts</div></div>
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.opticsStatus))}</div><div class="metric-label">Optics status</div></div>
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.applicationStatus))}</div><div class="metric-label">Application outcome</div></div>
@@ -822,7 +847,7 @@ function proofJson(log) {
     application_status: rollup.applicationStatus,
     summary: {
       total_calls: log.summary?.total_calls ?? counted.length,
-      total_bytes: log.summary?.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0),
+      total_bytes: knownTotalBytes(log, counted),
       // Left out for a log written before option A.
       ...(hasNoHostField(log) ? { calls_without_host: calls.length - counted.length } : {}),
       optics_status: rollup.opticsStatus,
@@ -842,7 +867,7 @@ function generateMarkdownReport(log) {
   const noHost     = calls.length - counted.length;
   const summary    = log.summary || {};
   const totalCalls = summary.total_calls ?? counted.length;
-  const totalBytes = summary.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0);
+  const totalBytes = knownTotalBytes(log, counted);
   const hosts      = Array.isArray(summary.hosts) ? summary.hosts
                      : [...new Set(counted.map((c) => c.hostname))];
   const rollup     = rollupCalls(counted);
@@ -859,7 +884,7 @@ function generateMarkdownReport(log) {
 
 **Privacy notice:** This report contains hostnames, byte counts, process IDs,
 trace IDs, Optics status, and Application outcome. Prompts and completions are never stored.
-CLI v${log.cli_version || "—"}.
+CLI ${versionText(log)}.
 
 ---
 
@@ -870,9 +895,9 @@ CLI v${log.cli_version || "—"}.
 | Trace ID | \`${log.trace_id || "—"}\` |
 | Run started | \`${log.started_at || "—"}\` |
 | Generated | \`${log.generated_at || new Date().toISOString()}\` |
-${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration | \`${log.duration_ms != null ? `${Number(log.duration_ms).toLocaleString()} ms` : "—"}\` |
+${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration | \`${durationText(log, "unknown")}\` |
 | Process ID | \`${log.pid || "—"}\` |
-| CLI version | \`@vantio/cli v${log.cli_version || "—"}\` |
+| CLI version | \`@vantio/cli ${versionText(log)}\` |
 
 ---
 
@@ -881,7 +906,7 @@ ${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration |
 | Metric | Value |
 |--------|-------|
 | Total calls | **${totalCalls.toLocaleString()}** |
-| Total bytes | ${totalBytes > 0 ? totalBytes.toLocaleString() : "—"} |
+| Total bytes | ${totalBytes == null ? "unknown" : (totalBytes > 0 ? totalBytes.toLocaleString() : "—")} |
 | Unique hosts | ${hosts.length} |
 | Optics status | ${humanStatus(rollup.opticsStatus)} |
 | Application outcome | ${humanStatus(rollup.applicationStatus)} |
@@ -898,7 +923,7 @@ ${rows || "| — | — | — | — | — | — | — |"}
 ${noHost > 0 ? `\n${noHostNote(noHost)}\n` : ""}
 ---
 
-*Generated by [Vantio AI](https://vantio.ai) · @vantio/cli v${log.cli_version || "—"}*
+*Generated by [Vantio AI](https://vantio.ai) · @vantio/cli ${versionText(log)}*
 *Report contains no prompts, completions, or content · [Privacy policy](https://vantio.ai/privacy)*
 `;
 }
@@ -1638,13 +1663,23 @@ function hostRollup(log) {
   // No by_host (a Python run log): count from the calls. A call with no known
   // host is left out, as in the run summary (VAN-394). A log from before
   // option A is read as main read it: such a call is a host named `unknown`.
+  // A call with no size makes its host's bytes unknown (null), not 0 (VAN-589).
   for (const call of logCountedCalls(log)) {
     const h = call.hostname || "unknown";
     out[h] = out[h] || { calls: 0, bytes: 0 };
     out[h].calls += 1;
-    out[h].bytes += call.bytes || 0;
+    const known = typeof call.bytes === "number" && Number.isFinite(call.bytes);
+    out[h].bytes = out[h].bytes == null || !known ? null : out[h].bytes + call.bytes;
   }
   return out;
+}
+
+function bytesDelta(a, b) {
+  return a == null || b == null ? null : b - a;
+}
+
+function bytesText(n) {
+  return n == null ? "unknown" : n.toLocaleString();
 }
 
 function runTotals(log) {
@@ -1654,7 +1689,7 @@ function runTotals(log) {
     started_at: log.started_at || null,
     generated_at: log.generated_at || null,
     total_calls: log.summary?.total_calls ?? calls.length,
-    total_bytes: log.summary?.total_bytes ?? calls.reduce((a, c) => a + (c.bytes || 0), 0),
+    total_bytes: knownTotalBytes(log, calls),
     hosts: hostRollup(log),
     run_state: runStateName(log),
   };
@@ -1701,15 +1736,16 @@ async function diffCommand(args) {
       bytes_a: a.hosts[h].bytes,
       bytes_b: b.hosts[h].bytes,
       delta_calls: b.hosts[h].calls - a.hosts[h].calls,
-      delta_bytes: b.hosts[h].bytes - a.hosts[h].bytes,
+      delta_bytes: bytesDelta(a.hosts[h].bytes, b.hosts[h].bytes),
     }))
-    .filter((row) => row.delta_calls !== 0 || row.delta_bytes !== 0);
+    // An unknown size is not a byte change (VAN-589).
+    .filter((row) => row.delta_calls !== 0 || (row.delta_bytes != null && row.delta_bytes !== 0));
 
   const result = {
     a: { trace_id: a.trace_id, total_calls: a.total_calls, total_bytes: a.total_bytes, started_at: a.started_at, run_state: a.run_state },
     b: { trace_id: b.trace_id, total_calls: b.total_calls, total_bytes: b.total_bytes, started_at: b.started_at, run_state: b.run_state },
     delta_calls: b.total_calls - a.total_calls,
-    delta_bytes: b.total_bytes - a.total_bytes,
+    delta_bytes: bytesDelta(a.total_bytes, b.total_bytes),
     hosts_added: added,
     hosts_removed: removed,
     hosts_changed: changed,
@@ -1721,14 +1757,17 @@ async function diffCommand(args) {
   }
 
   process.stdout.write("\nRun diff (Optics · observe only)\n\n");
-  process.stdout.write(`  A  ${a.trace_id || "—"}  ·  ${a.total_calls} call(s)  ·  ${(a.total_bytes || 0).toLocaleString()} bytes\n`);
-  process.stdout.write(`  B  ${b.trace_id || "—"}  ·  ${b.total_calls} call(s)  ·  ${(b.total_bytes || 0).toLocaleString()} bytes\n`);
+  process.stdout.write(`  A  ${a.trace_id || "—"}  ·  ${a.total_calls} call(s)  ·  ${bytesText(a.total_bytes)} bytes\n`);
+  process.stdout.write(`  B  ${b.trace_id || "—"}  ·  ${b.total_calls} call(s)  ·  ${bytesText(b.total_bytes)} bytes\n`);
   for (const [label, side] of [["A", a], ["B", b]]) {
     if (side.run_state !== "finished") {
       process.stdout.write(`  Note: run ${label} is ${side.run_state === "running" ? "still running" : "unfinished (no recent update)"}. Its totals are the last update.\n`);
     }
   }
-  process.stdout.write(`  Δ  calls ${result.delta_calls >= 0 ? "+" : ""}${result.delta_calls}  ·  bytes ${result.delta_bytes >= 0 ? "+" : ""}${result.delta_bytes.toLocaleString()}\n\n`);
+  const bytesDeltaText = result.delta_bytes == null
+    ? "unknown (a run has no byte count)"
+    : `${result.delta_bytes >= 0 ? "+" : ""}${result.delta_bytes.toLocaleString()}`;
+  process.stdout.write(`  Δ  calls ${result.delta_calls >= 0 ? "+" : ""}${result.delta_calls}  ·  bytes ${bytesDeltaText}\n\n`);
 
   if (added.length) {
     process.stdout.write(`Hosts only in B (${added.length}):\n`);
@@ -1745,7 +1784,7 @@ async function diffCommand(args) {
     for (const row of changed) {
       process.stdout.write(
         `  ~ ${row.host}  calls ${row.calls_a}→${row.calls_b} (${row.delta_calls >= 0 ? "+" : ""}${row.delta_calls})` +
-        `  bytes ${row.bytes_a.toLocaleString()}→${row.bytes_b.toLocaleString()}\n`
+        `  bytes ${bytesText(row.bytes_a)}→${bytesText(row.bytes_b)}\n`
       );
     }
     process.stdout.write("\n");
@@ -1867,9 +1906,12 @@ function sdkRows() {
       try { req.resolve(sdk.spec); importable = true; }
       catch { importable = false; }
     }
+    // optics_status keeps its token for --json readers. `installed` says what
+    // it means: the package does not resolve from this folder (VAN-589).
     return {
       name: sdk.name,
       spec: sdk.spec,
+      installed: importable,
       optics_status: importable ? "SUCCESS" : "UNSUPPORTED",
     };
   });
@@ -1880,12 +1922,13 @@ function firstRunScan(dir) {
   try { files = readdirSync(dir).filter((f) => f.endsWith(".json")); }
   catch (err) {
     if (err && err.code === "ENOENT") {
-      return { first_run_since_install: true, first_run_at: null, corrupt: false, runs: 0 };
+      return { first_run_since_install: true, first_run_at: null, corrupt: false, runs: 0, real_runs: 0 };
     }
-    return { first_run_since_install: true, first_run_at: null, corrupt: true, runs: 0 };
+    return { first_run_since_install: true, first_run_at: null, corrupt: true, runs: 0, real_runs: 0 };
   }
   let earliest = null;
   let valid = 0;
+  let real = 0;
   let corrupt = false;
   for (const file of files) {
     const loaded = readJsonFile(join(dir, file));
@@ -1893,6 +1936,7 @@ function firstRunScan(dir) {
     const log = loaded.json;
     if (log?.vantio_run_log !== "1") continue;
     valid += 1;
+    if (!isDemoRecord(log)) real += 1;
     const stamp = log.started_at || log.generated_at || null;
     if (stamp && (!earliest || String(stamp) < earliest)) earliest = String(stamp);
   }
@@ -1901,7 +1945,14 @@ function firstRunScan(dir) {
     first_run_at: earliest,
     corrupt,
     runs: valid,
+    real_runs: real,
   };
+}
+
+// A record written by `vantio demo`: its program and its one stub host.
+function isDemoRecord(log) {
+  if (log.program !== "vantio-demo" || !Array.isArray(log.calls) || log.calls.length === 0) return false;
+  return log.calls.every((call) => call && call.hostname === "optics-demo.invalid");
 }
 
 function lookupRegistryVersion() {
@@ -1951,6 +2002,7 @@ function statusCommand(args) {
     first_run_at: runs.first_run_at,
     runs: {
       count: runs.runs,
+      real_count: runs.real_runs,
       optics_status: runs.corrupt ? "OPTICS_ERROR" : (runs.first_run_since_install ? "NOT_OBSERVED" : "SUCCESS"),
     },
     sdks: sdkRows(),
@@ -1964,7 +2016,9 @@ function statusCommand(args) {
   const registryLine = registry.checked
     ? (registry.version || humanStatus("UNAVAILABLE"))
     : "not checked";
-  const sdkLines = report.sdks.map((sdk) => `  ${sdk.name}  ${humanStatus(sdk.optics_status)}`).join("\n");
+  const sdkLines = report.sdks.map((sdk) => `  ${sdk.name}  ${sdk.installed ? humanStatus(sdk.optics_status) : "not installed here"}`).join("\n");
+  // The demo is the first step only until a real run exists (VAN-589).
+  const nextLine = runs.real_runs > 0 ? "Next: vantio prove --list\n" : "Next: vantio demo\n";
   process.stdout.write(
     "Vantio Optics | Free Observability for AI Agents\n" +
     "Free, local-first observability for supported AI-agent traffic. Prompts and completions are never stored.\n\n" +
@@ -1977,7 +2031,7 @@ function statusCommand(args) {
     `Run logs:                    ${humanStatus(report.runs.optics_status)}\n` +
     "Provider SDKs:\n" +
     `${sdkLines}\n\n` +
-    "Next: vantio demo\n"
+    nextLine
   );
 }
 

@@ -44,6 +44,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterator, Optional
 from urllib.parse import urlparse
 
+from . import _terminal
 from ._outcome import (
     SCHEMA_STATUS,
     apply_customer_outcome,
@@ -344,6 +345,7 @@ def _append(rec: dict[str, Any]) -> None:
     with _lock:
         _calls.append(rec)
     _note_live(rec)
+    _terminal.live_line(rec)
     _note_running(rec)
 
 
@@ -596,6 +598,31 @@ def _duration_ms(t0: float) -> int:
     return max(0, int((time.time() - t0) * 1000))
 
 
+# Request and response sizes for the HTTP call in progress (VAN-589). Set by
+# _dispatch_gate and _account_response_bytes, taken by the _record_http_*
+# helpers. A ContextVar keeps two asyncio tasks on one thread apart.
+_req_bytes_cv: ContextVar[Optional[int]] = ContextVar("vantio_req_bytes", default=None)
+_resp_bytes_cv: ContextVar[Optional[int]] = ContextVar("vantio_resp_bytes", default=None)
+
+
+def _request_size(body: Any) -> Optional[int]:
+    """Body length when it is in memory. None (unknown) for no body object or a stream."""
+    if isinstance(body, (bytes, bytearray)):
+        return len(body)
+    if isinstance(body, str):
+        return len(body.encode("utf-8"))
+    return None
+
+
+def _take_sizes(extra: dict[str, Any]) -> None:
+    req = _req_bytes_cv.get()
+    resp = _resp_bytes_cv.get()
+    _req_bytes_cv.set(None)
+    _resp_bytes_cv.set(None)
+    extra.setdefault("request_bytes", req)
+    extra.setdefault("bytes", resp)
+
+
 def _record_http_response(
     hostname: str,
     action: str,
@@ -604,6 +631,7 @@ def _record_http_response(
     t0: float,
     **extra: Any,
 ) -> None:
+    _take_sizes(extra)
     _record(
         hostname,
         action,
@@ -642,6 +670,7 @@ def _record_http_exception(
                 **extra,
             )
         return
+    _take_sizes(extra)
     kind, phrase = classify_exception(exc)
     fields: dict[str, Any] = {
         **extra,
@@ -701,6 +730,8 @@ def _dispatch_gate(
     record_send is true when the caller should store an observation.
     """
     _, _, length = _body_to_text(body)
+    _req_bytes_cv.set(_request_size(body))
+    _resp_bytes_cv.set(None)
     if _decide(hostname, port, path, length) == "pass":
         return "pass", body, [], False
     return "send", body, [], True
@@ -713,7 +744,10 @@ def _account_response_bytes(headers: Any) -> None:
     try:
         cl = headers.get("content-length") if hasattr(headers, "get") else None
         if cl:
-            _spent_usd += int(cl) * _USD_PER_BYTE
+            n = int(cl)
+            _spent_usd += n * _USD_PER_BYTE
+            if n >= 0:
+                _resp_bytes_cv.set(n)
     except (TypeError, ValueError, AttributeError):
         return
 
@@ -2081,12 +2115,16 @@ def _apply_cli_gate(
         hostname, port, path = _host_port_from_url(url)
         if _decide(hostname, port, path, data_bytes) != "observe":
             continue
+        # Same sizes as the CLI's recordCli: the request body is the size
+        # known here (VAN-589).
         _record(
             hostname,
             "OBSERVED",
             mediation,
             path=path,
             bytes_observed=data_bytes,
+            request_bytes=data_bytes,
+            bytes=data_bytes,
         )
         _spent_usd += (data_bytes or 0) * _USD_PER_BYTE
     # Main would have read a -K or -i file to find the URL, and it could not
@@ -2482,6 +2520,15 @@ def _write_run_log(running: bool = False) -> None:
         # own count instead.
         counted = _counted_calls(calls_now)
         hosts = sorted({c["hostname"] for c in counted})
+        sizes = [c.get("bytes") for c in counted]
+        # A total only when every counted call has a size. Otherwise null, so
+        # a reader does not read a missing size as 0 bytes (VAN-589).
+        total_bytes = (
+            sum(sizes)
+            if all(isinstance(n, int) and not isinstance(n, bool) for n in sizes)
+            else None
+        )
+        cli_version = os.environ.get("VANTIO_CLI_VERSION", "").strip() or None
         mediations = sorted({c.get("mediation") or "python_urllib" for c in calls_now})
         optics_status, application_status = _rollup_status(counted)
         customer = summarize_customer_fields(counted, application_status)
@@ -2505,10 +2552,13 @@ def _write_run_log(running: bool = False) -> None:
             "mediation": ",".join(mediations),
             "started_at": datetime.fromtimestamp(_started_ms, timezone.utc).isoformat() if _started_ms else now.isoformat(),
             "generated_at": now.isoformat(),
+            "duration_ms": max(0, int((now.timestamp() - _started_ms) * 1000)) if _started_ms else None,
+            "cli_version": cli_version,
             **({"run_state": "running", "update_interval_ms": _run_interval_ms} if running else {}),
             "calls": calls_now,
             "summary": {
                 "total_calls": len(counted),
+                "total_bytes": total_bytes,
                 "calls_without_host": len(calls_now) - len(counted),
                 "hosts": hosts,
                 "opticsStatus": optics_status,

@@ -12,7 +12,7 @@ import os
 import sys
 import uuid
 
-from vantio import _http_observe
+from vantio import _http_observe, _terminal
 from vantio._http_observe import install, start_running_record, uninstall
 
 # VAN-581. Same line as the CLI prints for a Node run that records no calls.
@@ -31,6 +31,8 @@ def install_process_wrap() -> None:
     tid = os.environ.get("VANTIO_TRACE_ID") or str(uuid.uuid4())
     os.environ.setdefault("VANTIO_TRACE_ID", tid)
     install(tid)
+    # Same live block and Run Summary as `vantio run node` (VAN-589).
+    _terminal.enable()
     # Registered first: nothing in the running-record setup may stop the final write.
     atexit.register(_shutdown)
     _installed = True
@@ -46,6 +48,12 @@ def _shutdown() -> None:
         uninstall()
     except Exception:
         return
+    try:
+        calls = list(_http_observe._calls)
+        counted = _http_observe._counted_calls(calls)
+        _terminal.run_summary(calls, _http_observe._started_ms, _http_observe._rollup_status(counted))
+    except Exception:
+        pass
     try:
         _zero_call_hint(owner)
     except Exception:
