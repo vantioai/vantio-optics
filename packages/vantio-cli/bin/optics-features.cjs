@@ -2354,6 +2354,39 @@ function readLiveChunk(path, offset) {
   return { events, offset: offset + consumed, error: null };
 }
 
+// VAN-581. Printed once to stderr when a `vantio run` records no calls.
+const ZERO_CALL_HINT =
+  "[ ∅ VANTIO ] 0 calls recorded. Only known AI hosts are recorded by default. " +
+  "To add hosts, set VANTIO_EXTRA_LLM_HOSTS=host1,host2.\n";
+
+function liveJournalOffset() {
+  try {
+    return statSync(liveJournalPath()).size;
+  } catch {
+    return 0;
+  }
+}
+
+// VAN-581. Calls the processes of one run recorded in-process: the run
+// record's calls that did not come from the process table, plus live journal
+// lines for this trace id written after `journalOffset`. The journal also
+// holds calls from child processes that do not own the run record. Returns
+// null when either file cannot be read, so the caller prints nothing.
+function inProcessCallCount(traceId, journalOffset) {
+  let count = 0;
+  const loaded = readJsonObject(runLogFile(traceId));
+  if (loaded.error && !loaded.missing) return null;
+  if (loaded.json && Array.isArray(loaded.json.calls)) {
+    count += loaded.json.calls.filter((call) => call && call.mediation !== "proc_socket").length;
+  }
+  const chunk = readLiveChunk(liveJournalPath(), journalOffset);
+  if (chunk.error) return null;
+  for (const event of chunk.events) {
+    if (event && event.trace_id === traceId) count += 1;
+  }
+  return count;
+}
+
 function watchLiveJournal(onEvent) {
   const path = liveJournalPath();
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -2501,6 +2534,8 @@ module.exports = {
   formatJsonLines,
   formatLiveAlert,
   formatSyslogLines,
+  inProcessCallCount,
+  liveJournalOffset,
   liveJournalPath,
   localClock,
   noteLiveCall,
@@ -2520,4 +2555,5 @@ module.exports = {
   writeRunFileAtomic,
   validateWebhookToken,
   watchLiveJournal,
+  ZERO_CALL_HINT,
 };
