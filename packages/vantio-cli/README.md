@@ -93,6 +93,8 @@ Your code doesn't change. Your agent runs normally. Observed calls are recorded 
 
 `vantio run` writes a run record for every command, including commands that are not `node`, `npx`, `tsx`, or `ts-node`. On Linux it reads `/proc` while that process and the processes it starts are alive, and records the process tree and the outbound sockets it sees. A socket is attributed to the process that held it, and that process is listed on `vantio coverage`. For a command that is not Node or Python, the first sampled socket to a destination prints a New destination line while the command is still running. Node and Python print that line when the supported call starts, before the response returns. The read does not change the process and does not query DNS. A socket that opens and closes between samples can be missed. Those records are included in `vantio coverage` and `vantio destinations`.
 
+In this source tree (not in a published release yet), `vantio run <program>` also attaches the Node or Python hook when `<program>` resolves on `PATH` to a script whose first line names `node` or `python` (`#!/usr/bin/env node`, `#!/usr/bin/env -S node …`, or the interpreter path that pip writes into a console script). That is the same as typing `vantio run node <script>` or `vantio run <python> <script>`, so `vantio run claude` on an npm install records calls. The CLI reads at most the first 256 bytes of a regular, executable file and does not run it. Native binaries, other interpreters, `env -i`, and a script whose interpreter cannot be found get no hook, and keep the `/proc` sampling above.
+
 ---
 
 ## Flags
