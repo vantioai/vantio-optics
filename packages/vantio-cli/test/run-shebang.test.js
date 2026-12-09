@@ -9,7 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +26,14 @@ function which(name) {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 const PYTHON = which("python3");
+const CURL = which("curl");
+function nonLoopbackIpv4() {
+  for (const list of Object.values(networkInterfaces())) {
+    for (const addr of list || []) if (addr.family === "IPv4" && !addr.internal) return addr.address;
+  }
+  return null;
+}
+const IP = nonLoopbackIpv4();
 const NODE_DIR = dirname(process.execPath);
 
 describe("shebang parsing", () => {
@@ -80,18 +88,21 @@ describe("shebang parsing", () => {
   });
 });
 
-function startStub() {
+function startStub(host = "127.0.0.1", delayMs = 0) {
   const seen = [];
   const server = http.createServer((req, res) => {
     req.resume();
     req.on("end", () => {
       seen.push(req.url);
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end("{}");
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("{}");
+      }, delayMs);
     });
   });
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({
-    origin: `http://127.0.0.1:${server.address().port}`,
+  return new Promise((resolve) => server.listen(0, host, () => resolve({
+    port: server.address().port,
+    origin: `http://${host}:${server.address().port}`,
     seen,
     close: () => new Promise((done) => server.close(() => done())),
   })));
@@ -121,7 +132,7 @@ function runByName(dir, args, env) {
       const runs = join(home, ".vantio", "runs");
       const names = existsSync(runs) ? readdirSync(runs).filter((n) => n.endsWith(".json")) : [];
       const calls = names.flatMap((n) => JSON.parse(readFileSync(join(runs, n), "utf8")).calls || []);
-      resolve({ code, stdout, stderr, calls: calls.filter((c) => c.hostname === "127.0.0.1") });
+      resolve({ code, stdout, stderr, allCalls: calls, calls: calls.filter((c) => c.hostname === "127.0.0.1") });
     });
   });
 }
@@ -255,5 +266,31 @@ describe("vantio run <name> for scripts", { timeout: 120000, skip: process.platf
     const r = await runByName(dir, ["fake-agent"], { PATH: `${bin}:/usr/bin:/bin`, BASE: stub.origin });
     assert.equal(r.code, 127, r.stderr);
     assert.equal(r.calls.length, 0);
+  });
+
+  test("a node launcher found by shebang still prints the live line for a native child, and the record has one proc_socket row", {
+    skip: !IP ? "no non-loopback IPv4 address" : !CURL ? "curl not on PATH" : false,
+  }, async () => {
+    const remote = await startStub(IP, 400);
+    try {
+      writeExec(join(bin, "native-launcher"), [
+        "#!/usr/bin/env node",
+        "const { spawnSync } = require(\"node:child_process\");",
+        "spawnSync(\"curl\", [\"-s\", \"-o\", \"/dev/null\", \"-d\", \"x\", process.env.REMOTE + \"/v1/responses\"], { stdio: \"inherit\" });",
+        "",
+      ].join("\n"));
+      const r = await runByName(dir, ["native-launcher"], { PATH: pathEnv, REMOTE: remote.origin });
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout + r.stderr, /NODE_OPTIONS=|mcp awareness|interceptor/, "the hook attached");
+      assert.equal(remote.seen.length, 1);
+      assert.match(r.stderr, new RegExp(`New destination[\\s\\S]*Destination: ${IP.replace(/\./g, "\\.")}[\\s\\S]*Program: curl`), r.stderr);
+      const rows = r.allCalls.filter((c) => c.hostname === IP);
+      assert.equal(rows.length, 1, JSON.stringify(r.allCalls));
+      assert.equal(rows[0].mediation, "proc_socket");
+      assert.equal(rows[0].port, remote.port);
+      assert.equal(rows[0].program, "curl");
+    } finally {
+      await remote.close();
+    }
   });
 });

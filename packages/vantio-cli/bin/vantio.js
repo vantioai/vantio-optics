@@ -34,7 +34,7 @@ const {
   watchLiveJournal,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
-const { scriptRuntime } = require("./run-shebang.cjs");
+const { runtimeOfName, scriptRuntime } = require("./run-shebang.cjs");
 
 const USAGE = `\
 Vantio Optics | Free Observability for AI Agents
@@ -462,7 +462,11 @@ function runCommand(rest) {
       procRoot: "/proc",
       rootPid: child.pid,
       intervalMs: 20,
-      onConnection: nodeRuntime || pythonRuntime ? null : (conn) => {
+      // A hook loaded through a shebang does not see a native child (an npm
+      // launcher that starts a native binary). Its new destinations still
+      // print live from /proc. Node and Python processes print their own.
+      onConnection: (nodeRuntime || pythonRuntime) && !shebangRuntime ? null : (conn) => {
+        if (shebangRuntime && runtimeOfName(conn && conn.program)) return;
         try {
           const event = noteWrappedSocket(conn, {
             trace_id: runTraceId,
