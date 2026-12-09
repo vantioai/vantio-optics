@@ -30,10 +30,47 @@ function homeWithRun() {
   return home;
 }
 
-function runExport(home, args) {
+// A preload that records and refuses every socket the CLI tries to open.
+// The file and stdout targets must open none.
+const NET_SENTINEL = `
+const fs = require("node:fs");
+const net = require("node:net");
+const dgram = require("node:dgram");
+const mark = process.env.VAN605_NET_MARK;
+function refuse(name) {
+  return function () {
+    fs.appendFileSync(mark, name + "\\n");
+    throw new Error("van605 sentinel: " + name + " was called");
+  };
+}
+net.connect = refuse("net.connect");
+net.createConnection = refuse("net.createConnection");
+net.Socket.prototype.connect = refuse("net.Socket.connect");
+dgram.createSocket = refuse("dgram.createSocket");
+`;
+
+function sentinel(home) {
+  const preload = join(home, "net-sentinel.cjs");
+  writeFileSync(preload, NET_SENTINEL);
+  const mark = join(home, "net-attempts.txt");
+  return {
+    env: { NODE_OPTIONS: `--require=${preload}`, VAN605_NET_MARK: mark },
+    attempts: () => (existsSync(mark) ? readFileSync(mark, "utf8").split("\n").filter(Boolean) : []),
+  };
+}
+
+// One run has one observation and one new destination: two syslog lines.
+function assertOneCopy(lines) {
+  assert.equal(lines.length, 2, lines.join("\n"));
+  assert.equal(new Set(lines).size, lines.length, lines.join("\n"));
+  for (const line of lines) assert.match(line, SYSLOG_LINE);
+  assert.deepEqual(lines.map((line) => line.split(" ")[5]).sort(), ["new_destination", "observation"]);
+}
+
+function runExport(home, args, extraEnv = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [CLI_PATH, "export", ...args], {
-      env: { PATH: process.env.PATH, HOME: home },
+      env: { PATH: process.env.PATH, HOME: home, ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -47,28 +84,40 @@ function runExport(home, args) {
 
 const seenFile = (home) => join(home, ".vantio", "seen-destinations.json");
 
-test("--syslog=<file> writes RFC 5424 lines and exits 0", { timeout: 30000 }, async () => {
+test("--syslog=<file>: exit 0, one copy of the lines, and no socket opened", { timeout: 30000 }, async () => {
   const home = homeWithRun();
+  const net = sentinel(home);
   const out = join(home, "out", "optics.syslog");
-  const got = await runExport(home, [`--syslog=${out}`]);
+  const got = await runExport(home, [`--syslog=${out}`], net.env);
   assert.equal(got.code, 0, got.stderr);
   assert.equal(got.stderr, "");
-  const lines = readFileSync(out, "utf8").trim().split("\n");
-  assert.ok(lines.length >= 2, lines.join("\n"));
-  for (const line of lines) assert.match(line, SYSLOG_LINE);
-  assert.match(lines.join("\n"), /llm\.example\.test/);
+  assert.deepEqual(net.attempts(), []);
+  const text = readFileSync(out, "utf8");
+  assert.ok(text.endsWith("\n"));
+  assertOneCopy(text.split("\n").filter(Boolean));
+  assert.match(text, /llm\.example\.test/);
+  // Nothing went to stdout but the summary line.
+  assert.doesNotMatch(got.stdout, /^</m);
   assert.equal(existsSync(seenFile(home)), true);
 });
 
-test("--syslog=- writes RFC 5424 lines to stdout and exits 0", { timeout: 30000 }, async () => {
+test("--syslog=-: exit 0, one copy of the lines on stdout, and no socket opened", { timeout: 30000 }, async () => {
   const home = homeWithRun();
-  const got = await runExport(home, ["--syslog=-"]);
+  const net = sentinel(home);
+  const got = await runExport(home, ["--syslog=-"], net.env);
   assert.equal(got.code, 0, got.stderr);
   assert.equal(got.stderr, "");
-  const lines = got.stdout.split("\n").filter((line) => line.startsWith("<"));
-  assert.ok(lines.length >= 2, got.stdout);
-  for (const line of lines) assert.match(line, SYSLOG_LINE);
+  assert.deepEqual(net.attempts(), []);
+  assertOneCopy(got.stdout.split("\n").filter((line) => line.startsWith("<")));
   assert.equal(existsSync(seenFile(home)), true);
+});
+
+test("control: the socket sentinel sees a UDP send", { timeout: 30000 }, async () => {
+  const home = homeWithRun();
+  const net = sentinel(home);
+  const got = await runExport(home, ["--syslog=udp://127.0.0.1:9"], net.env);
+  assert.equal(got.code, 1);
+  assert.ok(net.attempts().length > 0, "the sentinel did not see the socket");
 });
 
 test("--syslog=udp:// is unchanged: the listener gets the lines and the command exits 0", { timeout: 30000 }, async () => {
