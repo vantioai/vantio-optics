@@ -410,6 +410,8 @@ describe("vantio coverage, destinations, and export", () => {
         `--jsonl=${jsonl}`,
         `--syslog=udp://127.0.0.1:${udpPort}`,
         "--json",
+        // Hand-written fixtures carry no origin (VAN-600): include them.
+        "--include-unknown",
       ], { HOME: fresh, VANTIO_EXPORT_WEBHOOK_TOKEN: TOKEN });
       assert.equal(sent.code, 0, sent.stderr);
       assert.doesNotMatch(sent.stdout, new RegExp(TOKEN));
@@ -441,13 +443,13 @@ describe("vantio coverage, destinations, and export", () => {
       assert.match(udpMessages[0], /^<\d+>1 /);
       assert.match(udpMessages.join(""), /203\.0\.113\.50/);
 
-      const again = await runCli(["export", `--jsonl=${join(fresh, "second.jsonl")}`, "--json"], { HOME: fresh });
+      const again = await runCli(["export", `--jsonl=${join(fresh, "second.jsonl")}`, "--json", "--include-unknown"], { HOME: fresh });
       assert.equal(again.code, 0, again.stderr);
       assert.equal(JSON.parse(again.stdout).alerts, 0);
 
       const failedHome = fixtureHome();
       const failedJsonl = join(failedHome, "should-not-exist.jsonl");
-      const broken = await runCli(["export", `--webhook=http://127.0.0.1:${port}/fail`, `--jsonl=${failedJsonl}`], {
+      const broken = await runCli(["export", `--webhook=http://127.0.0.1:${port}/fail`, `--jsonl=${failedJsonl}`, "--include-unknown"], {
         HOME: failedHome,
         VANTIO_EXPORT_WEBHOOK_TOKEN: TOKEN,
       });

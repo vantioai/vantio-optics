@@ -343,7 +343,7 @@ describe("local proof still works with no config", () => {
       assert.equal(proved.code, 0);
       const html = readFileSync(join(home, "proof.html"), "utf8");
       assert.match(html, /Vantio Optics \| Free Observability for AI Agents/);
-      assert.match(html, /No calls recorded in this run log/);
+      assert.match(html, /No supported calls were recorded\./);
       assert.doesNotMatch(html, ACCOUNT_PROMISE);
       assert.doesNotMatch(html, LADDER);
       assert.doesNotMatch(html, new RegExp(canary));

@@ -70,7 +70,7 @@ Durations use the wall clock (`Date.now` on Node, `time.time` on Python). A step
 
 CLI: the ping is off until `VANTIO_TELEMETRY=1`.
 
-Published Python `shield()`: the ping is on until `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
+Published Python 3.1.x `shield()`: the ping is off until `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. Only the older 3.0.14 pin sends unless one of those two is set.
 
 `vantio run python` without entering `shield()` does not send the Python ping. Details: [TELEMETRY.md](TELEMETRY.md).
 
