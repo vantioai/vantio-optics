@@ -2205,7 +2205,8 @@ function writeRunLogFile(running) {
     }
     const log = {
       vantio_run_log: "1",
-      schema_version: 2,
+      // Run record schema v3: packages/vantio-cli/schemas/run-record.v3.json (VAN-593).
+      schema_version: 3,
       plane: "optics",
       data_note: "Developer egress data log — metadata only; never prompts or completions.",
       trace_id:    RUN_TRACE_ID,

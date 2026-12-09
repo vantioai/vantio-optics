@@ -39,6 +39,8 @@ Node writes on every exit hook, including zero calls. Python returns without wri
 | `vantio_run_log` is not `"1"` | CLI `loadRunLog` exits 1. Listings skip it. |
 | `schema_version` differs | Readers do not check it. A future file with the same marker is accepted. |
 
+Roadmap (source only, not in a published release): run record schema v3 adds a JSON Schema file and a check in every reader. See [run-record-schema.md](../../run-record-schema.md).
+
 `vantio prove --from <file>` renders a JSON object from that path. It does not require `vantio_run_log` on that render path, and it does not copy the file into `runs/`.
 
 There is no import command. `vantio prove` writes HTML (default, file `vantio-proof-<id>.html` in the current directory), Markdown (`--format=md`), or `--json` with `schema_status` `unstable-pre-1.0`. This source tree's `vantio export` appends JSON lines, sends OTLP/HTTP JSON, or POSTs a webhook. Published npm CLI 0.3.24 does not include `vantio export`.
