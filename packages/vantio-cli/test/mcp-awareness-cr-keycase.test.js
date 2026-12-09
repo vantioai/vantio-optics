@@ -271,18 +271,18 @@ function truncRow(direction, obj, def) {
   return records.map((r) => `${r.decision.action}/${r.decision.reason}`).join(",");
 }
 
-test("a truncated request: what each method gets with a listed server (two policies) and with no policy", () => {
+test("a truncated request: what each method gets with a listed server (two policies) and with no policy; an unlisted server gets the same scan (VAN-599)", () => {
   const big = filler(70);
   const rows = [
-    ["tools/call", "client_to_server", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: {}, x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
+    ["tools/call", "client_to_server", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: {}, x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape"]],
     ["tools/list", "client_to_server", { jsonrpc: "2.0", id: 1, method: "tools/list", params: { x: big } }, ["LOG/truncated_shape", "LOG/truncated_shape", "LOG/truncated_shape"]],
-    ["initialize", "client_to_server", { jsonrpc: "2.0", id: 1, method: "initialize", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
-    ["ping", "client_to_server", { jsonrpc: "2.0", id: 1, method: "ping", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
-    ["resources/read", "client_to_server", { jsonrpc: "2.0", id: 1, method: "resources/read", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
-    ["prompts/get", "client_to_server", { jsonrpc: "2.0", id: 1, method: "prompts/get", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
-    ["notification", "client_to_server", { jsonrpc: "2.0", method: "notifications/initialized", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
-    ["sampling/createMessage (server)", "server_to_client", { jsonrpc: "2.0", id: 1, method: "sampling/createMessage", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "LOG/truncated_shape"]],
-    ["result (server, no request seen)", "server_to_client", { jsonrpc: "2.0", id: 1, result: { x: big } }, ["LOG/unmatched_result", "LOG/unmatched_result", "LOG/truncated_shape"]],
+    ["initialize", "client_to_server", { jsonrpc: "2.0", id: 1, method: "initialize", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape"]],
+    ["ping", "client_to_server", { jsonrpc: "2.0", id: 1, method: "ping", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape"]],
+    ["resources/read", "client_to_server", { jsonrpc: "2.0", id: 1, method: "resources/read", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape"]],
+    ["prompts/get", "client_to_server", { jsonrpc: "2.0", id: 1, method: "prompts/get", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape"]],
+    ["notification", "client_to_server", { jsonrpc: "2.0", method: "notifications/initialized", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape"]],
+    ["sampling/createMessage (server)", "server_to_client", { jsonrpc: "2.0", id: 1, method: "sampling/createMessage", params: { x: big } }, ["WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape", "WOULD_FLAG/truncated_shape"]],
+    ["result (server, no request seen)", "server_to_client", { jsonrpc: "2.0", id: 1, result: { x: big } }, ["LOG/unmatched_result", "LOG/unmatched_result", "LOG/unmatched_result"]],
   ];
   for (const [name, direction, obj, want] of rows) {
     const got = ["allow", "deny", null].map((def) => truncRow(direction, obj, def));

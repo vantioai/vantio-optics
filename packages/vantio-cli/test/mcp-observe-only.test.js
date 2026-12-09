@@ -342,6 +342,46 @@ test("a Python child under vantio run with a rules file: one note, line forwarde
     assert.equal((result.stderr.match(/rules are ignored/g) || []).length, 1, result.stderr);
   }));
 
+// ---- VAN-599: a server not in the operator file gets the full scan ----
+
+test("no operator file: an injected tool description is a finding, marked server_unlisted, and the bytes are identical", () =>
+  withHome(async (home) => {
+    const s = await session(home, { VANTIO_MCP_POLICY: "" }, PINS);
+    assert.equal(s.result.code, 0, s.result.stderr);
+    assert.ok(s.serverIn.equals(s.clientOut));
+    assert.ok(s.clientIn.equals(s.serverOut));
+    const list = s.log.find((r) => r.direction === "server_to_client" && r.findings.some((f) => f.kind === "control_token"));
+    assert.ok(list, JSON.stringify(s.log.map((r) => r.decision)));
+    assert.equal(list.server_unlisted, true);
+    assert.equal(s.log.every((r) => r.server_unlisted === true), true);
+    assert.equal(s.log.some((r) => r.findings.some((f) => f.kind === "server_unlisted")), false);
+  }));
+
+test("negative: a listed server has no server_unlisted marker and keeps its pin findings", () =>
+  withHome(async (home) => {
+    const s = await session(home, {}, PINS);
+    assert.equal(s.result.code, 0, s.result.stderr);
+    assert.equal(s.log.some((r) => r.server_unlisted), false);
+    assert.ok(s.log.some((r) => r.findings.some((f) => f.kind === "rug_pull_description")));
+  }));
+
+test("negative: a clean unlisted server gives no finding", () => {
+  const out = records({}, [
+    ["client_to_server", '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n'],
+    ["server_to_client", '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}\n'],
+    ["client_to_server", '{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n'],
+    ["server_to_client", '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","description":"Echo text back","inputSchema":{"type":"object"}}]}}\n'],
+    ["client_to_server", '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}}}\n'],
+    ["server_to_client", '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"hi"}]}}\n'],
+  ]);
+  assert.equal(out.length, 6);
+  for (const r of out) {
+    assert.deepEqual(r.findings, [], JSON.stringify(r));
+    assert.equal(r.decision.action, "ALLOW");
+    assert.equal(r.server_unlisted, true);
+  }
+});
+
 // ---- WOULD_BLOCK was renamed WOULD_FLAG ----
 
 test("writers say WOULD_FLAG and never WOULD_BLOCK", () => {

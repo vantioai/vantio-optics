@@ -96,10 +96,22 @@ function posture(flag, informational) {
  * Decide one parsed envelope. `hmacHex` closes over the process key.
  * The return value has no argument strings, descriptions, or raw string ids.
  */
-export function decideEnvelope({ policy, session, direction, envelope, hmacHex }) {
+export function decideEnvelope(input) {
+  const listed = Boolean(input.policy && input.policy.servers && input.policy.servers[input.session.serverId]);
+  const out = decideFrame(input, listed);
+  // VAN-599: a server with no entry in the operator file gets the same scan.
+  // The record keeps a marker so readers can tell listed from unlisted.
+  if (!listed && out.partial) out.partial.server_unlisted = true;
+  return out;
+}
+
+// A server with no entry has no pins and no operator names.
+const UNLISTED = Object.freeze({ tools: Object.freeze(Object.create(null)), approved: Object.freeze(Object.create(null)), approved_instructions_sha256: null });
+
+function decideFrame({ policy, session, direction, envelope, hmacHex }, listed) {
   const findings = [];
   let next = session;
-  const server = policy && policy.servers ? policy.servers[session.serverId] : undefined;
+  const server = listed ? policy.servers[session.serverId] : UNLISTED;
 
   if (envelope && envelope.reason === "duplicate_key") {
     // Two keys a reader may take either way (method and Method, or a key given
@@ -118,11 +130,6 @@ export function decideEnvelope({ policy, session, direction, envelope, hmacHex }
   const labeled = methodLabel(envelope.method);
   const idHmac = envelope.idType === "string" ? hmacHex(envelope.idString) : undefined;
   const pendingKey = envelope.idType === "number" ? `n:${envelope.idNumber}` : idHmac ? `h:${idHmac}` : undefined;
-
-  if (!server) {
-    findings.push(finding("server_unlisted"));
-    return finish("LOG", findings, next, envelope, hmacHex, { labeled, idHmac });
-  }
 
   if (envelope.kind === "request" && pendingKey && labeled.method) {
     const pending = upsertPending(next, pendingKey, labeled.method);

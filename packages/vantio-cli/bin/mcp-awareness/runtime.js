@@ -231,6 +231,7 @@ function recordOf(meta, decided) {
   if (typeof partial.tool_name === "string") record.tool_name = partial.tool_name;
   if (partial.tool_hmac) record.tool_hmac = partial.tool_hmac;
   if (partial.argument_shape) record.argument_shape = partial.argument_shape;
+  if (partial.server_unlisted === true) record.server_unlisted = true;
   return record;
 }
 
