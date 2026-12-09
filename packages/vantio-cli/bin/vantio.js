@@ -34,6 +34,7 @@ const {
   watchLiveJournal,
 } = require("./optics-features.cjs");
 const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
+const { scriptRuntime } = require("./run-shebang.cjs");
 
 const USAGE = `\
 Vantio Optics | Free Observability for AI Agents
@@ -348,8 +349,11 @@ function runCommand(rest) {
   const mcpEnforce = values["mcp-enforce"] === true || process.env.VANTIO_MCP_MODE === "enforce";
   let extraNodeOptions = "";
   let extraPythonPath = "";
-  const nodeRuntime = isNodeRuntime(program);
-  const pythonRuntime = isPythonRuntime(program);
+  // A script whose first line names node or python (an npm bin, a pip
+  // console script) gets the same hook as `vantio run node|python <script>`.
+  const shebangRuntime = isNodeRuntime(program) || isPythonRuntime(program) ? null : scriptRuntime(program);
+  const nodeRuntime = isNodeRuntime(program) || shebangRuntime === "node";
+  const pythonRuntime = isPythonRuntime(program) || shebangRuntime === "python";
   if (nodeRuntime) {
     const binDir = dirname(fileURLToPath(import.meta.url));
     const interceptorPath = join(binDir, "interceptor.cjs");
@@ -360,7 +364,7 @@ function runCommand(rest) {
       const importPath = /\s/.test(registerPath) ? `"${registerPath}"` : registerPath;
       extraNodeOptions += ` --import ${importPath}`;
     }
-  } else if (isPythonRuntime(program)) {
+  } else if (pythonRuntime) {
     extraPythonPath = join(dirname(fileURLToPath(import.meta.url)), "python-wrap");
   }
 
