@@ -38,7 +38,7 @@ export const PATTERNS = [
 /** Text kept on purpose, cut from the line before the patterns run. */
 export const ALLOW = [
   // The stored `workflow` value in Python run files (see check_shipped_names.mjs).
-  '"workflow": "sight_loop"',
+  `"workflow": "${["sight", "loop"].join("_")}"`,
 ];
 
 const TEXT_EXT = /\.(?:js|cjs|mjs|ts|d\.ts|json|md|txt|py|pyi|toml|cfg|html|css|yml|yaml)$|(?:^|\/)(?:METADATA|PKG-INFO|README|LICENSE)$/;

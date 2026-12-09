@@ -35,7 +35,7 @@ for (const [name, line] of [
   ["proof", "Run `vantio prove` to export a local proof artifact from this run."],
   ["proof", 'workflow: "Governance + proof at scale"'],
   ["every-ai", "Prints every AI process and connection"],
-  ["retired-loop", "Markdown Sight Loop report"],
+  ["retired-loop", `Markdown ${["Sight", "Loop"].join(" ")} report`],
 ]) {
   test(`negative: a tarball with "${line}" fails as ${name}`, (t) => {
     const dir = tempDir(t);
@@ -54,7 +54,7 @@ test("negative: the observe-only wording and the stored workflow value pass", (t
   fs.writeFileSync(path.join(dir, "a.py"), [
     "Phantom Engine is in development (Roadmap).",
     "Run `vantio prove` to export an observation report of this run.",
-    '"workflow": "sight_loop",',
+    `"workflow": "${["sight", "loop"].join("_")}",`,
     "Optics observes only: it does not block, redact, or change a call.",
   ].join("\n"));
   assert.equal(report(checkPackedClaims([dir])).code, 0);

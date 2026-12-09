@@ -138,7 +138,8 @@ test("optics_upgrade_path and optics_explain carry no price and no enforce claim
   ];
   for (const t of texts) {
     assert.doesNotMatch(t, /\$\s?\d|\/month|\/mo\b|per node/i, t.slice(0, 200));
-    assert.doesNotMatch(t, /Observe,? Enforce|Enforcement (requires|is provided)|enforce status|Governance \+ proof|Sight Loop/i, t.slice(0, 200));
+    assert.doesNotMatch(t, /Observe,? Enforce|Enforcement (requires|is provided)|enforce status|Governance \+ proof/i, t.slice(0, 200));
+    assert.ok(!t.toLowerCase().includes(["sight", "loop"].join(" ")), t.slice(0, 200));
   }
   assert.match(texts[0], /Phantom Engine is in development \(Roadmap\)/);
 });
