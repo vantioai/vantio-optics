@@ -260,11 +260,12 @@ describe("vantio inventory: sources and JSON shape", () => {
     assert.deepEqual(gh.env_keys, ["GITHUB_TOKEN"]);
     assert.equal(gh.source, "~/.claude.json");
     assert.ok(gh.args.includes("--token"));
-    assert.ok(gh.args.includes("[masked]"));
-    assert.ok(gh.args.includes("--api-key=[masked]"));
+    assert.ok(gh.args.includes("{secret}"));
+    assert.ok(gh.args.includes("--api-key={secret}"));
     assert.match(gh.sha256, /^[0-9a-f]{64}$/);
 
     const local = find(report, "mcp_server", "local-db");
+    assert.deepEqual(local.args, ["postgres://db.internal:5432/app", "PASSWORD={secret}"]);
     assert.equal(local.scope, "project");
     assert.equal(local.project, fx.project);
 
@@ -283,7 +284,7 @@ describe("vantio inventory: sources and JSON shape", () => {
 
     const vs = find(report, "mcp_server", "vs-local");
     assert.equal(vs.tool, "vscode");
-    assert.deepEqual(vs.args, ["server.js", "--api-key=[masked]"]);
+    assert.deepEqual(vs.args, ["server.js", "--api-key={secret}"]);
     const vsws = find(report, "mcp_server", "vs-ws");
     assert.equal(vsws.scope, "project");
     assert.equal(vsws.url_host, "localhost:3000");
@@ -515,26 +516,72 @@ describe("vantio inventory: snapshot and change tracking", () => {
 });
 
 describe("vantio inventory: masking and parsing helpers", () => {
-  test("maskArgs masks secret-looking values and keeps ordinary ones", () => {
+  test("maskArgs uses the VAN-592 placeholders and keeps ordinary values", () => {
     const { maskArgs } = inv();
     assert.deepEqual(
       maskArgs(["-y", "@modelcontextprotocol/server-github", "--token", "abc", "--port=8080", "/tmp", "server.js"]),
-      ["-y", "@modelcontextprotocol/server-github", "--token", "[masked]", "--port=8080", "/tmp", "server.js"],
+      ["-y", "@modelcontextprotocol/server-github", "--token", "{secret}", "--port=8080", "/tmp", "server.js"],
     );
-    assert.deepEqual(maskArgs([`--api-key=${SECRET_FLAG}`]), ["--api-key=[masked]"]);
-    assert.deepEqual(maskArgs([`API_TOKEN=${SECRET_KV}`]), ["API_TOKEN=[masked]"]);
-    assert.deepEqual(maskArgs([SECRET_ARG]), ["[masked]"]);
-    assert.deepEqual(maskArgs([ANT]), ["[masked]"]);
-    assert.deepEqual(maskArgs(["AKIA" + "ABCDEFGHIJKLMNOP"]), ["[masked]"]);
-    assert.deepEqual(maskArgs(["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLXZhbHVl"]), ["[masked]"]);
-    assert.deepEqual(maskArgs(["Bearer abc.def"]), ["Bearer [masked]"]);
-    assert.deepEqual(maskArgs(["0123456789abcdef0123456789abcdef"]), ["[masked]"]);
-    assert.deepEqual(maskArgs([`postgres://admin:${SECRET_USERINFO}@db/x`]), ["postgres://[masked]@db/x"]);
-    assert.deepEqual(maskArgs([`https://h.example/p?token=${SECRET_QUERY}`]), ["https://h.example/p?[masked]"]);
-    // Negatives: ordinary paths, packages, numbers, short flags.
-    for (const plain of ["/usr/local/bin/mcp", "C:\\Tools\\mcp.exe", "@scope/pkg@1.2.3", "8080", "--verbose", "--auth-mode=oauth", "readme"]) {
+    assert.deepEqual(maskArgs([`--api-key=${SECRET_FLAG}`]), ["--api-key={secret}"]);
+    assert.deepEqual(maskArgs([`API_TOKEN=${SECRET_KV}`]), ["API_TOKEN={secret}"]);
+    assert.deepEqual(maskArgs([SECRET_ARG]), ["{secret}"]);
+    assert.deepEqual(maskArgs([ANT]), ["{secret}"]);
+    assert.deepEqual(maskArgs(["AKIA" + "ABCDEFGHIJKLMNOP"]), ["{secret}"]);
+    assert.deepEqual(maskArgs(["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLXZhbHVl"]), ["{secret}"]);
+    assert.deepEqual(maskArgs(["Bearer abc.def"]), ["Bearer {secret}"]);
+    assert.deepEqual(maskArgs(["--user=jane.doe@example.com"]), ["--user={email}"]);
+    assert.deepEqual(maskArgs(["0123456789abcdef0123456789abcdef"]), ["{id}"]);
+    assert.deepEqual(maskArgs(["--workspace", "Zq3XbP9LmN2kR7tY1wVu5sHd"]), ["--workspace", "{id}"]);
+    assert.deepEqual(maskArgs(["/data/3f786850e387550fdab836ed7e6dc881de23001b/db"]), ["/data/{id}/db"]);
+    assert.deepEqual(maskArgs([`postgres://admin:${SECRET_USERINFO}@db/x`]), ["postgres://db/x"]);
+    assert.deepEqual(maskArgs([`https://h.example/p?token=${SECRET_QUERY}`]), ["https://h.example/p"]);
+    // Negatives: ordinary paths, packages, numbers, short flags, UUIDs, model names.
+    for (const plain of [
+      "/usr/local/bin/mcp", "C:\\Tools\\mcp.exe", "@scope/pkg@1.2.3", "8080", "--verbose", "--auth-mode=oauth", "readme",
+      "550e8400-e29b-41d4-a716-446655440000", "--project-id=550e8400-e29b-41d4-a716-446655440000",
+      "--model=claude-3-5-sonnet-20241022", "@modelcontextprotocol/server-filesystem@2.4.1",
+    ]) {
       assert.deepEqual(maskArgs([plain]), [plain], plain);
     }
+  });
+
+  // Cases copied byte for byte from VAN-592's test/fixtures/mask-cases.json
+  // (branch engineering/van-592-optics-roadmap-mask-secrets-in-recorded at
+  // fd755a5a). Remove this copy once VAN-592's shared module is on main.
+  const MASK_CASES = JSON.parse(readFileSync(join(__dirname, "fixtures", "inventory-mask-cases.json"), "utf8"));
+  const caseInput = (c) => (Array.isArray(c.input) ? c.input.join("") : c.input);
+
+  test("VAN-592 path cases: maskPath matches every expected value", () => {
+    const { maskPath } = inv();
+    assert.ok(MASK_CASES.paths.length > 30);
+    for (const c of MASK_CASES.paths) assert.equal(maskPath(caseInput(c)), c.expected, c.name);
+  });
+
+  test("VAN-592 text cases: maskText matches, and MCP server names are masked the same way", () => {
+    const { maskText } = inv();
+    for (const c of MASK_CASES.texts) assert.equal(maskText(caseInput(c)), c.expected, c.name);
+  });
+
+  test("VAN-592 host cases: urlHost drops userinfo and keeps the host", () => {
+    const { urlHost } = inv();
+    for (const c of MASK_CASES.hosts) assert.equal(urlHost(`https://${caseInput(c)}/x`), c.expected, c.name);
+  });
+
+  test("VAN-592 path cases inside a URL arg give the same segments", () => {
+    const { maskArgs } = inv();
+    for (const c of MASK_CASES.paths) {
+      assert.equal(maskArgs([`https://api.example.com${caseInput(c)}`])[0], `https://api.example.com${c.expected === "/" ? "/" : c.expected}`, c.name);
+    }
+  });
+
+  test("an MCP server name that is a long random ID is shown as {id}", async () => {
+    const fx = fixture();
+    writeJson(join(fx.home, ".cursor", "mcp.json"), { mcpServers: { "server-0123456789abcdef0123456789abcdef": { command: "x" } } });
+    const r = await runCli(fx, ["inventory", "--json", "--no-save"]);
+    assert.equal(r.code, 0);
+    const names = JSON.parse(r.stdout).entries.filter((e) => e.tool === "cursor").map((e) => e.name);
+    assert.deepEqual(names, ["{id}"]);
+    assert.ok(!r.stdout.includes("0123456789abcdef0123456789abcdef"));
   });
 
   test("urlHost keeps only the host and port", () => {

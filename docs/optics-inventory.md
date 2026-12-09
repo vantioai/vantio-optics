@@ -53,7 +53,13 @@ MCP servers: name, transport (`stdio`, `http` or `sse`), the command and masked 
 
 Skills, agents, commands and plugins: name, path and the sha256 of the definition file.
 
-Masking: an arg is replaced with `[masked]` when it follows a flag such as `--token` or `--api-key`, when it is `NAME=value` with a secret-like name, or when it looks like a provider key, a JWT, a long hex string or a long mixed token. URLs in args lose their userinfo and query.
+Masking uses the same placeholders as VAN-592 (masking recorded metadata):
+
+- `{secret}`: a value with a known key prefix, a JWT, the value after a flag such as `--token` or `--api-key`, a `NAME=value` arg with a secret-like name, or the token after `Bearer`.
+- `{email}`: an email address.
+- `{id}`: a long random ID (24 or more hex characters, or a long run of letters and digits that looks random).
+
+UUIDs, short IDs, model names, package names and ordinary paths stay readable. URLs in args lose their userinfo, query and fragment, and each path segment is checked. MCP server names are checked the same way.
 
 ## Snapshot and changes
 
@@ -88,7 +94,7 @@ An unreadable snapshot is an error. Remove the file to start over, or run with `
       "source": "~/.claude.json",
       "transport": "stdio",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-github", "--token", "[masked]"],
+      "args": ["-y", "@modelcontextprotocol/server-github", "--token", "{secret}"],
       "url_host": null,
       "env_keys": ["GITHUB_TOKEN"],
       "header_keys": [],

@@ -16,7 +16,6 @@ const SCHEMA_VERSION = 1;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_DIR_ENTRIES = 2000;
 const EXIT = { OK: 0, ERROR: 1, CHANGED: 3 };
-const MASK = "[masked]";
 
 // ── source table ─────────────────────────────────────────────────────────────
 // One row per config location. To add a tool, add a row.
@@ -121,57 +120,113 @@ function displayPath(p, home, platform) {
 }
 
 // ── masking ──────────────────────────────────────────────────────────────────
+// Placeholders match VAN-592 (bin/optics-mask.cjs on that branch, not merged
+// yet): {secret} for known key prefixes, JWTs and values named like secrets,
+// {email} for email addresses, {id} for long random IDs. UUIDs, short IDs,
+// model names and ordinary words stay readable. The segment rules below are a
+// copy of VAN-592's; switch to the shared module once it is on main.
+const SECRET = "{secret}";
 const SECRET_NAME = /(token|secret|passw(or)?d|passwd|pwd|api[-_]?key|apikey|auth(orization)?$|credential|private[-_]?key|access[-_]?key|bearer|session|cookie|client[-_]?secret)/i;
-const SECRET_SHAPES = [
-  /^sk-[A-Za-z0-9_-]{16,}$/,
-  /^(sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}$/,
-  /^gh[pousr]_[A-Za-z0-9]{20,}$/,
-  /^github_pat_[A-Za-z0-9_]{20,}$/,
-  /^xox[abprs]-[A-Za-z0-9-]{10,}$/,
-  /^(AKIA|ASIA)[0-9A-Z]{16}$/,
-  /^AIza[0-9A-Za-z_-]{30,}$/,
-  /^npm_[A-Za-z0-9]{20,}$/,
-  /^glpat-[A-Za-z0-9_-]{16,}$/,
-  /^hf_[A-Za-z0-9]{20,}$/,
-  /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/,
-  /^[0-9a-fA-F]{32,}$/,
-];
+const KEY_RE = new RegExp(
+  "(?<![A-Za-z0-9])(?:" + [
+    "sk-ant-[A-Za-z0-9_-]{16,}",
+    "sk-[A-Za-z0-9_-]{16,}",
+    "(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}",
+    "gh[pousr]_[A-Za-z0-9]{20,}",
+    "github_pat_[A-Za-z0-9_]{20,}",
+    "xox[abposr]-[A-Za-z0-9-]{10,}",
+    "(?:AKIA|ASIA)[0-9A-Z]{16}",
+    "AIza[0-9A-Za-z_-]{30,}",
+    "npm_[A-Za-z0-9]{20,}",
+    "glpat-[A-Za-z0-9_-]{16,}",
+    "hf_[A-Za-z0-9]{20,}",
+    "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*",
+  ].join("|") + ")",
+);
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/;
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const HEX_RE = /(?<![0-9A-Za-z])[0-9a-fA-F]{24,}(?![0-9A-Za-z])/;
+const RUN_RE = /[A-Za-z0-9_+=-]{24,}/g;
+const TOKEN_RE = /[A-Za-z0-9._%+=~@-]+/g;
 
-function looksSecret(value) {
-  if (typeof value !== "string" || value.length < 8) return false;
-  if (SECRET_SHAPES.some((re) => re.test(value))) return true;
-  // Long, mixed letters and digits, no path or package punctuation.
-  if (value.length >= 32 && /^[A-Za-z0-9+_=-]+$/.test(value) && /[A-Za-z]/.test(value) && /[0-9]/.test(value)) return true;
+function charClass(ch) {
+  if (ch >= "a" && ch <= "z") return 0;
+  if (ch >= "A" && ch <= "Z") return 1;
+  return 2;
+}
+
+// A 24+ character base64url run is random when its longest piece between "-"
+// or "_" has 12+ characters and letters and digits switch 4+ times, or the
+// character class changes on 40% or more of neighbouring characters.
+function randomRun(segment) {
+  for (const run of segment.match(RUN_RE) || []) {
+    if (Math.max(...run.split(/[-_]/).map((piece) => piece.length)) < 12) continue;
+    const alnum = run.replace(/[^A-Za-z0-9]/g, "");
+    let changes = 0;
+    let letterDigit = 0;
+    for (let i = 1; i < alnum.length; i += 1) {
+      const a = charClass(alnum[i - 1]);
+      const b = charClass(alnum[i]);
+      if (a !== b) changes += 1;
+      if ((a === 2) !== (b === 2)) letterDigit += 1;
+    }
+    if (letterDigit >= 4 || changes / (alnum.length - 1) >= 0.4) return true;
+  }
   return false;
 }
 
+function decoded(segment) {
+  if (!segment.includes("%")) return segment;
+  try { return decodeURIComponent(segment); } catch { return segment; }
+}
+
+/** One path segment or word: a placeholder, or the input unchanged. */
+function maskSegment(segment) {
+  if (typeof segment !== "string" || segment.length < 8) return segment;
+  const plain = decoded(segment);
+  if (KEY_RE.test(plain)) return SECRET;
+  if (EMAIL_RE.test(plain)) return "{email}";
+  if (UUID_RE.test(plain)) return segment;
+  if (HEX_RE.test(plain) || randomRun(plain)) return "{id}";
+  return segment;
+}
+
+/** A URL path: query and fragment dropped, each segment checked. */
+function maskPath(p) {
+  if (typeof p !== "string" || !p) return p;
+  return p.split("#")[0].split("?")[0].split("/").map(maskSegment).join("/");
+}
+
+/** Free text: each word checked like a path segment. */
+function maskText(text) {
+  if (typeof text !== "string" || !text) return text;
+  return text.replace(TOKEN_RE, maskSegment);
+}
+
+// scheme://user:pass@host/path?query -> scheme://host/masked-path
 function maskUrlish(value) {
   const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(value);
   if (!m) return null;
-  let [, scheme, authority, rest] = m;
+  const [, scheme, authority, rest] = m;
   const at = authority.lastIndexOf("@");
-  if (at !== -1) authority = `${MASK}@${authority.slice(at + 1)}`;
-  const q = rest.search(/[?#]/);
-  if (q !== -1) rest = `${rest.slice(0, q)}?${MASK}`;
-  return scheme + authority + rest;
+  return scheme + (at === -1 ? authority : authority.slice(at + 1)) + maskPath(rest);
 }
 
 function maskArg(arg) {
-  if (typeof arg !== "string") return MASK;
+  if (typeof arg !== "string") return SECRET;
   const url = maskUrlish(arg);
   if (url !== null) return url;
   const bearer = /^(bearer|basic|token)\s+\S+/i.exec(arg);
-  if (bearer) return `${bearer[1]} ${MASK}`;
+  if (bearer) return `${bearer[1]} ${SECRET}`;
   const eq = arg.indexOf("=");
   if (eq > 0) {
     const name = arg.slice(0, eq);
     const val = arg.slice(eq + 1);
-    if (SECRET_NAME.test(name.replace(/^-+/, "")) && !/-mode$|-type$|-method$/i.test(name)) return `${name}=${MASK}`;
+    if (SECRET_NAME.test(name.replace(/^-+/, "")) && !/-mode$|-type$|-method$/i.test(name)) return `${name}=${SECRET}`;
     const inner = maskArg(val);
-    return inner === val ? arg : `${name}=${inner}`;
+    return `${maskText(name)}=${inner}`;
   }
-  if (looksSecret(arg)) return MASK;
-  return arg;
+  return maskText(arg);
 }
 
 /** Masks secret-looking args, and the value after a secret-named flag. */
@@ -181,7 +236,7 @@ function maskArgs(args) {
   let maskNext = false;
   for (const a of args) {
     if (maskNext) {
-      out.push(MASK);
+      out.push(SECRET);
       maskNext = false;
       continue;
     }
@@ -210,8 +265,7 @@ function urlHost(value) {
 
 function maskedUrlPath(value) {
   try {
-    const u = new URL(value);
-    return u.pathname.split("/").map((s) => (looksSecret(s) ? MASK : s)).join("/");
+    return maskPath(new URL(value).pathname);
   } catch {
     return "";
   }
@@ -561,7 +615,7 @@ function mcpEntry(name, cfg, base) {
   const entry = {
     kind: "mcp_server",
     tool: base.tool,
-    name,
+    name: maskText(name),
     scope: base.scope,
     source: base.source,
     transport,
@@ -889,7 +943,8 @@ does not block or change any tool.
 For each MCP server it shows the name, transport (stdio, http or sse), the
 command or the URL host, the env and header key names, the source file and
 the scope. Env values, header values, URL paths and queries, and
-secret-looking args are never printed.
+secret-looking args are never printed. Masked values read {secret},
+{email} or {id}.
 
 Usage:
   vantio inventory [options]
@@ -1028,6 +1083,9 @@ module.exports = {
   displayPath,
   maskArg,
   maskArgs,
+  maskPath,
+  maskText,
+  maskSegment,
   urlHost,
   parseJsonc,
   parseToml,
