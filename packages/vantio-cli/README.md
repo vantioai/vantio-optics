@@ -267,7 +267,7 @@ Plaintext `http` and `grpc` are accepted only for loopback. Other hosts need `ht
 
 `live.jsonl` is renamed to `live.jsonl.1` when it reaches 64 MiB (`VANTIO_LIVE_JOURNAL_MAX_BYTES`), replacing an older `live.jsonl.1`, and a new journal starts. `vantio export --follow` and `vantio tail --follow` finish the renamed file before they read the new one.
 
-Runs written by `vantio demo` are left out of `vantio coverage`, `vantio destinations` and `vantio export`. `--include-demo` puts them back. The `--json` output has `demo_runs_skipped`.
+Runs written by `vantio demo` are left out of `vantio coverage`, `vantio destinations` and `vantio export`. `--include-demo` puts them back. In plain-text output, one line on stderr gives the number left out, so stdout (for example `export --jsonl=-`) stays the command's own output. The `--json` output has `demo_runs_skipped`.
 
 `vantio export --follow` reads `live.jsonl` as events are appended and sends them to the same destinations. A failed send is retried with backoff. While that batch is still waiting, newer lines stay in the journal. The buffer holds at most 1000 events and drops the oldest when it is full. `VANTIO_EXPORT_OTLP`, `VANTIO_EXPORT_OTLP_GRPC`, `VANTIO_EXPORT_JSONL`, `VANTIO_EXPORT_SYSLOG`, and `VANTIO_EXPORT_WEBHOOK` supply those destinations when the matching flag is omitted, so `vantio export --follow` can stay running.
 

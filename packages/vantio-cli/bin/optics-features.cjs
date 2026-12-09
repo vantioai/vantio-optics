@@ -1763,8 +1763,12 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false) {
   };
 }
 
-function demoSkippedLine(count) {
-  return count > 0 ? `Left out ${count} demo run(s) from vantio demo. Show them with --include-demo.\n` : "";
+// Plain-text output names the left-out demo runs on stderr, so stdout (for
+// example `export --jsonl=-`) carries only the command's own output.
+function noteDemoSkipped(command, count) {
+  if (count > 0) {
+    process.stderr.write(`vantio ${command}: left out ${count} demo run(s) from vantio demo. Show them with --include-demo.\n`);
+  }
 }
 
 function coverageCommand(args) {
@@ -1805,8 +1809,8 @@ function coverageCommand(args) {
     process.stdout.write(`${JSON.stringify(withSchema(report), null, 2)}\n`);
     return;
   }
+  noteDemoSkipped("coverage", bundle.demoRunsSkipped);
   process.stdout.write(formatCoverageText(coverage));
-  process.stdout.write(demoSkippedLine(bundle.demoRunsSkipped));
 }
 
 function seenPath() {
@@ -1862,8 +1866,8 @@ function destinationsCommand(args) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     return;
   }
+  noteDemoSkipped("destinations", bundle.demoRunsSkipped);
   process.stdout.write(formatDestinationText(evaluated.alerts));
-  process.stdout.write(demoSkippedLine(bundle.demoRunsSkipped));
 }
 
 function validateWebhookToken(token) {
@@ -1927,6 +1931,7 @@ async function exportCommand(args) {
   }
   const bundle = loadBundle(values.since, values.allowlist, Date.now(), values["include-demo"]);
   if (bundle.error) fail("export", bundle.error);
+  if (!values.json) noteDemoSkipped("export", bundle.demoRunsSkipped);
   const path = seenPath();
   const seen = loadSeen();
   if (seen.error) fail("export", seen.error);

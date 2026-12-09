@@ -379,11 +379,50 @@ describe("demo runs stay out of coverage, destinations and export", () => {
     assert.match(readFileSync(out2, "utf8"), /optics-demo\.invalid/);
   });
 
-  test("destinations text names the left-out demo runs", () => {
-    const { env } = homeWithRuns();
-    const r = cli(env, ["destinations", "--dry-run"]);
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Left out 1 demo run\(s\) from vantio demo\. Show them with --include-demo\./);
-    assert.doesNotMatch(r.stdout, /optics-demo\.invalid/);
+  // Plain text names the left-out demo runs once, on stderr (owner decision,
+  // Dec 8). stdout is the command's own output only.
+  const DEMO_LINE = (cmd) => new RegExp(`^vantio ${cmd}: left out 1 demo run\\(s\\) from vantio demo\\. Show them with --include-demo\\.$`, "m");
+
+  for (const [cmd, args] of [
+    ["coverage", ["coverage"]],
+    ["destinations", ["destinations", "--dry-run"]],
+    ["export", ["export", "--jsonl=-"]],
+  ]) {
+    test(`${cmd} text: one stderr line names the skipped demo runs`, () => {
+      const { env } = homeWithRuns();
+      const r = cli(env, args);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stderr, DEMO_LINE(cmd));
+      assert.equal(r.stderr.split("demo run(s) from vantio demo").length - 1, 1, r.stderr);
+      assert.doesNotMatch(r.stdout, /demo run\(s\)|include-demo|optics-demo\.invalid/);
+    });
+
+    test(`${cmd} text: no demo line when no demo run was skipped (negative case)`, () => {
+      const { env } = homeWithRuns();
+      const r = cli(env, [...args, "--include-demo"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.doesNotMatch(r.stderr, /demo run\(s\) from vantio demo/);
+    });
+  }
+
+  test("export --jsonl=- keeps stdout the same with and without demo runs on disk", () => {
+    // Two homes with the same real runs. Only the first also has a demo run.
+    const withDemoHome = homeWithRuns();
+    const plainHome = homeWithRuns();
+    const runs = join(plainHome.env.VANTIO_HOME, "runs");
+    for (const name of readdirSync(runs)) {
+      const log = JSON.parse(readFileSync(join(runs, name), "utf8"));
+      if (log.calls.every((c) => c.hostname === "optics-demo.invalid")) rmSync(join(runs, name));
+    }
+    const withDemo = cli(withDemoHome.env, ["export", "--jsonl=-"]);
+    const without = cli(plainHome.env, ["export", "--jsonl=-"]);
+    assert.equal(withDemo.status, 0, withDemo.stderr);
+    assert.equal(without.status, 0, without.stderr);
+    assert.match(withDemo.stderr, DEMO_LINE("export"));
+    assert.doesNotMatch(without.stderr, /demo run\(s\) from vantio demo/);
+    const strip = (text) => text.split("\n").filter(Boolean).map((line) => {
+      try { return JSON.stringify({ ...JSON.parse(line), time: null }); } catch { return line; }
+    }).sort();
+    assert.deepEqual(strip(withDemo.stdout), strip(without.stdout));
   });
 });
