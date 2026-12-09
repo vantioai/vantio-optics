@@ -33,6 +33,7 @@ const {
   inProcessCallCount,
   liveJournalOffset,
   noteWrappedSocket,
+  primaryHome,
   recordWrappedRun,
   describeRunState,
   runRecordIntervalMs,
@@ -114,8 +115,9 @@ Examples:
 const DISCOVER_HELP = `\
 vantio discover — local AI-agent call history
 
-Reads run logs on this machine. Covers only processes started with
-\`vantio run\` (Node) or \`vantio run python\` after
+Reads run logs on this machine from ~/.vantio/runs, or from
+$VANTIO_HOME/runs when VANTIO_HOME is set. Covers only processes started
+with \`vantio run\` (Node) or \`vantio run python\` after
 \`pip install vantio-agent-sdk\`. This machine only — not a fleet inventory.
 
 Calls are grouped by target host. The action label recorded for a local
@@ -151,8 +153,8 @@ source), completeness, trace ID, PID, byte counts, host breakdown, and
 summary counts. The report is unsigned: it re-renders a local file.
 Prompts and completions are never stored.
 
-Run logs are written automatically to ~/.vantio/runs/ when LLM calls are
-intercepted by \`vantio run\`.
+Run logs are written automatically to ~/.vantio/runs/ (or $VANTIO_HOME/runs/
+when VANTIO_HOME is set) when LLM calls are intercepted by \`vantio run\`.
 
 Usage:
   vantio prove [options]
@@ -179,8 +181,9 @@ Exit status: 0 completed, including an empty result. 1 bad arguments, a run name
 const SEARCH_HELP = `\
 vantio search — Search local Optics run logs
 
-Find observed LLM calls across ~/.vantio/runs/ by free text, host, provider,
-path, or action. Metadata only — prompts and completions are never stored.
+Find observed LLM calls across ~/.vantio/runs/ (or $VANTIO_HOME/runs/ when
+VANTIO_HOME is set) by free text, host, provider, path, or action.
+Metadata only — prompts and completions are never stored.
 
 Usage:
   vantio search [query] [options]
@@ -206,8 +209,9 @@ Examples:
 const TAIL_HELP = `\
 vantio tail — Latest calls from a captured Optics run
 
-Prints the most recent observed calls from a local run log. Metadata only —
-prompts and completions are never stored.
+Prints the most recent observed calls from a local run log under
+~/.vantio/runs, or under $VANTIO_HOME/runs when VANTIO_HOME is set.
+Metadata only — prompts and completions are never stored.
 
 Usage:
   vantio tail [options]
@@ -240,7 +244,9 @@ const DIFF_HELP = `\
 vantio diff — Compare two local Optics runs
 
 Shows what changed between two captured runs: hosts added or removed, call
-counts, and byte totals. Metadata only. Prompts and completions are never stored.
+counts, and byte totals. Both runs are read from ~/.vantio/runs, or from
+$VANTIO_HOME/runs when VANTIO_HOME is set. Metadata only. Prompts and
+completions are never stored.
 
 Usage:
   vantio diff <run-a> <run-b> [options]
@@ -264,6 +270,8 @@ vantio demo — in-process Optics demo
 
 Simulates one POST /v1/chat/completions that returns HTTP 200.
 No network. No prompt or completion is created or stored.
+The demo run log is written to ~/.vantio/runs, or to $VANTIO_HOME/runs
+when VANTIO_HOME is set.
 Duration is fixed at 0 ms.
 
 Usage:
@@ -283,7 +291,8 @@ vantio status — local Optics status
 
 Reports the installed CLI version, telemetry posture, local data size,
 whether a run has been recorded, and which supported provider SDKs can
-be resolved from the current directory. This command does not contact
+be resolved from the current directory. Local data is ~/.vantio, or
+$VANTIO_HOME when VANTIO_HOME is set. This command does not contact
 the network unless --check-registry is set.
 
 Usage:
@@ -749,7 +758,14 @@ function col(str, width) {
 }
 
 // ── prove helpers ─────────────────────────────────────────────────────────────────────────────
-function runsDir() { return join(configDir(), "runs"); }
+// Run logs live where the writers put them: $VANTIO_HOME/runs when that
+// value is set and not blank, otherwise ~/.vantio/runs.
+function runsDir() { return join(primaryHome(), "runs"); }
+
+function runsDirLabel() {
+  const extra = process.env.VANTIO_HOME;
+  return typeof extra === "string" && extra.trim() ? runsDir() : "~/.vantio/runs";
+}
 
 // "finished", "running" or "unfinished". A record marked running whose update
 // is older than 3 intervals (at least 15 s) is "unfinished": the program may
@@ -1105,12 +1121,12 @@ function listRuns(dir, asJson = false) {
     process.stdout.write(
       "No run logs found. Run an agent first:\n" +
       "  vantio run node agent.js\n\n" +
-      "Run logs are written to ~/.vantio/runs/ when LLM calls are intercepted.\n"
+      `Run logs are written to ${runsDirLabel()}/ when LLM calls are intercepted.\n`
     );
     return;
   }
 
-  process.stdout.write(`\nLocal run logs (~/.vantio/runs):\n\n`);
+  process.stdout.write(`\nLocal run logs (${runsDirLabel()}):\n\n`);
   const W = { trace: 38, calls: 7, bytes: 14, date: 24 };
   const hdr = col("TRACE ID", W.trace) + "  " + col("CALLS", W.calls) + "  " + col("TOTAL BYTES", W.bytes) + "  " + col("DATE", W.date);
   const div = "-".repeat(hdr.length);
@@ -1260,7 +1276,7 @@ async function proveCommand(args) {
       );
       return;
     }
-    process.stderr.write(`[ ∅ VANTIO ] Using most recent run log: ~/.vantio/runs/${logPath.split(/[\\/]/).pop()}\n`);
+    process.stderr.write(`[ ∅ VANTIO ] Using most recent run log: ${runsDirLabel()}/${logPath.split(/[\\/]/).pop()}\n`);
   }
 
   const loaded = readJsonFile(logPath);
@@ -1323,7 +1339,7 @@ async function proveCommand(args) {
 }
 
 // ── discover (local run history) ─────────────────────────────────────────────
-// discover reads ~/.vantio/runs only. It does not contact the
+// discover reads runsDir() only. It does not contact the
 // network and it does not read stored account config or environment secrets.
 
 function discoverLocalCommand(since, hostFilter, asJson) {
@@ -1404,7 +1420,7 @@ function discoverLocalCommand(since, hostFilter, asJson) {
   }
 
   process.stdout.write(`\nVantio Optics — local run history (last ${since})\n`);
-  process.stdout.write(`  Scanned ${scannedRuns} run log(s) from ~/.vantio/runs\n`);
+  process.stdout.write(`  Scanned ${scannedRuns} run log(s) from ${runsDirLabel()}\n`);
   if (runningRuns) process.stdout.write(`  ${runningRuns} run(s) still running. Their calls so far are included.\n`);
   if (unfinishedRuns) {
     process.stdout.write(`  ${unfinishedRuns} run(s) unfinished: no update for a while, so the program may have crashed or been killed. Their last update is included.\n`);
@@ -2176,7 +2192,7 @@ function statusCommand(args) {
   if (values.help) { process.stdout.write(STATUS_HELP); return; }
 
   const version = getVersion();
-  const dataDir = configDir();
+  const dataDir = primaryHome();
   const size = directoryBytes(dataDir);
   const runs = firstRunScan(runsDir());
   const registry = values["check-registry"]
