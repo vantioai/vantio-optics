@@ -258,16 +258,21 @@ describe("stored HTTP fixtures", () => {
 });
 
 describe("empty results and usage errors", () => {
-  test("a named run that does not exist is an empty result", async () => {
+  test("a named run that does not exist is exit 1; no runs at all is an empty result", async () => {
     const home = mkdtempSync(join(tmpdir(), "vantio-empty-"));
     try {
+      // VAN-588: a run named on the command line that matches nothing fails.
       for (const args of [
         ["prove", "--run=missing"],
         ["search", "--run=missing", "openai"],
         ["tail", "--run=missing"],
         ["diff", "missing-a", "missing-b"],
-        ["discover"],
       ]) {
+        const result = await runCli(args, { HOME: home });
+        assert.equal(result.code, 1, `${args.join(" ")} ${result.stderr}`);
+        assert.match(result.stderr, /no run log matched/);
+      }
+      for (const args of [["discover"], ["tail"], ["prove", "--list"]]) {
         const result = await runCli(args, { HOME: home });
         assert.equal(result.code, 0, `${args.join(" ")} ${result.stderr}`);
       }

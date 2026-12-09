@@ -136,6 +136,69 @@ function withSchema(body) {
   return Object.assign({ schema_status: SCHEMA_STATUS }, body);
 }
 
+// VAN-588: ANSI colour only when NO_COLOR is unset or empty, stdout is a
+// terminal, and the stream the colour is written to is a terminal too.
+function useColor(stream, env, stdout) {
+  const source = env || {};
+  if (typeof source.NO_COLOR === "string" && source.NO_COLOR !== "") return false;
+  if (!stdout || stdout.isTTY !== true) return false;
+  return Boolean(stream) && stream.isTTY === true;
+}
+
+// VAN-588: edit distance (optimal string alignment: insert, delete, replace,
+// swap two neighbours) for "did you mean" hints.
+function editDistance(a, b) {
+  const s = String(a);
+  const t = String(b);
+  const d = [];
+  for (let i = 0; i <= s.length; i++) d.push([i]);
+  for (let j = 1; j <= t.length; j++) d[0][j] = j;
+  for (let i = 1; i <= s.length; i++) {
+    for (let j = 1; j <= t.length; j++) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && s[i - 1] === t[j - 2] && s[i - 2] === t[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return d[s.length][t.length];
+}
+
+// The closest candidate, or null when none is close. A name of 3 characters
+// or fewer allows 1 edit, a longer one allows 2. Leading dashes are ignored.
+function closestName(input, candidates) {
+  const strip = (value) => String(value).replace(/^-+/, "").toLowerCase();
+  const word = strip(input);
+  if (!word) return null;
+  const limit = word.length <= 3 ? 1 : 2;
+  let best = null;
+  let bestDistance = Infinity;
+  for (const candidate of candidates) {
+    const distance = editDistance(word, strip(candidate));
+    if (distance < bestDistance) { best = candidate; bestDistance = distance; }
+  }
+  return best !== null && bestDistance > 0 && bestDistance <= limit ? best : null;
+}
+
+// One line for a parseArgs error. An unknown option gets a "did you mean"
+// from the command's own options, and a pointer to the command's help.
+function parseArgsErrorLine(command, err, options) {
+  const detail = err && err.message ? String(err.message).split("\n")[0] : "invalid arguments";
+  if (!err || err.code !== "ERR_PARSE_ARGS_UNKNOWN_OPTION") return detail;
+  const match = /Unknown option '([^']+)'/.exec(detail);
+  const given = match ? match[1] : "";
+  const names = [];
+  for (const [name, spec] of Object.entries(options || {})) {
+    names.push(`--${name}`);
+    if (spec && typeof spec.short === "string") names.push(`-${spec.short}`);
+  }
+  // A one-letter short flag gets no guess: any other letter is one edit away.
+  const suggestion = given.startsWith("--") ? closestName(given, names.filter((n) => n.startsWith("--"))) : null;
+  const hint = suggestion ? ` Did you mean '${suggestion}'?` : "";
+  return `${detail}.${hint} See 'vantio ${command} --help'.`;
+}
+
 module.exports = {
   SCHEMA_STATUS,
   VOCABULARY,
@@ -152,4 +215,8 @@ module.exports = {
   rollupCalls,
   telemetryPosture,
   withSchema,
+  useColor,
+  editDistance,
+  closestName,
+  parseArgsErrorLine,
 };
