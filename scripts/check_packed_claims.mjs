@@ -12,7 +12,8 @@
  *
  * With no arguments it runs `npm pack` for @vantio/cli, @vantio/agent-sdk
  * (whatever `dist/` holds) and @vantio/optics-mcp into a temp folder, and reads
- * the Python SDK's wheel sources (vantio/, README.md, pyproject.toml).
+ * the Python SDK's wheel and sdist sources (vantio/, README.md, pyproject.toml,
+ * CHANGELOG.md).
  *
  * Exit 0: every input was read and nothing matched. Exit 1: at least one
  * hit, printed as `FAIL <artifact>:<file>:<line>: <pattern>`. Exit 2: no hit,
@@ -136,7 +137,7 @@ export function packThisTree(root, dest) {
   const py = path.join(root, "packages", "vantio-agent-sdk-py");
   const pyDir = fs.mkdtempSync(path.join(dest, "py-"));
   fs.cpSync(path.join(py, "vantio"), path.join(pyDir, "vantio"), { recursive: true, filter: (s) => !/__pycache__/.test(s) });
-  for (const f of ["README.md", "pyproject.toml"]) fs.copyFileSync(path.join(py, f), path.join(pyDir, f));
+  for (const f of ["README.md", "pyproject.toml", "CHANGELOG.md"]) fs.copyFileSync(path.join(py, f), path.join(pyDir, f));
   inputs.push(pyDir);
   return inputs;
 }

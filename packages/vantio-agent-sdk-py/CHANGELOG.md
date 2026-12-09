@@ -56,12 +56,12 @@ Packaging metadata correction only. No SDK behavior change.
 - Corrects public package metadata to reflect the current Optics, Phantom Engine, and Vantio Enterprise product model.
 - Removes stale Gate project metadata from the published package (project URL and long description as served by PyPI).
 - Does not reintroduce Gate as a current standalone SKU.
-- Does not claim external proof or customer validation.
+- Does not claim external verification or customer validation.
 
 ## 3.0.13
 
 Packaging metadata only. PyPI long description and project URLs matched the public ladder then in effect. Continuous Assurance is named as the platform trust loop, not a fifth product. No SDK behavior change.
 
-> **Historical note:** this release originally listed Gate as a separate $499/month SKU. Gate is the
+> **Historical note:** this release originally listed Gate as a separate paid SKU. Gate is the
 > internal name for the Enforce function set inside Phantom Engine; it is not a current standalone
 > public product.
