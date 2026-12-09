@@ -52,6 +52,7 @@ Usage:
   vantio coverage [options]   Show recorded processes and which paths are on the allowlist
   vantio destinations         Flag a destination the first time a program connects to it
   vantio export [options]     Send recorded events to OTLP, syslog or JSON lines, or a webhook
+  vantio inventory [options]  List local MCP servers, skills and agent configs (read-only)
 
 Flags (run):
   --summary, -s   Print a run summary on exit.
@@ -1951,6 +1952,9 @@ switch (command) {
     break;
   case "export":
     await exportCommand(rest);
+    break;
+  case "inventory":
+    process.exitCode = require("./optics-inventory.cjs").inventoryCommand(rest);
     break;
   default:
     process.stderr.write(`vantio: unknown command '${command}'\n\n${USAGE}`);
