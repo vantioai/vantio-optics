@@ -21,8 +21,8 @@ not block, delay, or rewrite. Browsers stay outside this wrap.
 """
 from __future__ import annotations
 
-import asyncio
 import atexit
+import importlib.abc
 import http.client
 import io
 import json
@@ -55,30 +55,16 @@ from ._outcome import (
     summarize_customer_fields,
 )
 
-try:
-    import requests as _requests
-except ImportError:
-    _requests = None  # type: ignore[assignment]
-
-try:
-    import httpx as _httpx
-except ImportError:
-    _httpx = None  # type: ignore[assignment]
-
-try:
-    import aiohttp as _aiohttp
-except ImportError:
-    _aiohttp = None  # type: ignore[assignment]
-
-try:
-    import urllib3 as _urllib3
-except ImportError:
-    _urllib3 = None  # type: ignore[assignment]
-
-try:
-    import pycurl as _pycurl
-except ImportError:
-    _pycurl = None  # type: ignore[assignment]
+# VAN-584: the client libraries are not imported here. A library the program
+# has already imported is hooked at install(); one it imports later is hooked
+# right after its import finishes (_LibImportHook). Importing aiohttp, httpx,
+# requests and asyncio up front cost about 0.1-0.2 s of CPU per process, also
+# in programs that never use them.
+_requests: Any = sys.modules.get("requests")
+_httpx: Any = sys.modules.get("httpx")
+_aiohttp: Any = sys.modules.get("aiohttp")
+_urllib3: Any = sys.modules.get("urllib3")
+_pycurl: Any = sys.modules.get("pycurl")
 
 # Keep in lockstep with vantio-cli/bin/llm-hosts.cjs
 _LLM_HOSTS = {
@@ -2784,6 +2770,15 @@ def _install_curl_spawn() -> None:
     subprocess.Popen = _VantioPopen  # type: ignore[misc,assignment]
     _orig_os_system = os.system
     os.system = _observe_os_system  # type: ignore[assignment]
+    _install_asyncio_spawn()
+
+
+def _install_asyncio_spawn() -> None:
+    """Hook asyncio's subprocess helpers once asyncio is imported (VAN-584)."""
+    global _orig_asyncio_exec, _orig_asyncio_shell
+    asyncio = sys.modules.get("asyncio")
+    if asyncio is None or _orig_asyncio_exec is not None:
+        return
     _orig_asyncio_exec = asyncio.create_subprocess_exec
     _orig_asyncio_shell = asyncio.create_subprocess_shell
     asyncio.create_subprocess_exec = _observe_asyncio_exec  # type: ignore[assignment]
@@ -2797,9 +2792,10 @@ def _uninstall_curl_spawn() -> None:
             subprocess.Popen = _orig_popen
         if _orig_os_system is not None:
             os.system = _orig_os_system
-        if _orig_asyncio_exec is not None:
+        asyncio = sys.modules.get("asyncio")
+        if _orig_asyncio_exec is not None and asyncio is not None:
             asyncio.create_subprocess_exec = _orig_asyncio_exec
-        if _orig_asyncio_shell is not None:
+        if _orig_asyncio_shell is not None and asyncio is not None:
             asyncio.create_subprocess_shell = _orig_asyncio_shell
     except Exception:
         pass
@@ -3297,6 +3293,130 @@ def _reset_overflow() -> None:
     _written_generation = -1
 
 
+# ── Hooks for libraries the program imports later (VAN-584) ─────────────────
+_LAZY_LIBS = ("requests", "httpx", "aiohttp", "urllib3", "pycurl", "asyncio")
+
+
+def _set_lib(name: str, module: Any) -> None:
+    global _requests, _httpx, _aiohttp, _urllib3, _pycurl
+    if name == "requests":
+        _requests = module
+    elif name == "httpx":
+        _httpx = module
+    elif name == "aiohttp":
+        _aiohttp = module
+    elif name == "urllib3":
+        _urllib3 = module
+    elif name == "pycurl":
+        _pycurl = module
+
+
+def _refresh_libs() -> None:
+    """Pick up the libraries the program has imported so far."""
+    for name in _LAZY_LIBS:
+        module = sys.modules.get(name)
+        if module is not None:
+            _set_lib(name, module)
+
+
+def _install_lib(name: str) -> None:
+    """The same hook install() attaches, for one library, at most once."""
+    if name == "requests":
+        if _orig_requests_send is None:
+            _install_requests()
+    elif name == "httpx":
+        if _orig_httpx_sync_send is None and _orig_httpx_async_send is None:
+            _install_httpx()
+    elif name == "aiohttp":
+        if _orig_aiohttp_request is None:
+            _install_aiohttp()
+    elif name == "urllib3":
+        _install_urllib3()
+    elif name == "pycurl":
+        _install_pycurl()
+    elif name == "asyncio":
+        if _orig_popen is not None:
+            _install_asyncio_spawn()
+
+
+def _library_imported(name: str, module: Any) -> None:
+    with _lock:
+        _set_lib(name, module)
+        if _depth > 0:
+            try:
+                _install_lib(name)
+            except Exception:
+                # A hook that cannot attach never breaks the program's import.
+                pass
+
+
+class _LibImportHook(importlib.abc.MetaPathFinder):
+    """Runs the library's own import, then attaches its hook.
+
+    The spec comes from the finders after this one, unchanged. Only its
+    loader's exec_module is wrapped, for this one import.
+    """
+
+    def __init__(self) -> None:
+        self._busy = threading.local()
+
+    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+        if fullname not in _LAZY_LIBS or getattr(self._busy, "on", False):
+            return None
+        self._busy.on = True
+        try:
+            spec = None
+            for finder in list(sys.meta_path):
+                if finder is self:
+                    continue
+                find = getattr(finder, "find_spec", None)
+                if find is None:
+                    continue
+                spec = find(fullname, path, target)
+                if spec is not None:
+                    break
+        except Exception:
+            return None
+        finally:
+            self._busy.on = False
+        loader = getattr(spec, "loader", None) if spec is not None else None
+        original = getattr(loader, "exec_module", None)
+        if original is None:
+            return None
+
+        def exec_module(module: Any) -> None:
+            # A loader can be shared (a zip importer): unwrap on first use.
+            try:
+                del loader.exec_module
+            except Exception:
+                pass
+            original(module)
+            if getattr(module, "__name__", None) == fullname:
+                _library_imported(fullname, module)
+
+        try:
+            loader.exec_module = exec_module
+        except Exception:
+            return None
+        return spec
+
+
+_lib_import_hook = _LibImportHook()
+
+
+def _arm_lib_import_hook() -> None:
+    if any(name not in sys.modules for name in _LAZY_LIBS) and _lib_import_hook not in sys.meta_path:
+        sys.meta_path.insert(0, _lib_import_hook)
+
+
+def _disarm_lib_import_hook() -> None:
+    try:
+        while _lib_import_hook in sys.meta_path:
+            sys.meta_path.remove(_lib_import_hook)
+    except ValueError:
+        pass
+
+
 def install(trace_id: str) -> None:
     global _depth, _started_ms, _trace_id
     with _lock:
@@ -3307,6 +3427,7 @@ def install(trace_id: str) -> None:
             _started_ms = time.time()
             _trace_id = trace_id
             _load_policy()
+            _refresh_libs()
             urllib.request.urlopen = _observe_urlopen  # type: ignore[assignment]
             _install_opener()
             _install_requests()
@@ -3317,6 +3438,7 @@ def install(trace_id: str) -> None:
             _install_urllib3()
             _install_pycurl()
             _install_curl_spawn()
+            _arm_lib_import_hook()
 
 
 def uninstall() -> None:
@@ -3326,6 +3448,7 @@ def uninstall() -> None:
             return
         _depth -= 1
         if _depth == 0:
+            _disarm_lib_import_hook()
             urllib.request.urlopen = _orig_urlopen  # type: ignore[assignment]
             _uninstall_opener()
             _uninstall_requests()
