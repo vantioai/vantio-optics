@@ -22,6 +22,7 @@ not block, delay, or rewrite. Browsers stay outside this wrap.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import http.client
 import io
 import json
@@ -424,98 +425,349 @@ def _take_stale_seen_lock(lock: str) -> bool:
     return True
 
 
+# Per-process state for live calls (VAN-584). A destination this process has
+# already recorded takes no seen lock and does not rewrite
+# seen-destinations.json. A first sighting tries the lock once; when it is
+# busy, the sighting goes to a background thread, so a caller (and an asyncio
+# event loop) never sleeps on the lock.
+_live_lock = threading.Lock()
+_live_known: set[tuple[str, str, str, str]] = set()
+# (key, record, home, program, host, queued at monotonic)
+_live_pending: list[tuple[tuple[str, str, str, str], dict[str, Any], str, str, str, float]] = []
+_live_pending_keys: set[tuple[str, str, str, str]] = set()
+_live_wake = threading.Event()
+_live_worker: Optional[threading.Thread] = None
+# One drain round at a time (worker or exit), so the exit flush waits for
+# sightings the worker has already taken off the queue.
+_live_drain_lock = threading.Lock()
+# The worker gives up on one pass after this long (a stale lock is taken over
+# after _SEEN_LOCK_STALE_S, so this is longer than that).
+_LIVE_WORKER_BUDGET_S = _SEEN_LOCK_STALE_S + 5.0
+_LIVE_EXIT_BUDGET_S = 0.5
+
+
+def _live_home() -> str:
+    """Surrounding whitespace is trimmed and a blank VANTIO_HOME is unset, the
+    same rule as the CLI's primaryHome() and open-core's _vantio_home()."""
+    home = (os.environ.get("VANTIO_HOME") or "").strip()
+    return home or os.path.join(os.path.expanduser("~"), ".vantio")
+
+
+def _try_seen_lock(lock: str) -> bool:
+    """One attempt, no waiting. True when this process now holds the lock."""
+    for _ in range(3):
+        try:
+            os.mkdir(lock, 0o700)
+            return True
+        except FileExistsError:
+            if not _take_stale_seen_lock(lock):
+                return False
+    return False
+
+
+def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool) -> dict[str, Any]:
+    return {
+        "schema": "vantio.optics.live.v1",
+        "kind": "new_destination" if fresh else "observation",
+        "flag": "new_destination" if fresh else None,
+        "flag_label": "New destination" if fresh else None,
+        "clock": _clock_from_ts(rec.get("ts")),
+        "time": rec.get("ts"),
+        "program": program,
+        "destination": host,
+        "trace_id": _trace_id or None,
+        "method": rec.get("method"),
+        "path": str(rec.get("path") or "").split("?", 1)[0] or None,
+        "bytes": rec.get("bytes") if isinstance(rec.get("bytes"), int) else rec.get("bytes_observed"),
+    }
+
+
+def _write_journal(home: str, text: str) -> None:
+    journal = os.path.join(home, "live.jsonl")
+    with open(journal, "a", encoding="utf-8") as handle:
+        handle.write(text)
+    try:
+        os.chmod(journal, 0o600)
+    except OSError:
+        pass
+
+
+# Journal lines for known destinations are buffered per process and written by
+# a background thread every _JOURNAL_FLUSH_S, at once when _JOURNAL_BATCH lines
+# wait, and at exit (VAN-584). The caller's thread never writes them.
+_JOURNAL_FLUSH_S = 0.25
+_JOURNAL_BATCH = 64
+_journal_buf: list[tuple[str, str]] = []  # (home, line), in call order
+_journal_buf_lock = threading.Lock()
+# Held while lines leave the buffer and reach the file, so writers keep order.
+_journal_write_lock = threading.Lock()
+_journal_wake = threading.Event()
+_journal_flusher: Optional[threading.Thread] = None
+
+
+def _flush_journal() -> None:
+    with _journal_write_lock:
+        with _journal_buf_lock:
+            lines = list(_journal_buf)
+            _journal_buf.clear()
+        start = 0
+        while start < len(lines):
+            home = lines[start][0]
+            end = start
+            while end < len(lines) and lines[end][0] == home:
+                end += 1
+            try:
+                _write_journal(home, "".join(line for _home, line in lines[start:end]))
+            except OSError as exc:
+                sys.stderr.write(f"[ ∅ VANTIO ] could not record the live destination: {exc}\n")
+            start = end
+
+
+def _journal_flusher_loop() -> None:
+    while True:
+        _journal_wake.wait(_JOURNAL_FLUSH_S)
+        _journal_wake.clear()
+        _flush_journal()
+
+
+def _buffer_journal(home: str, event: dict[str, Any]) -> None:
+    global _journal_flusher
+    start = None
+    with _journal_buf_lock:
+        _journal_buf.append((home, json.dumps(event) + "\n"))
+        full = len(_journal_buf) >= _JOURNAL_BATCH
+        if _journal_flusher is None or not _journal_flusher.is_alive():
+            start = threading.Thread(target=_journal_flusher_loop, name="vantio-live-journal", daemon=True)
+            _journal_flusher = start
+    if start is not None:
+        start.start()
+    if full:
+        _journal_wake.set()
+
+
+def _append_journal(home: str, event: dict[str, Any]) -> None:
+    """A first sighting's line: buffered lines go first, so the file keeps call order."""
+    with _journal_write_lock:
+        with _journal_buf_lock:
+            lines = list(_journal_buf)
+            _journal_buf.clear()
+        lines.append((home, json.dumps(event) + "\n"))
+        start = 0
+        while start < len(lines):
+            target = lines[start][0]
+            end = start
+            while end < len(lines) and lines[end][0] == target:
+                end += 1
+            _write_journal(target, "".join(line for _home, line in lines[start:end]))
+            start = end
+
+
+def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], home: str, program: str, host: str) -> None:
+    """Caller holds the seen lock of `home`."""
+    allow_path = os.path.join(home, "allowlist.json")
+    allowlist: dict[str, Any] = {}
+    if os.path.isfile(allow_path):
+        with open(allow_path, encoding="utf-8") as handle:
+            parsed = json.load(handle)
+        if isinstance(parsed, dict):
+            allowlist = parsed
+    seen_path = os.path.join(home, "seen-destinations.json")
+    pairs: list[dict[str, Any]] = []
+    if os.path.isfile(seen_path):
+        with open(seen_path, encoding="utf-8") as handle:
+            parsed = json.load(handle)
+        if isinstance(parsed, dict) and isinstance(parsed.get("pairs"), list):
+            pairs = list(parsed["pairs"])
+    pair_key = ("connection", program, host)
+    known = {
+        (str(pair.get("kind") or "connection"), str(pair.get("program") or ""), str(pair.get("destination") or ""))
+        for pair in pairs
+        if isinstance(pair, dict)
+    }
+    fresh = pair_key not in known and not _allowlist_suppresses(host, allowlist)
+    if pair_key not in known:
+        pairs.append({
+            "kind": "connection",
+            "program": program,
+            "destination": host,
+            "display": host,
+            "first_ts": rec.get("ts"),
+            "trace_id": _trace_id or None,
+            "alerted": fresh,
+        })
+        # Own temp name (pid plus random), so writers never rename each
+        # other's half-written file.
+        temporary = f"{seen_path}.{os.getpid()}.{os.urandom(6).hex()}.tmp"
+        try:
+            with open(temporary, "w", encoding="utf-8") as handle:
+                json.dump({"schema": "vantio.optics.seen_destinations.v1", "pairs": pairs}, handle)
+                handle.write("\n")
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, seen_path)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+    with _live_lock:
+        _live_known.add(key)
+    event = _live_event(rec, program, host, fresh)
+    _append_journal(home, event)
+    if fresh:
+        sys.stderr.write(
+            "New destination\n"
+            f"  First connection: {event['clock']}\n"
+            f"  Destination: {host}\n"
+            f"  Program: {program}\n\n"
+        )
+
+
+def _take_live_pending(home: str) -> list[tuple[tuple[str, str, str, str], dict[str, Any], str, str, str, float]]:
+    global _live_pending, _live_pending_keys
+    with _live_lock:
+        items = [item for item in _live_pending if item[2] == home]
+        _live_pending = [item for item in _live_pending if item[2] != home]
+        _live_pending_keys = {item[0] for item in _live_pending}
+    return items
+
+
+def _drain_live_round(budget_s: float) -> bool:
+    """Try each waiting home's lock once. Returns True while sightings wait."""
+    with _live_drain_lock:
+        return _drain_live_round_locked(budget_s)
+
+
+def _drain_live_round_locked(budget_s: float) -> bool:
+    with _live_lock:
+        homes: dict[str, float] = {}
+        for item in _live_pending:
+            homes.setdefault(item[2], item[5])
+    now = time.monotonic()
+    for home, oldest in homes.items():
+        lock = os.path.join(home, "seen.lock")
+        try:
+            held = _try_seen_lock(lock)
+        except OSError as exc:
+            for _item in _take_live_pending(home):
+                sys.stderr.write(f"[ ∅ VANTIO ] could not record the live destination: {exc}\n")
+            continue
+        if not held:
+            if now - oldest > budget_s:
+                for _item in _take_live_pending(home):
+                    sys.stderr.write("[ ∅ VANTIO ] could not record the live destination: seen destination file is busy\n")
+            continue
+        try:
+            for key, rec, item_home, program, host, _queued in _take_live_pending(home):
+                try:
+                    _record_first_sighting(key, rec, item_home, program, host)
+                except Exception as exc:
+                    sys.stderr.write(f"[ ∅ VANTIO ] could not record the live destination: {exc}\n")
+        finally:
+            try:
+                os.rmdir(lock)
+            except OSError:
+                pass
+    with _live_lock:
+        return bool(_live_pending)
+
+
+def _drain_live_pending(budget_s: float) -> None:
+    """Record waiting first sightings. Sleeps between rounds, so it runs only
+    on the worker thread or at exit, never on a caller's path."""
+    pause = 0.001
+    while _drain_live_round(budget_s):
+        time.sleep(pause)
+        pause = min(0.05, pause * 2)
+
+
+def _live_worker_loop() -> None:
+    while True:
+        _live_wake.wait()
+        _live_wake.clear()
+        _drain_live_pending(_LIVE_WORKER_BUDGET_S)
+
+
+def _ensure_live_worker() -> None:
+    global _live_worker
+    with _live_lock:
+        if _live_worker is not None and _live_worker.is_alive():
+            _live_wake.set()
+            return
+        worker = threading.Thread(target=_live_worker_loop, name="vantio-live-seen", daemon=True)
+        _live_worker = worker
+    worker.start()
+    _live_wake.set()
+
+
+def _flush_live_at_exit() -> None:
+    # Anything still waiting at exit gets a short, final wait for the lock.
+    with _live_lock:
+        for index, item in enumerate(_live_pending):
+            _live_pending[index] = item[:5] + (time.monotonic(),)
+    _drain_live_pending(_LIVE_EXIT_BUDGET_S)
+    _flush_journal()
+
+
+atexit.register(_flush_live_at_exit)
+
+
+def _live_after_fork_in_child() -> None:
+    """The parent's worker thread and its lock state do not exist in a child (VAN-492)."""
+    global _live_lock, _live_worker, _live_wake, _live_pending, _live_pending_keys, _live_drain_lock
+    global _journal_buf, _journal_buf_lock, _journal_write_lock, _journal_wake, _journal_flusher
+    _live_lock = threading.Lock()
+    # The parent writes its own buffered lines; the child starts empty.
+    _journal_buf = []
+    _journal_buf_lock = threading.Lock()
+    _journal_write_lock = threading.Lock()
+    _journal_wake = threading.Event()
+    _journal_flusher = None
+    _live_drain_lock = threading.Lock()
+    _live_wake = threading.Event()
+    _live_worker = None
+    # The parent still owns its queued sightings; the child does not repeat them.
+    _live_pending = []
+    _live_pending_keys = set()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_live_after_fork_in_child)
+
+
 def _note_live(rec: dict[str, Any]) -> None:
     """Record the destination while the call is happening. Does not stop the call."""
     try:
         host = str(rec.get("hostname") or "").strip().lower()
         if not host or "/" in host or " " in host:
             return
-        home = os.environ.get("VANTIO_HOME") or os.path.join(os.path.expanduser("~"), ".vantio")
+        home = _live_home()
+        program = _program_label()
+        key = (home, "connection", program, host)
+        with _live_lock:
+            known = key in _live_known and key not in _live_pending_keys
+            waiting = any(item[2] == home for item in _live_pending)
+        if known:
+            # Seen by this process already: no seen lock, no seen-file write.
+            _buffer_journal(home, _live_event(rec, program, host, False))
+            return
         os.makedirs(home, mode=0o700, exist_ok=True)
         lock = os.path.join(home, "seen.lock")
-        started = time.time()
-        while True:
+        if not waiting and _try_seen_lock(lock):
             try:
-                os.mkdir(lock, 0o700)
-                break
-            except FileExistsError:
-                if _take_stale_seen_lock(lock):
-                    continue
-                if time.time() - started > 2:
-                    raise TimeoutError("seen destination file is busy")
-                time.sleep(0.005)
-        try:
-            allow_path = os.path.join(home, "allowlist.json")
-            allowlist: dict[str, Any] = {}
-            if os.path.isfile(allow_path):
-                with open(allow_path, encoding="utf-8") as handle:
-                    parsed = json.load(handle)
-                if isinstance(parsed, dict):
-                    allowlist = parsed
-            seen_path = os.path.join(home, "seen-destinations.json")
-            pairs: list[dict[str, Any]] = []
-            if os.path.isfile(seen_path):
-                with open(seen_path, encoding="utf-8") as handle:
-                    parsed = json.load(handle)
-                if isinstance(parsed, dict) and isinstance(parsed.get("pairs"), list):
-                    pairs = list(parsed["pairs"])
-            program = _program_label()
-            key = ("connection", program, host)
-            known = {
-                (str(pair.get("kind") or "connection"), str(pair.get("program") or ""), str(pair.get("destination") or ""))
-                for pair in pairs
-                if isinstance(pair, dict)
-            }
-            fresh = key not in known and not _allowlist_suppresses(host, allowlist)
-            if key not in known:
-                pairs.append({
-                    "kind": "connection",
-                    "program": program,
-                    "destination": host,
-                    "display": host,
-                    "first_ts": rec.get("ts"),
-                    "trace_id": _trace_id or None,
-                    "alerted": fresh,
-                })
-                temporary = seen_path + ".tmp"
-                with open(temporary, "w", encoding="utf-8") as handle:
-                    json.dump({"schema": "vantio.optics.seen_destinations.v1", "pairs": pairs}, handle)
-                    handle.write("\n")
-                os.chmod(temporary, 0o600)
-                os.replace(temporary, seen_path)
-            event = {
-                "schema": "vantio.optics.live.v1",
-                "kind": "new_destination" if fresh else "observation",
-                "flag": "new_destination" if fresh else None,
-                "flag_label": "New destination" if fresh else None,
-                "clock": _clock_from_ts(rec.get("ts")),
-                "time": rec.get("ts"),
-                "program": program,
-                "destination": host,
-                "trace_id": _trace_id or None,
-                "method": rec.get("method"),
-                "path": str(rec.get("path") or "").split("?", 1)[0] or None,
-                "bytes": rec.get("bytes") if isinstance(rec.get("bytes"), int) else rec.get("bytes_observed"),
-            }
-            journal = os.path.join(home, "live.jsonl")
-            with open(journal, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(event) + "\n")
-            try:
-                os.chmod(journal, 0o600)
-            except OSError:
-                pass
-            if fresh:
-                sys.stderr.write(
-                    "New destination\n"
-                    f"  First connection: {event['clock']}\n"
-                    f"  Destination: {host}\n"
-                    f"  Program: {program}\n\n"
-                )
-        finally:
-            try:
-                os.rmdir(lock)
-            except OSError:
-                pass
+                _record_first_sighting(key, rec, home, program, host)
+            finally:
+                try:
+                    os.rmdir(lock)
+                except OSError:
+                    pass
+            return
+        # The lock is busy (or sightings for this home are already waiting,
+        # to keep their order): hand it to the background thread. Never sleep here.
+        with _live_lock:
+            _live_pending.append((key, dict(rec), home, program, host, time.monotonic()))
+            _live_pending_keys.add(key)
+        _ensure_live_worker()
     except Exception as exc:
         sys.stderr.write(f"[ ∅ VANTIO ] could not record the live destination: {exc}\n")
 

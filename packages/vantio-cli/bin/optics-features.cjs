@@ -3,9 +3,10 @@
 // Coverage map, new-destination flags, and monitoring export for local Optics records.
 // Prompts, completions, bodies, headers, and query strings are not fields here.
 
-const { createHash } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 const { homedir, hostname: osHostname, platform: osPlatform } = require("node:os");
 const {
+  appendFile,
   appendFileSync,
   closeSync,
   existsSync,
@@ -1088,16 +1089,23 @@ function loadSeen() {
   for (let i = 0; i < paths.length; i += 1) {
     const loaded = loadSeenFile(paths[i]);
     if (loaded.missing) continue;
-    return loaded;
+    return Object.assign(loaded, { path: paths[i] });
   }
   return { pairs: [] };
 }
 
+// Each writer uses its own temp name (pid plus random), so two writers never
+// rename each other's half-written file (VAN-584).
 function writeJsonAtomic(path, value) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, path);
+  const tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
+    throw err;
+  }
 }
 
 // ── running run records ──────────────────────────────────────────────────────
@@ -1780,17 +1788,29 @@ function destinationsCommand(args) {
   const bundle = loadBundle(values.since, values.allowlist, Date.now());
   if (bundle.error) fail("destinations", bundle.error);
   const path = seenPath();
-  const seen = loadSeen();
-  if (seen.error) fail("destinations", seen.error);
-  const evaluated = evaluateNewDestinations(bundle.allObservations, seen.pairs, bundle.allowlist);
-  evaluated.alerts = alertsInWindow(evaluated.alerts, bundle.cutoff);
-  if (!values["dry-run"]) {
-    try {
-      writeJsonAtomic(path, { schema: SEEN_SCHEMA, pairs: evaluated.pairs });
-    } catch (err) {
-      fail("destinations", `could not write ${path}: ${detailOf(err)}`);
+  // Read, evaluate and write under the seen lock, so a live call's update is
+  // not lost (VAN-584). A dry run only reads.
+  const evaluate = () => {
+    const seen = loadSeen();
+    if (seen.error) return { error: seen.error };
+    const result = evaluateNewDestinations(bundle.allObservations, seen.pairs, bundle.allowlist);
+    if (!values["dry-run"]) {
+      try {
+        writeJsonAtomic(path, { schema: SEEN_SCHEMA, pairs: result.pairs });
+      } catch (err) {
+        return { error: `could not write ${path}: ${detailOf(err)}` };
+      }
     }
+    return result;
+  };
+  let evaluated;
+  try {
+    evaluated = values["dry-run"] ? evaluate() : withSeenLock(evaluate);
+  } catch (err) {
+    fail("destinations", detailOf(err));
   }
+  if (evaluated.error) fail("destinations", evaluated.error);
+  evaluated.alerts = alertsInWindow(evaluated.alerts, bundle.cutoff);
   const report = withSchema({
     command: "destinations",
     schema: ALERT_SCHEMA,
@@ -1899,11 +1919,25 @@ async function exportCommand(args) {
   } catch (err) {
     fail("export", detailOf(err));
   }
+  // Re-read under the seen lock after delivery and merge, so pairs that live
+  // calls added while the export was sending are kept (VAN-584).
+  let saved;
   try {
-    writeJsonAtomic(path, { schema: SEEN_SCHEMA, pairs: evaluated.pairs });
+    saved = withSeenLock(() => {
+      const fresh = loadSeen();
+      if (fresh.error) return { error: fresh.error };
+      const merged = evaluateNewDestinations(bundle.allObservations, fresh.pairs, bundle.allowlist);
+      try {
+        writeJsonAtomic(path, { schema: SEEN_SCHEMA, pairs: merged.pairs });
+      } catch (err) {
+        return { error: `could not write ${path}: ${detailOf(err)}` };
+      }
+      return {};
+    });
   } catch (err) {
-    fail("export", `could not write ${path}: ${detailOf(err)}`);
+    saved = { error: `could not write ${path}: ${detailOf(err)}` };
   }
+  if (saved.error) fail("export", saved.error);
   const report = withSchema({
     command: "export",
     schema: EXPORT_SCHEMA,
@@ -2102,6 +2136,14 @@ function liveJournalPath() {
 // milliseconds. A lock older than this was left by a process that died while
 // holding it (SIGKILL, OOM), and is taken over (VAN-386).
 const SEEN_LOCK_STALE_MS = 10000;
+// A busy lock on a live call is retried from a timer, never on the caller's
+// stack. The first retry is quick; later ones back off to this ceiling.
+const SEEN_RETRY_MAX_MS = 50;
+// At process exit, pending first sightings may wait this long for the lock.
+const SEEN_EXIT_BUDGET_MS = 500;
+// A waiting sighting is dropped (and reported) after this long. A stale lock
+// is taken over after SEEN_LOCK_STALE_MS, so this is longer than that.
+const SEEN_PENDING_BUDGET_MS = SEEN_LOCK_STALE_MS + 5000;
 
 function pauseSync(ms) {
   try {
@@ -2140,85 +2182,340 @@ function takeStaleLock(lock) {
   return true;
 }
 
-function withSeenLock(fn) {
-  const lock = join(primaryHome(), "seen.lock");
-  mkdirSync(primaryHome(), { recursive: true, mode: 0o700 });
-  const started = Date.now();
-  while (true) {
+function seenLockPath() {
+  return join(primaryHome(), "seen.lock");
+}
+
+// One attempt, no waiting. True when this process now holds the lock.
+function tryTakeSeenLock(lock) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       mkdirSync(lock);
-      break;
+      return true;
     } catch (err) {
       if (!err || err.code !== "EEXIST") throw err;
-      if (takeStaleLock(lock)) continue;
-      if (Date.now() - started > 2000) throw new Error("seen destination file is busy");
-      pauseSync(5);
+      if (!takeStaleLock(lock)) return false;
     }
+  }
+  return false;
+}
+
+function releaseSeenLock(lock) {
+  try { rmSync(lock, { recursive: true }); } catch { /* lock already gone */ }
+}
+
+// Waits for the lock. Used by CLI commands (destinations, export) and at
+// process exit, never on a live call's path. A CLI command waits up to the
+// stale-lock age, after which a dead holder's lock is taken over.
+function withSeenLock(fn, budgetMs) {
+  const budget = Number.isFinite(budgetMs) ? budgetMs : SEEN_LOCK_STALE_MS;
+  mkdirSync(primaryHome(), { recursive: true, mode: 0o700 });
+  const lock = seenLockPath();
+  const started = Date.now();
+  while (!tryTakeSeenLock(lock)) {
+    if (Date.now() - started > budget) throw new Error("seen destination file is busy");
+    pauseSync(5);
   }
   try {
     return fn();
   } finally {
-    try { rmSync(lock, { recursive: true }); } catch { /* lock already gone */ }
+    releaseSeenLock(lock);
   }
 }
 
-function noteLiveCall(call, meta) {
-  if (!call || typeof call !== "object") return null;
-  const host = normalizeHost(call.hostname);
-  if (!host) return null;
+// Per-process state for live calls (VAN-584). A destination this process has
+// already recorded takes no lock and does not touch seen-destinations.json.
+const liveState = {
+  known: new Map(), // `${home}\0${pairKey}` -> authority
+  pending: [], // first sightings waiting for a busy lock, in call order
+  pendingKeys: new Set(),
+  retryTimer: null,
+  retryAttempt: 0,
+  journal: [], // { path, line } not yet appended to live.jsonl
+  journalTimer: null,
+  journalWriting: false,
+  exitHooked: false,
+};
+
+function liveObservation(host, call, meta) {
   const source = meta || {};
-  return withSeenLock(() => {
-    const allow = loadAllowlist(null);
-    if (allow.error) throw new Error(allow.error);
-    const seen = loadSeen();
-    if (seen.error) throw new Error(seen.error);
-    const when = call.ts || new Date().toISOString();
-    const observation = {
-      seq: 0,
-      kind: "connection",
-      program: source.program || "unknown",
-      destination: host,
-      display: host,
-      time: when,
-      trace_id: source.trace_id || null,
-      pid: Number.isInteger(source.pid) ? source.pid : null,
-      method: cleanToken(call.method, 16),
-      path: stripPath(call.path),
-      bytes: callBytes(call),
-      http_status: normalizeHttpStatus(call.status != null ? call.status : call.httpStatus),
-      mediation: cleanToken(call.mediation, 64),
-      provider: cleanToken(call.provider, 64),
-      system_hostname: cleanToken(source.system_hostname, 253),
-    };
-    const evaluated = evaluateNewDestinations([observation], seen.pairs, allow.allowlist);
-    writeJsonAtomic(seenPath(), { schema: SEEN_SCHEMA, pairs: evaluated.pairs });
-    const alert = evaluated.alerts[0] || null;
-    const event = {
-      schema: LIVE_SCHEMA,
-      kind: alert ? "new_destination" : "observation",
-      flag: alert ? "new_destination" : null,
-      flag_label: alert ? "New destination" : null,
-      clock: localClock(when),
-      time: when,
-      program: observation.program,
-      destination: observation.display,
-      trace_id: observation.trace_id,
-      pid: observation.pid,
-      method: observation.method,
-      path: observation.path,
-      bytes: observation.bytes,
-      http_status: observation.http_status,
-      authority: alert ? alert.authority : authorityFor(observation, allow.allowlist),
-      system_hostname: observation.system_hostname,
-    };
-    const path = liveJournalPath();
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    appendFileSync(path, `${JSON.stringify(event)}\n`, { mode: 0o600 });
-    return event;
+  const when = call.ts || new Date().toISOString();
+  return {
+    seq: 0,
+    kind: "connection",
+    program: source.program || "unknown",
+    destination: host,
+    display: host,
+    time: when,
+    trace_id: source.trace_id || null,
+    pid: Number.isInteger(source.pid) ? source.pid : null,
+    method: cleanToken(call.method, 16),
+    path: stripPath(call.path),
+    bytes: callBytes(call),
+    http_status: normalizeHttpStatus(call.status != null ? call.status : call.httpStatus),
+    mediation: cleanToken(call.mediation, 64),
+    provider: cleanToken(call.provider, 64),
+    system_hostname: cleanToken(source.system_hostname, 253),
+  };
+}
+
+function liveEvent(observation, alert, authority) {
+  return {
+    schema: LIVE_SCHEMA,
+    kind: alert ? "new_destination" : "observation",
+    flag: alert ? "new_destination" : null,
+    flag_label: alert ? "New destination" : null,
+    clock: localClock(observation.time),
+    time: observation.time,
+    program: observation.program,
+    destination: observation.display,
+    trace_id: observation.trace_id,
+    pid: observation.pid,
+    method: observation.method,
+    path: observation.path,
+    bytes: observation.bytes,
+    http_status: observation.http_status,
+    authority,
+    system_hostname: observation.system_hostname,
+  };
+}
+
+function flushLiveJournalSync() {
+  if (liveState.journalTimer) {
+    clearTimeout(liveState.journalTimer);
+    liveState.journalTimer = null;
+  }
+  while (liveState.journal.length) {
+    const path = liveState.journal[0].path;
+    let count = 0;
+    while (count < liveState.journal.length && liveState.journal[count].path === path) count += 1;
+    const batch = liveState.journal.splice(0, count);
+    try {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      appendFileSync(path, batch.map((item) => item.line).join(""), { mode: 0o600 });
+    } catch {
+      /* best effort, as the async path */
+    }
+  }
+}
+
+// Journal lines for known destinations are batched (VAN-584): flushed by an
+// unref'd timer every LIVE_JOURNAL_FLUSH_MS, at once when LIVE_JOURNAL_BATCH
+// lines wait, and synchronously at exit. One async append is in flight at most.
+const LIVE_JOURNAL_FLUSH_MS = 250;
+const LIVE_JOURNAL_BATCH = 64;
+
+function writeLiveJournalBatch() {
+  if (liveState.journalTimer) {
+    clearTimeout(liveState.journalTimer);
+    liveState.journalTimer = null;
+  }
+  if (liveState.journalWriting || !liveState.journal.length) return;
+  const path = liveState.journal[0].path;
+  let count = 0;
+  while (count < liveState.journal.length && liveState.journal[count].path === path) count += 1;
+  const batch = liveState.journal.splice(0, count);
+  liveState.journalWriting = true;
+  appendFile(path, batch.map((item) => item.line).join(""), { mode: 0o600 }, () => {
+    liveState.journalWriting = false;
+    if (liveState.journal.length) scheduleLiveJournal();
   });
 }
 
-function noteWrappedSocket(conn, meta) {
+function scheduleLiveJournal() {
+  if (liveState.journalWriting) return; // the append in flight reschedules
+  if (liveState.journal.length >= LIVE_JOURNAL_BATCH) {
+    if (liveState.journalTimer) clearTimeout(liveState.journalTimer);
+    liveState.journalTimer = setTimeout(writeLiveJournalBatch, 0);
+  } else if (!liveState.journalTimer) {
+    liveState.journalTimer = setTimeout(writeLiveJournalBatch, LIVE_JOURNAL_FLUSH_MS);
+  } else {
+    return;
+  }
+  if (liveState.journalTimer.unref) liveState.journalTimer.unref();
+}
+
+function queueLiveJournal(path, event) {
+  liveState.journal.push({ path, line: `${JSON.stringify(event)}\n` });
+  scheduleLiveJournal();
+}
+
+// Caller holds the seen lock. Reads the files, writes seen-destinations.json
+// only when the pair is not there yet, and appends the journal line.
+function recordFirstSighting(observation, cacheKey) {
+  const allow = loadAllowlist(null);
+  if (allow.error) throw new Error(allow.error);
+  const seen = loadSeen();
+  if (seen.error) throw new Error(seen.error);
+  const key = pairKey(observation);
+  const already = seen.pairs.some((pair) => pair
+    && typeof pair.program === "string"
+    && typeof pair.destination === "string"
+    && `${pair.kind || "connection"}\n${pair.program}\n${pair.destination}` === key);
+  const evaluated = evaluateNewDestinations([observation], seen.pairs, allow.allowlist);
+  // Skip the write only when the primary file already holds the pair. A pair
+  // found in the ~/.vantio fallback is still copied to the primary file.
+  if (!already || seen.path !== seenPath()) {
+    writeJsonAtomic(seenPath(), { schema: SEEN_SCHEMA, pairs: evaluated.pairs });
+  }
+  const alert = evaluated.alerts[0] || null;
+  const authority = alert ? alert.authority : authorityFor(observation, allow.allowlist);
+  liveState.known.set(cacheKey, authority);
+  const event = liveEvent(observation, alert, authority);
+  const path = liveJournalPath();
+  if (liveState.journalWriting) {
+    // A batch is being appended: queue behind it, so the journal keeps call order.
+    queueLiveJournal(path, event);
+    return event;
+  }
+  // Earlier queued lines go first, so the journal keeps call order.
+  flushLiveJournalSync();
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  appendFileSync(path, `${JSON.stringify(event)}\n`, { mode: 0o600 });
+  return event;
+}
+
+// Caller holds the seen lock of `home`, and VANTIO_HOME names it.
+function takePending(home) {
+  const items = liveState.pending.filter((item) => item.home === home);
+  liveState.pending = liveState.pending.filter((item) => item.home !== home);
+  liveState.pendingKeys = new Set(liveState.pending.map((item) => item.cacheKey));
+  return items;
+}
+
+function drainPendingLocked(home) {
+  const items = takePending(home);
+  const done = [];
+  for (const item of items) {
+    try {
+      done.push({ item, event: recordFirstSighting(item.observation, item.cacheKey), error: null });
+    } catch (err) {
+      done.push({ item, event: null, error: err });
+    }
+  }
+  return done;
+}
+
+function reportPending(done) {
+  for (const { item, event, error } of done) {
+    if (typeof item.onLater !== "function") continue;
+    try { item.onLater(event, error); } catch { /* the reporter must not throw */ }
+  }
+}
+
+// Each home's lock is tried once per round, so a lock held in one home does
+// not hold up sightings for another.
+function retryPending() {
+  liveState.retryTimer = null;
+  const oldest = new Map();
+  for (const item of liveState.pending) if (!oldest.has(item.home)) oldest.set(item.home, item.queuedAt);
+  let progressed = false;
+  for (const [home, queuedAt] of oldest) {
+    const lock = join(home, "seen.lock");
+    let held = false;
+    try {
+      held = tryTakeSeenLock(lock);
+    } catch (err) {
+      reportPending(takePending(home).map((item) => ({ item, event: null, error: err })));
+      continue;
+    }
+    if (!held) {
+      if (Date.now() - queuedAt > SEEN_PENDING_BUDGET_MS) {
+        const busy = new Error("seen destination file is busy");
+        reportPending(takePending(home).map((item) => ({ item, event: null, error: busy })));
+      }
+      continue;
+    }
+    progressed = true;
+    let done;
+    const previous = process.env.VANTIO_HOME;
+    try {
+      process.env.VANTIO_HOME = home;
+      done = drainPendingLocked(home);
+    } finally {
+      if (previous == null) delete process.env.VANTIO_HOME;
+      else process.env.VANTIO_HOME = previous;
+      releaseSeenLock(lock);
+    }
+    reportPending(done);
+  }
+  liveState.retryAttempt = progressed ? 0 : liveState.retryAttempt + 1;
+  if (liveState.pending.length) schedulePendingRetry();
+}
+
+function schedulePendingRetry() {
+  if (liveState.retryTimer) return;
+  const wait = Math.min(SEEN_RETRY_MAX_MS, 2 ** Math.min(liveState.retryAttempt, 6));
+  liveState.retryTimer = setTimeout(retryPending, wait);
+  if (liveState.retryTimer.unref) liveState.retryTimer.unref();
+}
+
+function flushLiveAtExit() {
+  if (liveState.retryTimer) {
+    clearTimeout(liveState.retryTimer);
+    liveState.retryTimer = null;
+  }
+  while (liveState.pending.length) {
+    const home = liveState.pending[0].home;
+    const previous = process.env.VANTIO_HOME;
+    let done;
+    try {
+      process.env.VANTIO_HOME = home;
+      done = withSeenLock(() => drainPendingLocked(home), SEEN_EXIT_BUDGET_MS);
+    } catch (err) {
+      done = takePending(home).map((item) => ({ item, event: null, error: err }));
+    } finally {
+      if (previous == null) delete process.env.VANTIO_HOME;
+      else process.env.VANTIO_HOME = previous;
+    }
+    reportPending(done);
+  }
+  flushLiveJournalSync();
+}
+
+function hookLiveExit() {
+  if (liveState.exitHooked) return;
+  liveState.exitHooked = true;
+  process.on("exit", flushLiveAtExit);
+}
+
+// Returns the live event at once when it can. A destination this process has
+// seen before takes no lock and does not write seen-destinations.json. A first
+// sighting tries the lock once; when it is busy, the call is not held up: the
+// sighting waits in a queue retried from a timer, `onLater(event, error)` gets
+// the result, and the return value is `{ deferred: true }`.
+function noteLiveCall(call, meta, onLater) {
+  if (!call || typeof call !== "object") return null;
+  const host = normalizeHost(call.hostname);
+  if (!host) return null;
+  const observation = liveObservation(host, call, meta);
+  const home = primaryHome();
+  const cacheKey = `${home}\0${pairKey(observation)}`;
+  hookLiveExit();
+  if (liveState.known.has(cacheKey) && !liveState.pendingKeys.has(cacheKey)) {
+    const event = liveEvent(observation, null, liveState.known.get(cacheKey));
+    queueLiveJournal(liveJournalPath(), event);
+    return event;
+  }
+  const defer = () => {
+    liveState.pending.push({ observation, cacheKey, home, onLater, queuedAt: Date.now() });
+    liveState.pendingKeys.add(cacheKey);
+    schedulePendingRetry();
+    return { deferred: true, flag: null };
+  };
+  // Keep call order behind sightings already waiting for this home.
+  if (liveState.pending.some((item) => item.home === home)) return defer();
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const lock = join(home, "seen.lock");
+  if (!tryTakeSeenLock(lock)) return defer();
+  try {
+    return recordFirstSighting(observation, cacheKey);
+  } finally {
+    releaseSeenLock(lock);
+  }
+}
+
+function noteWrappedSocket(conn, meta, onLater) {
   if (!conn || typeof conn !== "object") return null;
   const destination = normalizeHost(conn.destination) || cleanToken(conn.destination, 253);
   if (!destination) return null;
@@ -2232,7 +2529,7 @@ function noteWrappedSocket(conn, meta) {
     trace_id: meta && meta.trace_id,
     pid: Number.isInteger(conn.pid) ? conn.pid : null,
     system_hostname: meta && meta.system_hostname,
-  });
+  }, onLater);
 }
 
 function envText(value) {
