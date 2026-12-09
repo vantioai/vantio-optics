@@ -1711,10 +1711,12 @@ function sendTcp(host, port, text) {
   });
 }
 
+// VAN-605: a file or stdout target returns after the write. It used to fall
+// through to sendTcp with no host and exit 1 after a good write.
 function writeSyslog(target, text) {
-  if (target.kind === "stdio") writeLines("-", text);
-  else if (target.kind === "file") writeLines(target.path, text);
-  else if (target.kind === "udp") return sendUdp(target.host, target.port, text);
+  if (target.kind === "stdio") return writeLines("-", text);
+  if (target.kind === "file") return writeLines(target.path, text);
+  if (target.kind === "udp") return sendUdp(target.host, target.port, text);
   return sendTcp(target.host, target.port, text);
 }
 
