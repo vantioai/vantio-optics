@@ -35,6 +35,7 @@ const {
   countedCalls,
   humanStatus,
   rollupCalls,
+  useColor,
 } = require("./optics-cx.cjs");
 const {
   formatLiveAlert,
@@ -44,7 +45,9 @@ const {
   writeRunFileAtomic,
 } = require("./optics-features.cjs");
 
-const USE_COLOR = process.stderr.isTTY === true;
+// VAN-588: NO_COLOR (any non-empty value) or a stdout or stderr that is not a
+// terminal turns colour off.
+const USE_COLOR = useColor(process.stderr, process.env, process.stdout);
 const c = {
   reset:  USE_COLOR ? "\x1b[0m"  : "",
   dim:    USE_COLOR ? "\x1b[2m"  : "",
