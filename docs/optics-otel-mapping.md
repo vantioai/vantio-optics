@@ -25,7 +25,7 @@ Prompts and completions are never stored. Do not map Optics records onto `gen_ai
 | `UNSUPPORTED` | Unsupported | A supported provider SDK cannot be resolved from the current directory | No client span for that SDK |
 | `UNAVAILABLE` | Unavailable | No HTTP status (offline or no response), or a registry check that did not return a version | No `http.response.status_code`. Span status `ERROR` or unset |
 | `APPLICATION_ERROR` | Application error | HTTP status 400–599 | Client span status `ERROR`. `http.response.status_code` is the stored code. `error.type` = `application_error` |
-| `OPTICS_ERROR` | Optics error | Optics could not read local data, or a wrapped process ended on a signal | Instrumentation span status `ERROR`. `error.type` = `optics_error` |
+| `OPTICS_ERROR` | Optics error | Optics could not read local data, or wrote no run record (a wrapped process ended by a signal is `PARTIAL`) | Instrumentation span status `ERROR`. `error.type` = `optics_error` |
 | `PARTIAL` | Partial | A run contains more than one application outcome | One parent span with mixed child results. Do not collapse those children into a single HTTP code |
 
 ## Call metadata

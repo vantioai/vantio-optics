@@ -191,7 +191,7 @@ def run_summary(calls: list[dict[str, Any]], started_s: float, rollup: tuple[str
         ]
         if no_host > 0:
             lines.append(f"  Calls with no known host: {no_host} (not counted above)")
-        lines.append(f"  {c['dim']}→ Run `vantio prove` to export a local proof artifact from this run.{c['reset']}")
+        lines.append(f"  {c['dim']}→ Run `vantio prove` to export an observation report of this run.{c['reset']}")
         lines.append("")
         _write("\n".join(lines))
     except Exception:

@@ -60,7 +60,7 @@ describe("MCP record time", () => {
       assert.equal(first.code, 0, first.stderr);
       const alerts = JSON.parse(first.stdout).alerts;
       assert.equal(alerts.length, 1);
-      assert.equal(alerts[0].destination, "mcp read_file");
+      assert.equal(alerts[0].tool, "mcp read_file");
       assert.equal(alerts[0].kind, "mcp_tool");
       assert.ok(alerts[0].first_connection);
       const again = await runCli(["destinations", "--json"], home);

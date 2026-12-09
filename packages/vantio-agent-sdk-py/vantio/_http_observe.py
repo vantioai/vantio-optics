@@ -286,7 +286,7 @@ def _load_policy() -> None:
     key = os.environ.get("VANTIO_API_KEY") or ""
     if key.strip():
         sys.stderr.write(
-            "[ ∅ VANTIO ] VANTIO_API_KEY is set. Enforcement is provided by Phantom Engine. "
+            "[ ∅ VANTIO ] VANTIO_API_KEY is set. Phantom Engine is in development (Roadmap). "
             "Optics is observational and this call is not blocked.\n"
         )
     return

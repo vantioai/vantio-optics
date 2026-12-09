@@ -22,6 +22,7 @@ function homeWithRun() {
     vantio_run_log: "1",
     trace_id: "van605run",
     program: "agent.js",
+    origin: "real",
     generated_at: new Date().toISOString(),
     started_at: new Date().toISOString(),
     summary: { total_calls: 1, total_bytes: 300, hosts: ["llm.example.test"] },
@@ -106,8 +107,10 @@ test("--syslog=-: exit 0, one copy of the lines on stdout, and no socket opened"
   const net = sentinel(home);
   const got = await runExport(home, ["--syslog=-"], net.env);
   assert.equal(got.code, 0, got.stderr);
-  assert.equal(got.stderr, "");
+  // VAN-588 (#111): with stdout as a sink, the status line goes to stderr.
+  assert.equal(got.stderr, "Exported 2 event(s) to syslog.\n");
   assert.deepEqual(net.attempts(), []);
+  assert.deepEqual(got.stdout.split("\n").filter(Boolean).filter((line) => !line.startsWith("<")), []);
   assertOneCopy(got.stdout.split("\n").filter((line) => line.startsWith("<")));
   assert.equal(existsSync(seenFile(home)), true);
 });

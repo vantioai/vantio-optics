@@ -3,7 +3,7 @@
   "$id": "https://vantio.ai/schemas/optics/run-record.v3.json",
   "title": "Vantio Optics run record",
   "description": "One file per trace id in ~/.vantio/runs/<trace>.json. Metadata only: never prompts, completions, bodies or header values. schema_version is the major version. A minor version adds optional fields only and keeps schema_version. Removing, renaming or retyping a field is a new major version. Unknown fields are allowed at every level, so a reader of 3.N accepts a record from 3.M.",
-  "x-vantio-schema-minor": 0,
+  "x-vantio-schema-minor": 1,
   "type": "object",
   "required": [
     "vantio_run_log",
@@ -72,7 +72,23 @@
     },
     "socket_observation": { "type": "string", "description": "`vantio run` only." },
     "exit_code": { "type": ["integer", "null"], "description": "`vantio run` only, final record." },
-    "exit_signal": { "type": ["string", "null"], "description": "`vantio run` only, final record." }
+    "exit_signal": { "type": ["string", "null"], "description": "`vantio run` only, final record." },
+    "origin": { "type": "string", "description": "Minor 1 (VAN-600). Writers write real or demo. real: an Optics hook or `vantio run` wrote the record. demo: `vantio demo` wrote it. A record without origin, or with any other value, is read as unknown origin: it is never counted as real traffic and its completeness is unknown." },
+    "scope": {
+      "type": "object",
+      "description": "Minor 1 (VAN-600). Which runtimes and hooks wrote the record, and whether `vantio run` sampled /proc sockets.",
+      "additionalProperties": true,
+      "properties": {
+        "runtimes": { "type": "array", "items": { "type": "string" }, "description": "node, python. Empty when no runtime hook attached (a demo record, or a program seen only from /proc)." },
+        "hooks": { "type": "array", "items": { "type": "string" } },
+        "proc_sampling": { "type": "boolean" }
+      }
+    },
+    "truncated": { "type": "boolean", "description": "Minor 1 (VAN-590, VAN-600). true when `calls` lists fewer calls than the summary counts. A reader treats a record without it as completeness unknown." },
+    "calls_limit": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-590). Present with truncated: true: the most calls `calls` lists." },
+    "calls_dropped": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-590). Present with truncated: true: calls counted in the summary but not listed." },
+    "calls_deferred": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-584, VAN-590). First sightings that waited for a busy seen lock. 0 when none." },
+    "journal_lines_dropped": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-584, VAN-590). live.jsonl lines not written (full queue, lock busy at exit, write error). 0 when none." }
   },
   "$defs": {
     "call": {

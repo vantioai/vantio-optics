@@ -94,7 +94,8 @@ describe("VAN-600 origin, scope and completeness rules", () => {
   });
 
   test("partial when truncated, dropped or deferred; unknown when the record does not say or is still running", () => {
-    const at = (fields) => ORIGIN.reportCompleteness(record("a", fields)).state;
+    // VAN-611: an unknown origin never reads complete, so these records say real.
+    const at = (fields) => ORIGIN.reportCompleteness(record("a", Object.assign({ origin: "real" }, fields))).state;
     assert.equal(at({ truncated: false }), "complete");
     assert.equal(at({ truncated: true }), "partial");
     assert.equal(at({ truncated: false, calls_dropped: 3 }), "partial");
@@ -195,7 +196,7 @@ describe("VAN-600 no record never reads as nothing happened", () => {
     const out = cli(h, ["run", "node", "-e", "1"], { VANTIO_TRACE_ID: "van600-node-zero" });
     assert.match(out.stderr, /\[ ∅ VANTIO \] No supported calls were recorded\./);
     const json = JSON.parse(cli(h, ["run", "--json", "node", "-e", "1"], { VANTIO_TRACE_ID: "van600-node-zero-json" }).stdout);
-    assert.equal(json.applicationStatus, "NOT_OBSERVED");
+    assert.equal(json.application_status, "NOT_OBSERVED");
     assert.equal(json.calls_recorded, 0);
     assert.equal(json.note, "No supported calls were recorded.");
     assert.equal(json.origin, "real");
@@ -243,7 +244,7 @@ describe("VAN-600 run --json reports a recorded call as recorded", () => {
     writeFileSync(agent, `require("node:child_process").spawnSync("curl", ["-d", "abcde", "https://${WATCHED}/v1/x"], { stdio: "ignore" });\n`);
     const json = JSON.parse(cli(h, ["run", "--json", "node", agent], { VANTIO_TRACE_ID: "van600-recorded" }).stdout);
     assert.equal(json.calls_recorded, 1);
-    assert.notEqual(json.applicationStatus, "NOT_OBSERVED");
+    assert.notEqual(json.application_status, "NOT_OBSERVED");
     assert.equal(json.note, undefined);
     assert.equal(json.origin, "real");
     const file = JSON.parse(readFileSync(join(h, ".vantio", "runs", "van600-recorded.json"), "utf8"));
@@ -306,6 +307,10 @@ describe("VAN-600 MCP prove", { skip: !existsSync(MCP_RUNS_PATH) && "MCP package
       record("a", REAL), record("a", {}), record("a", { origin: "demo" }), record("a", { origin: "nope" }),
       record("a", { program: "vantio-demo", calls: [Object.assign({}, CALL, { hostname: "optics-demo.invalid" })] }),
       record("a", Object.assign({}, REAL, { calls_deferred: 2 })), record("a", { scope: { runtimes: [], proc_sampling: true }, truncated: false }),
+      // VAN-611: a signal, a /proc-only real record, and a plain exit code.
+      record("a", Object.assign({}, REAL, { exit_code: null, exit_signal: "SIGKILL" })),
+      record("a", { origin: "real", scope: { runtimes: [], hooks: [], proc_sampling: true }, truncated: false, exit_code: 0, exit_signal: null }),
+      record("a", Object.assign({}, REAL, { exit_code: 3 })),
     ];
     for (const log of cases) {
       const cliInfo = ORIGIN.describeRecord(log, Date.now());

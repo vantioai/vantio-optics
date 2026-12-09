@@ -125,7 +125,7 @@ function undocumented(record, schema) {
   return [...out];
 }
 
-async function recordFor(runtime) {
+async function recordFor(runtime, extraEnv = {}) {
   const home = mkdtempSync(join(tmpdir(), `van593-${runtime}-`));
   try {
     const agent = runtime === "node" ? nodeAgent(home) : pythonAgent(home);
@@ -133,6 +133,7 @@ async function recordFor(runtime) {
     const res = await withStub((url) => runCli(["run", cmd, agent, url], baseEnv(home, {
       PYTHONPATH: PY_SDK_DIR,
       VANTIO_EXTRA_LLM_HOSTS: "127.0.0.1",
+      ...extraEnv,
     })));
     assert.equal(res.code, 0, res.stderr);
     return onlyRun(home);
@@ -222,6 +223,55 @@ describe("VAN-593 shared fixture: Node and Python write the same schema", { skip
       assert.equal(rec.summary.total_calls, SCRIPT.calls.length, name);
       assert.equal(rec.cli_version, CLI_VERSION, name);
     }
+  });
+});
+
+// VAN-611: the keys #109 (origin, scope, truncated), #114 (calls_deferred,
+// journal_lines_dropped) and VAN-590 (calls_limit, calls_dropped) added are in
+// the schema, for every writer and for a truncated record too.
+describe("VAN-611 schema v3 minor 1 lists every key the writers write", () => {
+  const schema = rr.RUN_RECORD_SCHEMA;
+  const MINOR_1 = ["origin", "scope", "truncated", "calls_limit", "calls_dropped", "calls_deferred", "journal_lines_dropped"];
+
+  test("the schema names the minor 1 keys and says minor 1", () => {
+    assert.equal(schema["x-vantio-schema-minor"], 1);
+    for (const key of MINOR_1) assert.ok(key in schema.properties, key);
+    for (const key of MINOR_1) assert.ok(!schema.required.includes(key), `${key} stays optional`);
+  });
+
+  test("a truncated Node and Python record is documented and valid", { skip: !HAS_PYTHON && "python3 or the SDK tree is missing" }, async () => {
+    for (const runtime of ["node", "python"]) {
+      const rec = await recordFor(runtime, { VANTIO_RUN_RECORD_MAX_CALLS: "1" });
+      assert.equal(rec.truncated, true, runtime);
+      assert.equal(rec.calls_limit, 1, runtime);
+      assert.ok(rec.calls_dropped > 0, runtime);
+      assert.equal(rec.origin, "real", runtime);
+      assert.equal(rr.validateRunRecord(rec), null, `${runtime}: ${rr.validateRunRecord(rec)}`);
+      assert.deepEqual(undocumented(rec, schema), [], runtime);
+    }
+  });
+
+  test("the vantio demo record and a /proc-only vantio run record are documented and valid", async () => {
+    const home = mkdtempSync(join(tmpdir(), "van611-writers-"));
+    try {
+      const demo = await runCli(["demo"], baseEnv(home));
+      assert.equal(demo.code, 0, demo.stderr);
+      const proc = await runCli(["run", "sh", "-c", "exit 0"], baseEnv(home, { VANTIO_TRACE_ID: "van611proc" }));
+      assert.equal(proc.code, 0, proc.stderr);
+      const dir = join(home, ".vantio", "runs");
+      const recs = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
+      assert.deepEqual(recs.map((r) => r.origin).sort(), ["demo", "real"]);
+      for (const rec of recs) {
+        assert.equal(rr.validateRunRecord(rec), null, `${rec.origin}: ${rr.validateRunRecord(rec)}`);
+        assert.deepEqual(undocumented(rec, schema), [], rec.origin);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("negative: a key no writer writes is reported as undocumented", () => {
+    assert.deepEqual(undocumented(v3Record("0xneg", { origin: "real", not_in_schema: 1 }), schema), ["not_in_schema"]);
   });
 });
 

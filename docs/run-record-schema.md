@@ -68,6 +68,19 @@ Optional call fields with a type: `method`, `path`, `scheme`, `request_bytes`, `
 
 `run_state` (`"running"`) and `update_interval_ms` appear only while the program runs.
 
+## Minor 1: what the record is (VAN-590, VAN-584, VAN-600)
+
+`x-vantio-schema-minor` is 1. These fields are optional in the schema, so a 3.0 record still matches. The Node and Python writers, `vantio demo` and `vantio run` write them.
+
+| Field | Meaning |
+| --- | --- |
+| `origin` | `real` (an Optics hook or `vantio run` wrote it) or `demo` (`vantio demo` wrote it). Missing or any other value reads as unknown origin: never counted as real traffic, completeness unknown. |
+| `scope` | `runtimes`, `hooks`, `proc_sampling`: which hooks attached, and whether `vantio run` sampled `/proc` sockets. |
+| `truncated` | `true` when `calls` lists fewer calls than the summary counts. Missing reads as completeness unknown. |
+| `calls_limit`, `calls_dropped` | With `truncated: true`: the most calls listed, and the calls counted but not listed. |
+| `calls_deferred` | First sightings that waited for a busy seen lock. 0 when none. |
+| `journal_lines_dropped` | `live.jsonl` lines not written (full queue, lock busy at exit, write error). 0 when none. |
+
 ## Fields only one runtime writes
 
 These stay optional. The schema names each one, so a test fails if a writer adds a field the schema does not list.
