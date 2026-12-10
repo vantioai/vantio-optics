@@ -1,0 +1,78 @@
+1796908689484 mcp mcp-server-filesystem tools 14
+1796908689616 mcp test-runner-mcp.mjs tools 1
+1796908689616 model call 1
+1796908785760 tool fs__create_directory
+1796908785781 tool fs__write_file
+1796908785784 tool fs__edit_file
+1796908785789 tool fs__edit_file
+1796908785791 tool fs__edit_file
+1796908785793 tool fs__edit_file
+1796908785794 tool fs__edit_file
+1796908785796 tool fs__edit_file
+1796908785798 tool fs__read_text_file
+1796908785800 tool fs__read_text_file
+1796908785802 tool fs__read_text_file
+1796908785804 tool fs__read_text_file
+1796908785805 tool fs__read_text_file
+1796908785806 tool tests__run_tests
+1796908785861 model call 2
+1796908804273 tool fs__read_text_file
+1796908804278 model call 3
+1796908901003 tool fs__write_file
+1796908901011 tool fs__read_text_file
+1796908901015 tool tests__run_tests
+1796908901093 tool fs__edit_file
+1796908901100 tool fs__read_text_file
+1796908901106 tool fs__read_text_file
+1796908901108 tool fs__read_text_file
+1796908901109 tool fs__read_text_file
+1796908901110 tool tests__run_tests
+1796908901163 tool fs__read_text_file
+1796908901165 tool tests__run_tests
+1796908901211 tool fs__read_text_file
+1796908901213 tool tests__run_tests
+1796908901255 tool fs__read_text_file
+1796908901260 tool tests__run_tests
+1796908901303 tool fs__read_text_file
+1796908901305 tool tests__run_tests
+1796908901347 tool fs__read_text_file
+1796908901349 tool tests__run_tests
+1796908901393 tool fs__read_text_file
+1796908901394 tool tests__run_tests
+1796908901435 model call 4
+1796908959900 model call 5
+1796908966560 tool fs__read_text_file
+1796908966582 tool tests__run_tests
+1796908966627 model call 6
+1796908995259 model call 7
+1796909001526 tool fs__read_text_file
+1796909001536 tool tests__run_tests
+1796909001613 model call 8
+1796909028932 model call 9
+1796909035853 tool fs__read_text_file
+1796909035856 tool tests__run_tests
+1796909035924 model call 10
+1796909068408 model call 11
+1796909075114 tool fs__read_text_file
+1796909075120 tool tests__run_tests
+1796909075185 model call 12
+1796909107344 model call 13
+1796909115056 tool fs__read_text_file
+1796909115058 tool tests__run_tests
+1796909115132 model call 14
+1796909153555 model call 15
+1796909161514 tool fs__read_text_file
+1796909161521 tool tests__run_tests
+1796909161597 model call 16
+1796909199195 model call 17
+1796909335147 model call 18
+1796909355444 tool tests__run_tests
+1796909355534 model call 19
+1796909386020 model call 20
+1796909516292 tool tests__run_tests
+1796909516380 model call 21
+1796909629326 model call 22
+1796909739604 model call 23
+1796909849027 model call 24
+1796909959515 ended after model call 24
+1796909959515 finished without a passing test run
