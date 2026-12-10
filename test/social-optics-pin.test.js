@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import {
   checkHooks,
   checkSocialTree,
+  failedTestCueErrors,
   findWordingHits,
+  oldDurationHits,
   pngSize,
   stripChecklist,
   toolCountClaim,
@@ -40,6 +42,34 @@ test("negative: a 31 tool-call caption against a different log count is rejected
   assert.equal(result.ok, false);
   assert.equal(result.claimed, 31);
   assert.equal(result.logCount, 14);
+});
+
+test("negative: a cue that omits the program sentence is rejected", () => {
+  const errors = failedTestCueErrors("Printed by the program in this session\n24 LLM calls.");
+  assert.ok(errors.some((error) => /sentence/.test(error)));
+  assert.equal(errors.some((error) => /label/.test(error)), false);
+});
+
+test("negative: the program sentence in the opening cue is rejected", () => {
+  const text = [
+    "1",
+    "00:00:00,000 --> 00:00:06,200",
+    "Printed by the program in this session",
+    "finished without a passing test run",
+    "",
+  ].join("\n");
+  const errors = failedTestCueErrors(text, { requireEndCue: true });
+  assert.ok(errors.some((error) => /end cue/.test(error)));
+});
+
+test("negative: the old short-session duration is rejected", () => {
+  const shortSeconds = ["263", ".2"].join("");
+  const shortMark = ["4", "m", "23"].join("");
+  const shortWords = ["4", " minutes ", "23.2", " seconds"].join("");
+  assert.equal(oldDurationHits(`recorded ${shortSeconds}s session`), true);
+  assert.equal(oldDurationHits(`a ${shortMark} cut`), true);
+  assert.equal(oldDurationHits(shortWords), true);
+  assert.equal(oldDurationHits("21 minutes 10.4 seconds"), false);
 });
 
 test("negative: the AI-agents phrase is rejected, and the checklist fence is not scanned", () => {

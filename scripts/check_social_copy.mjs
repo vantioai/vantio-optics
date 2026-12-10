@@ -8,6 +8,9 @@ import { join } from "node:path";
 
 const SOCIAL_DIR = "docs/social/optics-pin-2026-12";
 const DURATION = "21 minutes 10.4 seconds";
+const PROGRAM_SENTENCE = "finished without a passing test run";
+const PROGRAM_LABEL = "Printed by the program in this session";
+const END_CUE = "00:00:19,800 --> 00:00:24,600";
 
 const WORD = /\b(block(?:s|ed|ing)?|enforce(?:s|d|ment)?|enforcing|protect(?:s|ed|ing|ion)?|secure(?:s|d|ly)?|securing|unhackable|audited|shipped|allow(?:s|ed|ing)?|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|control(?:s|led|ling)?|proof)\b/gi;
 const MIT = /\bmit\b/gi;
@@ -53,6 +56,27 @@ export function checkHooks(markdown) {
     if (!line.includes("?")) errors.push(`hook ${n} is not a question`);
     if (/\bhour\b/i.test(line)) errors.push(`hook ${n} says hour`);
   });
+  return errors;
+}
+
+const OLD_DURATION = new RegExp(
+  ["263", "\\.", "2"].join("") + "|" + ["4", "m", "23"].join("") + "|" + ["4 minutes ", "23"].join("") + "(?:\\.2)?",
+  "i",
+);
+
+export function oldDurationHits(text) {
+  return OLD_DURATION.test(String(text));
+}
+
+export function failedTestCueErrors(text, options = {}) {
+  const body = String(text);
+  const errors = [];
+  if (!body.includes(PROGRAM_SENTENCE)) errors.push("missing the program sentence");
+  if (!body.includes(PROGRAM_LABEL)) errors.push("missing the program label");
+  if (options.requireEndCue) {
+    const cue = body.split(/\n\s*\n/).find((part) => part.includes(PROGRAM_SENTENCE));
+    if (!cue || !cue.includes(END_CUE)) errors.push("the program sentence is not in an end cue");
+  }
   return errors;
 }
 
@@ -156,7 +180,21 @@ export function checkSocialTree(root) {
     const hits = findWordingHits(text);
     if (hits.length) errors.push(`${name} wording: ${hits.join(", ")}`);
     if (/\bqwen2\.5:3b\b/i.test(text)) errors.push(`${name} names the model id`);
+    if (oldDurationHits(text)) errors.push(`${name} still has the old duration`);
     if (toolCountClaim(text, 14).claimed === 31) errors.push(`${name} claims 31 tool calls`);
+  }
+  for (const name of ["clip-9x16.srt", "clip-1x1.srt"]) {
+    const cueErrors = failedTestCueErrors(readFileSync(join(dir, name), "utf8"), { requireEndCue: true });
+    for (const error of cueErrors) errors.push(`${name} ${error}`);
+  }
+  const captureCueErrors = failedTestCueErrors(capture);
+  for (const error of captureCueErrors) errors.push(`CAPTURE.md ${error}`);
+  if (!capture.includes("session mark file")) errors.push("CAPTURE.md does not cite the session mark file");
+  if (!capture.includes("The run file and the MCP jsonl do not contain that sentence.")) {
+    errors.push("CAPTURE.md does not say the run file and the jsonl omit the sentence");
+  }
+  if (/that sentence is not|so it is not in the clip|not inside the visible frames|not inside the frames/i.test(capture)) {
+    errors.push("CAPTURE.md still says the program sentence is off screen");
   }
   for (const error of checkHooks(hooks)) errors.push(error);
   if (/^1\.\s+I\b/m.test(hooks)) errors.push("hook 1 has a first-person speaker");
