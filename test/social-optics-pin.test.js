@@ -26,7 +26,7 @@ test("negative: a caption that uses a banned word is rejected", () => {
 test("negative: a hook that claims an hour is rejected", () => {
   const errors = checkHooks("1. I watched a coding AI for an hour. What did it talk to?\n");
   assert.ok(errors.some((error) => /hour/.test(error)));
-  assert.ok(errors.some((error) => /4 minutes 23\.2 seconds/.test(error)));
+  assert.ok(errors.some((error) => /21 minutes 10\.4 seconds/.test(error)));
 });
 
 test("negative: allow, proof, and stopped are rejected", () => {

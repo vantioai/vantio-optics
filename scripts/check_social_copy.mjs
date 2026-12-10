@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const SOCIAL_DIR = "docs/social/optics-pin-2026-12";
-const DURATION = "4 minutes 23.2 seconds";
+const DURATION = "21 minutes 10.4 seconds";
 
 const WORD = /\b(block(?:s|ed|ing)?|enforce(?:s|d|ment)?|enforcing|protect(?:s|ed|ing|ion)?|secure(?:s|d|ly)?|securing|unhackable|audited|shipped|allow(?:s|ed|ing)?|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|control(?:s|led|ling)?|proof)\b/gi;
 const MIT = /\bmit\b/gi;
