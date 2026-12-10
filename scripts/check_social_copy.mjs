@@ -9,7 +9,7 @@ import { join } from "node:path";
 const SOCIAL_DIR = "docs/social/optics-pin-2026-12";
 const DURATION = "4 minutes 23.2 seconds";
 
-const WORD = /\b(block(?:s|ed|ing)?|enforce(?:s|d|ment)?|enforcing|protect(?:s|ed|ing|ion)?|secure(?:s|d|ly)?|securing|unhackable|audited|shipped)\b/gi;
+const WORD = /\b(block(?:s|ed|ing)?|enforce(?:s|d|ment)?|enforcing|protect(?:s|ed|ing|ion)?|secure(?:s|d|ly)?|securing|unhackable|audited|shipped|allow(?:s|ed|ing)?|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|control(?:s|led|ling)?|proof)\b/gi;
 const MIT = /\bmit\b/gi;
 const PHRASES = [
   ["every ai", /every\s+ai\b/gi],
@@ -54,6 +54,13 @@ export function checkHooks(markdown) {
     if (/\bhour\b/i.test(line)) errors.push(`hook ${n} says hour`);
   });
   return errors;
+}
+
+export function toolCountClaim(caption, logCount) {
+  const match = String(caption).match(/\b(\d+)\s+tool calls\b/i);
+  if (!match) return { ok: true, claimed: null, logCount };
+  const claimed = Number(match[1]);
+  return { ok: claimed === logCount, claimed, logCount };
 }
 
 export function pngSize(buf) {
@@ -139,11 +146,20 @@ export function checkSocialTree(root) {
   const errors = [];
   const hooks = readFileSync(join(dir, "HOOKS.md"), "utf8");
   const capture = readFileSync(join(dir, "CAPTURE.md"), "utf8");
-  for (const [name, text] of [["HOOKS.md", hooks], ["CAPTURE.md", capture]]) {
+  const texts = [
+    ["HOOKS.md", hooks],
+    ["CAPTURE.md", capture],
+    ["clip-9x16.srt", readFileSync(join(dir, "clip-9x16.srt"), "utf8")],
+    ["clip-1x1.srt", readFileSync(join(dir, "clip-1x1.srt"), "utf8")],
+  ];
+  for (const [name, text] of texts) {
     const hits = findWordingHits(text);
     if (hits.length) errors.push(`${name} wording: ${hits.join(", ")}`);
+    if (/\bqwen2\.5:3b\b/i.test(text)) errors.push(`${name} names the model id`);
+    if (toolCountClaim(text, 14).claimed === 31) errors.push(`${name} claims 31 tool calls`);
   }
   for (const error of checkHooks(hooks)) errors.push(error);
+  if (/^1\.\s+I\b/m.test(hooks)) errors.push("hook 1 has a first-person speaker");
   const clips = [
     ["clip-9x16.mp4", 1080, 1920],
     ["clip-1x1.mp4", 1080, 1080],
@@ -158,8 +174,8 @@ export function checkSocialTree(root) {
     if (info.width !== width || info.height !== height) {
       errors.push(`${name} is ${info.width}x${info.height}, expected ${width}x${height}`);
     }
-    if (info.duration < 20 || info.duration > 30) {
-      errors.push(`${name} duration ${info.duration} is outside 20-30s`);
+    if (Math.abs(info.duration - 24.6) > 0.05) {
+      errors.push(`${name} duration ${info.duration} is not within 0.05s of 24.6`);
     }
   }
   const covers = readdirSync(join(dir, "covers")).filter((name) => name.endsWith(".png")).sort();

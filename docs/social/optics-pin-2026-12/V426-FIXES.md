@@ -1,0 +1,26 @@
+# V426 fixes
+
+Head under review was `284d2b35b3d68349bb0016f71679bbe778e9a198`. This file records the follow-up on the same branch. The pull request stays a draft.
+
+| ID | What changed | Files | How verified |
+| --- | --- | --- | --- |
+| 1 | Replaced the scratch path, the temporary home, and the username with "a scratch directory outside this repo" and "the shell's VANTIO_HOME, which was not `~/.vantio`." | CAPTURE.md | `grep` of the social folder for `/home/ubuntu` and `/tmp/vantio`: no hits outside this sentence's tilde form |
+| 2 | Removed the two sentences about the policy default. The note now says the policy listed the server ids and the tool names, the on-screen mode was observe, and tool_name was stored because those names were listed. | CAPTURE.md | `node --test test/social-optics-pin.test.js` wording scan, including the new terms |
+| 3 | Removed the unprefixed total and the three-name breakdown from both clips, both tools covers, and the capture note. Cover 02 and the tools caption now use `fs_write_file`, a name printed on that frame. The note says `tools 14` and `tools 1` are catalog sizes. | clip-9x16.mp4, clip-1x1.mp4, covers/02-tools-9x16.png, covers/02-tools-1x1.png, CAPTURE.md, both srt files | OCR of frames at 12.8s and 14.4s and of cover 02: the old total is absent; `fs_write_file` is present |
+| 4 | The tools caption no longer says the total came from an Optics log. It says "Names on the agent lines." | both mp4 files, both srt files, CAPTURE.md | OCR at 12.8s reads "Names on the agent lines" |
+| 5 | Covered the export line on both clips and both summary covers. Hooks, captions, and CAPTURE.md do not use that claim. | both mp4 files, covers/03-summary-9x16.png, covers/03-summary-1x1.png, CAPTURE.md, HOOKS.md | OCR of 19.2s, 22.4s, 24.2s, and cover 03: the claim is absent. Wording scan rejects the claim word |
+| 6 | Covered the prompts sentence on both clips and the covers. | both mp4 files, all six covers | OCR of the same samples: the sentence is absent |
+| 7 | Covered the agent line that sat above the run summary. Left `finished without a passing test run`. | both mp4 files, both summary covers | OCR at 22.4s still reads "finished without a passing test run" and does not read the removed line |
+| 8 | Not fully fixed. The raw recording and the run file are not on this machine, so they were not added and their sha256 values were not computed. The note records the x11grab command, says no attestation exists, and says this commit is not a reproducible capture. Counts that only those files could support were removed. | CAPTURE.md | `find` for the raw mp4 and the run json on this machine: none. `ffprobe` still shows 24.600000s, 1080x1920 and 1080x1080, H.264 |
+| 9 | Rewrote hooks 1, 6, 7, 9, and 10. Each remains a question and still states 4 minutes 23.2 seconds. | HOOKS.md | `node --test test/social-optics-pin.test.js` hook checks: 10 questions, duration phrase present |
+| 10 | The checker now rejects the added claim words, requires duration within 0.05s of 24.6, and the test rejects a caption of "31 tool calls" when the compared count is 14. The earlier negative tests remain. | scripts/check_social_copy.mjs, test/social-optics-pin.test.js | `node --test test/social-optics-pin.test.js`: 6 passed, 0 failed |
+| 11 | This new commit message has no email trailer. The previous commit was not rewritten. | the new commit only | `git log -1 --format=%B` after the commit: no email trailer |
+| 12 | Hook 1 has no speaker. CAPTURE.md says the clip has no voice and no face, and that hook 1 is not a person speaking on the clip. | HOOKS.md, CAPTURE.md | Hook check rejects a first-person hook 1. `ffprobe` shows no audio stream |
+| 13 | ollama and MCP stay as the provider and the protocol printed on the terminal. No endorsement line was added. | CAPTURE.md, captions | OCR still reads "provider: ollama" and the two server ids. `grep` of the social folder for endorsement wording: no hits |
+| 14 | Dropped the font name from the capture note. | CAPTURE.md | `grep` for that font name in the social folder: no hits |
+| 15 | Added an srt for each clip. The four cues match the burn-in text. | clip-9x16.srt, clip-1x1.srt | Cue text matches the caption list in CAPTURE.md. Wording scan includes both srt files |
+| 16 | Removed the model id from the capture note. It was not on the clips or covers. | CAPTURE.md | `grep` for the model id in the social folder: no hits. Byte search of the eight media files: no match |
+| 17 | Blurred the trace id and the pid on both clips and on the covers. The values are not repeated in the note. | both mp4 files, all six covers, CAPTURE.md | OCR of the sample times and all six covers: the id and the pid are absent. `grep` of the social markdown: no hits |
+| 18 | Partial, because the run file is absent (item 8). Removed the five durations that were not on the sampled frames. Left 8, 6,035, and 263.2s, which the run summary still prints. | CAPTURE.md | OCR at 22.4s reads "LLM calls: 8", "6,035", and "263.2s" |
+
+Sample times used for OCR: 0.3, 1.5, 3.2, 6.4, 9.6, 12.8, 14.4, 17.6, 19.2, 22.4, and 24.2 seconds on the vertical clip, and 0.3, 6.4, 12.8, 19.2, 22.4, and 24.2 seconds on the square clip, plus all six covers. `ffprobe` duration for both mp4 files is 24.600000 seconds.

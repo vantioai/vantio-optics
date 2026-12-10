@@ -1,27 +1,26 @@
 # Capture
 
-True duration: **4 minutes 23.2 seconds**. The run file `0x5dbabd46f5924489.json` stores `duration_ms` 263182. The on-screen run summary says `263.2s`.
+True duration: **4 minutes 23.2 seconds**. The on-screen run summary says `263.2s`.
+
+The clip has no voice and no face. Hook 1 in HOOKS.md has no speaker, because the clip has neither.
 
 ## How it was captured
 
-Optics was this repo's CLI, version 0.3.27, started as `node packages/vantio-cli/bin/vantio.js`. The on-screen command was `vantio run --summary node coding-agent.mjs`.
+Optics was this repo's CLI, version 0.3.27. The on-screen command was `vantio run --summary node coding-agent.mjs`.
 
-The session was a local coding program in `/home/ubuntu/scratch-optics-session`, outside this repo. It used Ollama model `qwen2.5:3b` at `http://127.0.0.1:11434/api/chat` and two stdio MCP servers:
+The session was a local coding program in a scratch directory outside this repo. It called the local ollama provider at `127.0.0.1`, `POST /api/chat`. The model id is not in this note, because it is not on the frames.
 
-- `@modelcontextprotocol/server-filesystem` 1.0.0, allowed directory limited to the scratch `work` folder. Optics recorded the server id `mcp-server-filesystem`.
-- `test-runner-mcp.mjs`, a stdio server with one tool, `run_tests`, which runs `node --test` in that folder. Optics recorded the server id `test-runner-mcp.mjs`.
+Two stdio MCP servers were on screen. Their ids are `mcp-server-filesystem` and `test-runner-mcp.mjs`. The words ollama and MCP are the provider name and the protocol name printed on the terminal.
 
-A policy file listed those servers and the tool names `tools/list` returned, with the default left on allow, so Optics kept `tool_name` on `tools/call` records. The run used that default mode.
+A policy file listed those server ids and the tool names. The on-screen mode was `observe`. `tool_name` was stored because those names were listed.
 
-The desktop was the VM display `:1`. An xfce4 terminal, font DejaVu Sans Mono 21, showed the live `vantio run` output. `ffmpeg` x11grab recorded the full 1920x1200 desktop at 10 fps. The raw file is 277.3 seconds and is not in this repo. The clips are cuts of that file.
+The desktop recording was `ffmpeg -y -f x11grab -video_size 1920x1200 -framerate 10 -draw_mouse 0 -i :1.0 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p RAW`. RAW is not on this machine, so its sha256 is not available. This commit is not a reproducible capture. No attestation exists.
 
-Trace id on screen and in the run file: `0x5dbabd46f5924489`. Started `2026-12-06T03:53:36.420Z`. Generated `2026-12-06T03:57:59.620Z`.
+The shell's VANTIO_HOME, which was not `~/.vantio`, held the run writer. `vantio discover` and `vantio search` read `~/.vantio` only. The counts below come from the frames, not from those two commands.
 
-The shell that launched the terminal had `VANTIO_HOME=/tmp/vantio-smoke-agent` left from a short pre-check. The run writer used that directory. `vantio discover` and `vantio search` read `~/.vantio` only, which had been emptied before the recording, so those two commands are not the source of the counts below. The counts are from the run file and from `mcp-observations.jsonl` rows with `at` at or after `2026-12-06T03:53:36Z`. An earlier pre-check run, trace `0x5c1419230e824a9f`, is in the same directory and is not included.
+The scratch task was a notes program plus tests. The session printed `finished without a passing test run`. That line stays on the clip.
 
-The scratch task was a notes program plus `node:test` cases. The session printed `finished without a passing test run`. That line is on the clip.
-
-## Counts
+## Counts the frames show
 
 LLM endpoint: **1**
 
@@ -29,41 +28,17 @@ LLM endpoint: **1**
 | --- | --- | --- | --- | --- | --- |
 | 127.0.0.1 | ollama | POST /api/chat | 200 | 8 | 6035 |
 
-Call durations in the run file, in milliseconds: 86382, 11241, 11074, 6643, 16183, 35896, 79942, 15071.
+The run summary prints one address on `Hosts: 127.0.0.1`. The caption digit "1 host" is that one address.
 
-MCP servers: **2** (`mcp-server-filesystem`, `test-runner-mcp.mjs`).
+MCP server ids on screen: **2** (`mcp-server-filesystem`, `test-runner-mcp.mjs`).
 
-Client-to-server MCP methods in this session:
+The opening frames print `tools 14` and `tools 1`. Those are catalog sizes, not a call count. The tools card shows agent lines with `fs_` and `tests_` prefixes, including `fs_write_file`, `fs_edit_file`, `tests_run_tests`, `fs_read_file`, `fs_list_directory`, `fs_list_directory_with_sizes`, `fs_directory_tree`, `fs_search_files`, and `fs_get_file_info`. This folder does not include a log of unprefixed rows, so it does not state a tool-call total.
 
-| Server id | Method | Count |
-| --- | --- | --- |
-| mcp-server-filesystem | tools/call | 29 |
-| mcp-server-filesystem | initialize | 1 |
-| mcp-server-filesystem | notifications/initialized | 1 |
-| mcp-server-filesystem | tools/list | 1 |
-| test-runner-mcp.mjs | tools/call | 2 |
-| test-runner-mcp.mjs | initialize | 1 |
-| test-runner-mcp.mjs | notifications/initialized | 1 |
-| test-runner-mcp.mjs | tools/list | 1 |
-
-Tool calls (`tools/call`, client to server): **31**. Every one has `tool_name`.
-
-| Server id | Tool name | Calls |
-| --- | --- | --- |
-| mcp-server-filesystem | write_file | 10 |
-| mcp-server-filesystem | search_files | 7 |
-| mcp-server-filesystem | read_file | 3 |
-| mcp-server-filesystem | get_file_info | 3 |
-| mcp-server-filesystem | edit_file | 2 |
-| mcp-server-filesystem | create_directory | 1 |
-| mcp-server-filesystem | list_directory | 1 |
-| mcp-server-filesystem | list_directory_with_sizes | 1 |
-| mcp-server-filesystem | directory_tree | 1 |
-| test-runner-mcp.mjs | run_tests | 2 |
+Frames also show these single-call values: duration `86382ms` with `974` bytes, duration `79942ms`, and duration `15071ms` with `704` bytes. They are not a complete per-call list.
 
 ## Clips and covers
 
-`clip-9x16.mp4` is 1080x1920, H.264, 24.6 seconds. `clip-1x1.mp4` is 1080x1080, H.264, 24.6 seconds. Both are cuts of the raw desktop recording, cropped to the terminal, with burned-in captions. No music. No voice.
+`clip-9x16.mp4` is 1080x1920, H.264, 24.6 seconds. `clip-1x1.mp4` is 1080x1080, H.264, 24.6 seconds. Both are cuts of the desktop recording, with burned-in captions. `clip-9x16.srt` and `clip-1x1.srt` use the same four cues. No music. No voice.
 
 Caption lines, in order:
 
@@ -71,26 +46,30 @@ Caption lines, in order:
 - 127.0.0.1 POST /api/chat ollama
 - Two MCP servers on this session
 - mcp-server-filesystem and test-runner-mcp.mjs
-- 31 tool calls in the Optics log
-- write_file 10, search_files 7, run_tests 2
+- Names on the agent lines
+- fs_write_file, tests_run_tests
 - 8 LLM calls. 6,035 bytes. 263.2s
-- 1 host. 2 MCP servers. 31 tool calls
+- 1 host. 2 MCP servers.
 
-Cover frames are single frames of the raw recording, same crop, with one overlay line:
+Cover overlays:
 
-| File pair | Source time in the raw file | Overlay |
-| --- | --- | --- |
-| covers/01-endpoint-9x16.png, covers/01-endpoint-1x1.png | 88.8s | 1 LLM endpoint |
-| covers/02-tools-9x16.png, covers/02-tools-1x1.png | 250s | 31 tool calls |
-| covers/03-summary-9x16.png, covers/03-summary-1x1.png | 268s | 263.2 seconds |
+| Files | Overlay |
+| --- | --- |
+| covers/01-endpoint-9x16.png, covers/01-endpoint-1x1.png | 1 LLM endpoint |
+| covers/02-tools-9x16.png, covers/02-tools-1x1.png | fs_write_file |
+| covers/03-summary-9x16.png, covers/03-summary-1x1.png | 263.2 seconds |
 
 ## Redactions
 
-Sampled frames of the raw recording and of both clips were reviewed. No API key, token, email, or private hostname was visible. No blur box was applied. The desktop clock and wallpaper sit outside the crop. The trace id and process id remain on screen. They are not secrets.
+The trace id and the pid are blurred on both clips and on the covers. Those values are not repeated here.
+
+The prompts sentence, the agent line above the run summary, and the line about exporting a local artifact were covered on both clips and on the summary covers. `finished without a passing test run` stays.
+
+Sampled frames after that pass did not show an API key, a token, an email, or a private hostname.
 
 ## Wording self-check
 
-Captions, cover lines, and the ten hooks were checked against the terms in the fence below. Those terms do not appear in the hooks, the caption lines, the cover lines, or the rest of this file outside the fence.
+Captions, cover lines, hooks, and the srt cues were checked against the terms in the fence below. Those terms do not appear in the hooks, the caption lines, the cover lines, the srt cues, or the rest of this file outside the fence.
 
 ```wording-checklist
 block
@@ -112,6 +91,23 @@ secures
 secured
 securely
 securing
+allow
+allows
+allowed
+allowing
+stop
+stops
+stopped
+stopping
+prevent
+prevents
+prevented
+preventing
+control
+controls
+controlled
+controlling
+proof
 every AI
 observe-only
 observe only
@@ -127,15 +123,13 @@ shipped
 
 ## Gaps
 
-- The session is 4 minutes 23.2 seconds. It was not lengthened with idle time or extra calls.
-- The only LLM endpoint is local Ollama on 127.0.0.1. No cloud model was called.
-- The scratch tests did not pass.
-- `vantio discover` and `vantio search` on screen read `~/.vantio`, not the directory that holds this run. The counts above do not come from those two commands.
-- The raw 277.3 second recording is not in the repo.
+- The session is 4 minutes 23.2 seconds.
+- The only LLM endpoint on screen is local ollama at `127.0.0.1`.
+- The scratch tests did not pass. That line stays.
+- RAW, the run file, and the MCP jsonl are not on this machine. Their sha256 values are not in this commit. This commit is not a reproducible capture. No attestation exists.
 - No face and no voice were recorded.
 
 ## Questions for owners
 
-- Is 4 minutes 23.2 seconds enough for the pinned post, or should a longer session be recorded before anyone posts?
-- Should a later capture use a cloud model before this clip is posted?
-- The scratch tests did not pass, and that line is in the clip. Should that stay?
+- Is 4 minutes 23.2 seconds the session that should be pinned?
+- Who posts, to which network, and who signs off the caption text?
