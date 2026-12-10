@@ -1,0 +1,7 @@
+# Run from the repo root.
+# Frame 725 is the last terminal frame. The landscape picture starts at frame 726.
+# -loop 1 keeps that terminal frame through 24.600 seconds.
+ffmpeg -y -i docs/social/optics-pin-2026-12/clip-9x16.mp4 -vf 'select=eq(n\,725)' -frames:v 1 -update 1 /tmp/hold-916.png
+ffmpeg -y -i docs/social/optics-pin-2026-12/clip-1x1.mp4 -vf 'select=eq(n\,725)' -frames:v 1 -update 1 /tmp/hold-11.png
+ffmpeg -y -i docs/social/optics-pin-2026-12/clip-9x16.mp4 -loop 1 -i /tmp/hold-916.png -filter_complex_script docs/social/optics-pin-2026-12/evidence/end-916.txt -map '[out]' -an -c:v libx264 -preset veryfast -crf 18 -threads 2 -pix_fmt yuv420p -movflags +faststart -frames:v 738 docs/social/optics-pin-2026-12/clip-9x16.mp4
+ffmpeg -y -i docs/social/optics-pin-2026-12/clip-1x1.mp4 -loop 1 -i /tmp/hold-11.png -filter_complex_script docs/social/optics-pin-2026-12/evidence/end-11.txt -map '[out]' -an -c:v libx264 -preset veryfast -crf 18 -threads 2 -pix_fmt yuv420p -movflags +faststart -frames:v 738 docs/social/optics-pin-2026-12/clip-1x1.mp4
