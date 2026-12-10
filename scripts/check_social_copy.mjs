@@ -3,14 +3,36 @@
  * The checklist fence is the term list. Text outside it is what gets scanned.
  */
 
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const SOCIAL_DIR = "docs/social/optics-pin-2026-12";
 const DURATION = "21 minutes 10.4 seconds";
 const PROGRAM_SENTENCE = "finished without a passing test run";
-const PROGRAM_LABEL = "Printed by the program in this session";
+const PROGRAM_LABEL = "Session mark file:";
 const END_CUE = "00:00:19,800 --> 00:00:24,600";
+const EVIDENCE_FILES = [
+  "evidence/run.json",
+  "evidence/mcp-observations.jsonl",
+  "evidence/session-marks.txt",
+  "evidence/cap-916.txt",
+  "evidence/cap-11.txt",
+  "evidence/end-916.txt",
+  "evidence/end-11.txt",
+  "evidence/failed-test-burn.txt",
+  "evidence/captions/a1.txt",
+  "evidence/captions/a2.txt",
+  "evidence/captions/b1.txt",
+  "evidence/captions/b2.txt",
+  "evidence/captions/c1.txt",
+  "evidence/captions/c2.txt",
+  "evidence/captions/mark1.txt",
+  "evidence/captions/mark2.txt",
+  "evidence/captions/sum1.txt",
+  "evidence/captions/sum2.txt",
+  "evidence/captions/sum3.txt",
+];
 
 const WORD = /\b(block(?:s|ed|ing)?|enforce(?:s|d|ment)?|enforcing|protect(?:s|ed|ing|ion)?|secure(?:s|d|ly)?|securing|unhackable|audited|shipped|allow(?:s|ed|ing)?|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|control(?:s|led|ling)?|proof)\b/gi;
 const MIT = /\bmit\b/gi;
@@ -77,6 +99,84 @@ export function failedTestCueErrors(text, options = {}) {
     const cue = body.split(/\n\s*\n/).find((part) => part.includes(PROGRAM_SENTENCE));
     if (!cue || !cue.includes(END_CUE)) errors.push("the program sentence is not in an end cue");
   }
+  return errors;
+}
+
+export function attributionErrors(text) {
+  const errors = [];
+  if (/printed by the program/i.test(String(text))) errors.push("old program label");
+  if (/on-screen mode/i.test(String(text))) errors.push("on-screen mode");
+  if (/opening frames print/i.test(String(text))) errors.push("opening frames");
+  return errors;
+}
+
+export function countMcpJsonl(text) {
+  const rows = String(text)
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line));
+  const client = rows.filter((row) => row.direction === "client_to_server");
+  const calls = client.filter((row) => row.method === "tools/call");
+  const tools = new Map();
+  for (const row of calls) {
+    const key = `${row.server_id}\t${row.tool_name}`;
+    tools.set(key, (tools.get(key) || 0) + 1);
+  }
+  const methods = new Map();
+  for (const row of client) {
+    if (row.method === "tools/call") continue;
+    const key = `${row.server_id}\t${row.method}`;
+    methods.set(key, (methods.get(key) || 0) + 1);
+  }
+  return { calls: calls.length, tools, methods };
+}
+
+export function mcpNoteErrors(capture, counts) {
+  const errors = [];
+  const match = String(capture).match(/client-to-server `tools\/call` rows: (\d+)/);
+  if (!match || Number(match[1]) !== counts.calls) errors.push("tools/call total");
+  for (const [key, count] of counts.tools) {
+    const [server, tool] = key.split("\t");
+    const line = `| ${server} | ${tool} | ${count} |`;
+    if (!capture.includes(line)) errors.push(`missing ${line}`);
+  }
+  for (const [key, count] of counts.methods) {
+    const [server, method] = key.split("\t");
+    const line = `| ${server} | ${method} | ${count} |`;
+    if (!capture.includes(line)) errors.push(`missing ${line}`);
+  }
+  return errors;
+}
+
+export function runNoteErrors(run, capture) {
+  const errors = [];
+  if (Object.prototype.hasOwnProperty.call(run, "system_hostname")) errors.push("system_hostname");
+  const calls = Array.isArray(run.calls) ? run.calls : [];
+  const byteSum = calls.reduce((sum, call) => sum + (call.bytes || 0), 0);
+  const requestSum = calls.reduce((sum, call) => sum + (call.request_bytes || 0), 0);
+  if (run.summary?.total_calls !== calls.length) errors.push("total_calls");
+  if (run.summary?.total_bytes !== byteSum) errors.push("total_bytes");
+  if (!calls.every((call) => call.action === "OBSERVED")) errors.push("action");
+  if (!String(capture).includes(String(run.summary?.total_calls))) errors.push("note total_calls");
+  if (!String(capture).includes(String(run.summary?.total_bytes))) errors.push("note total_bytes");
+  if (!String(capture).includes(String(run.duration_ms))) errors.push("note duration_ms");
+  if (!String(capture).includes(String(requestSum))) errors.push("note request_bytes");
+  if (!String(capture).includes("OBSERVED")) errors.push("note OBSERVED");
+  if (!String(capture).includes("From the run file")) errors.push("note run-file label");
+  return errors;
+}
+
+export function markNoteErrors(mark, capture) {
+  const errors = [];
+  const body = String(mark);
+  const note = String(capture);
+  if (!body.includes(PROGRAM_SENTENCE)) errors.push("mark sentence");
+  if (!body.includes("mcp mcp-server-filesystem tools 14")) errors.push("mark tools 14");
+  if (!body.includes("mcp test-runner-mcp.mjs tools 1")) errors.push("mark tools 1");
+  if (!note.includes(PROGRAM_SENTENCE)) errors.push("note sentence");
+  if (!note.includes("mcp mcp-server-filesystem tools 14")) errors.push("note tools 14");
+  if (!note.includes("mcp test-runner-mcp.mjs tools 1")) errors.push("note tools 1");
+  if (!note.includes("Those rows do not include a catalog size.")) errors.push("note catalog size");
   return errors;
 }
 
@@ -182,19 +282,29 @@ export function checkSocialTree(root) {
     if (/\bqwen2\.5:3b\b/i.test(text)) errors.push(`${name} names the model id`);
     if (oldDurationHits(text)) errors.push(`${name} still has the old duration`);
     if (toolCountClaim(text, 14).claimed === 31) errors.push(`${name} claims 31 tool calls`);
+    for (const error of attributionErrors(text)) errors.push(`${name} ${error}`);
   }
   for (const name of ["clip-9x16.srt", "clip-1x1.srt"]) {
-    const cueErrors = failedTestCueErrors(readFileSync(join(dir, name), "utf8"), { requireEndCue: true });
+    const cueText = readFileSync(join(dir, name), "utf8");
+    const cueErrors = failedTestCueErrors(cueText, { requireEndCue: true });
     for (const error of cueErrors) errors.push(`${name} ${error}`);
+    if (!cueText.includes("From the run file")) errors.push(`${name} missing the run-file label`);
   }
   const captureCueErrors = failedTestCueErrors(capture);
   for (const error of captureCueErrors) errors.push(`CAPTURE.md ${error}`);
-  if (!capture.includes("session mark file")) errors.push("CAPTURE.md does not cite the session mark file");
-  if (!capture.includes("The run file and the MCP jsonl do not contain that sentence.")) {
-    errors.push("CAPTURE.md does not say the run file and the jsonl omit the sentence");
+  if (!capture.includes("The terminal on the end card does not show that line.")) {
+    errors.push("CAPTURE.md does not say the terminal omits the sentence");
   }
-  if (/that sentence is not|so it is not in the clip|not inside the visible frames|not inside the frames/i.test(capture)) {
-    errors.push("CAPTURE.md still says the program sentence is off screen");
+  const jsonl = readFileSync(join(dir, "evidence/mcp-observations.jsonl"), "utf8");
+  if (/allow/i.test(jsonl)) errors.push("jsonl contains allow");
+  for (const error of mcpNoteErrors(capture, countMcpJsonl(jsonl))) errors.push(`CAPTURE.md ${error}`);
+  const run = JSON.parse(readFileSync(join(dir, "evidence/run.json"), "utf8"));
+  for (const error of runNoteErrors(run, capture)) errors.push(`run.json ${error}`);
+  const mark = readFileSync(join(dir, "evidence/session-marks.txt"), "utf8");
+  for (const error of markNoteErrors(mark, capture)) errors.push(`session-marks.txt ${error}`);
+  for (const name of EVIDENCE_FILES) {
+    const hash = createHash("sha256").update(readFileSync(join(dir, name))).digest("hex");
+    if (!capture.includes(hash)) errors.push(`CAPTURE.md missing sha256 of ${name}`);
   }
   for (const error of checkHooks(hooks)) errors.push(error);
   if (/^1\.\s+I\b/m.test(hooks)) errors.push("hook 1 has a first-person speaker");

@@ -3,12 +3,16 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  attributionErrors,
   checkHooks,
   checkSocialTree,
   failedTestCueErrors,
   findWordingHits,
+  markNoteErrors,
+  mcpNoteErrors,
   oldDurationHits,
   pngSize,
+  runNoteErrors,
   stripChecklist,
   toolCountClaim,
 } from "../scripts/check_social_copy.mjs";
@@ -37,6 +41,12 @@ test("negative: allow, proof, and stopped are rejected", () => {
   assert.ok(findWordingHits("stopped after model call 8").includes("stopped"));
 });
 
+test("negative: prevent and control are rejected", () => {
+  const hits = findWordingHits("prevent the call and control the agent");
+  assert.ok(hits.includes("prevent"));
+  assert.ok(hits.includes("control"));
+});
+
 test("negative: a 31 tool-call caption against a different log count is rejected", () => {
   const result = toolCountClaim("31 tool calls in the Optics log", 14);
   assert.equal(result.ok, false);
@@ -45,7 +55,7 @@ test("negative: a 31 tool-call caption against a different log count is rejected
 });
 
 test("negative: a cue that omits the program sentence is rejected", () => {
-  const errors = failedTestCueErrors("Printed by the program in this session\n24 LLM calls.");
+  const errors = failedTestCueErrors("Session mark file:\n24 LLM calls.");
   assert.ok(errors.some((error) => /sentence/.test(error)));
   assert.equal(errors.some((error) => /label/.test(error)), false);
 });
@@ -54,12 +64,24 @@ test("negative: the program sentence in the opening cue is rejected", () => {
   const text = [
     "1",
     "00:00:00,000 --> 00:00:06,200",
-    "Printed by the program in this session",
+    "Session mark file:",
     "finished without a passing test run",
     "",
   ].join("\n");
   const errors = failedTestCueErrors(text, { requireEndCue: true });
   assert.ok(errors.some((error) => /end cue/.test(error)));
+});
+
+test("negative: the old program label and an unbacked tools/call total are rejected", () => {
+  assert.ok(attributionErrors("Printed by the program in this session").includes("old program label"));
+  const errors = mcpNoteErrors("client-to-server `tools/call` rows: 500\n", {
+    calls: 50,
+    tools: new Map(),
+    methods: new Map(),
+  });
+  assert.ok(errors.some((error) => /tools\/call total/.test(error)));
+  assert.ok(markNoteErrors("no sentence here", "no sentence here").some((error) => /mark sentence/.test(error)));
+  assert.ok(runNoteErrors({ calls: [], summary: {}, duration_ms: 1 }, "none").includes("total_calls"));
 });
 
 test("negative: the old short-session duration is rejected", () => {

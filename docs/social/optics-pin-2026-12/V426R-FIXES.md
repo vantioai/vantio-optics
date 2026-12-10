@@ -1,0 +1,19 @@
+# V426R fixes
+
+This table is for head `a8f8b71` and the commit that follows it. The pull request stays a draft.
+
+| ID | What changed | Files | How verified |
+| --- | --- | --- | --- |
+| 1 | Vendored a redacted jsonl. It keeps `method` and `tool_name` and drops the decision field and the argument shape. The checker recounts 50 client-to-server `tools/call` rows, the per-tool table, and one `initialize`, one `notifications/initialized`, and one `tools/list` for each server. | evidence/mcp-observations.jsonl, CAPTURE.md, scripts/check_social_copy.mjs, test/social-optics-pin.test.js | `node --test test/social-optics-pin.test.js`. A note that says 500 rows fails the negative test |
+| 2 | Vendored the session mark file. The end cue says `Session mark file:` and quotes `finished without a passing test run`. The terminal on that card shows model calls 23 and 24. The run file and the jsonl do not contain the sentence. | evidence/session-marks.txt, both mp4 files, both srt files, CAPTURE.md | OCR at 20.2s and 24.4s. The checker reads the mark file and rejects the old label |
+| 3 | Cover 02 overlay is `tests_run_tests`, the tool line on that still. | covers/02-tools-9x16.png, covers/02-tools-1x1.png, CAPTURE.md | OCR of both cover 02 files |
+| 4 | The note no longer attributes catalog sizes to the opening segment. It quotes the mark-file lines `tools 14` and `tools 1`, and says the `tools/list` rows do not include a catalog size. | CAPTURE.md, evidence/session-marks.txt | The checker requires those mark-file lines and the catalog-size sentence |
+| 5 | The note no longer says a mode line is on screen. It says every call `action` in `evidence/run.json` is `OBSERVED`. | CAPTURE.md, evidence/run.json | The checker reads the actions. Wording scan |
+| 6 | The jsonl, the mark file, the filter scripts, the burn command, and the caption text are in `evidence/`, each with a sha256 in CAPTURE.md. The raw recording stays out of git. The note says it is not a public asset and is not to be published. Sampled raw frames show a readable pid line and do not show a trace id line. | evidence/, CAPTURE.md | The checker requires each sha256. OCR of three raw frames, digits masked |
+| 7 | Removed `system_hostname` from `evidence/run.json` and replaced the sha256 in CAPTURE.md. | evidence/run.json, CAPTURE.md | The checker rejects a `system_hostname` field and checks the hash |
+| 8 | The end caption says `From the run file` and keeps 22,803, which is `summary.total_bytes`. The note says the sum of `request_bytes` is 817753 and is not the caption. | both mp4 files, both srt files, CAPTURE.md | OCR at 20.2s. The checker sums both fields |
+| 9 | From 24.200 seconds both clips hold frame 725, the last terminal frame. The landscape picture is not in the clip. Duration stays 24.600 seconds. | both mp4 files, evidence/failed-test-burn.txt, evidence/end-916.txt, evidence/end-11.txt | `ffprobe` 738 frames, 24.600000 seconds. Frame saturation at 24.4s matches the terminal, not the picture |
+| 10 | The negative test rejects prevent and control. The tree check fails when the jsonl row count disagrees with CAPTURE.md. | scripts/check_social_copy.mjs, test/social-optics-pin.test.js | `node --test test/social-optics-pin.test.js` |
+| 11 | The older commit message was left as history. The current captions do not use that length. | no history rewrite | `oldDurationHits` rejects that length. `git log` still shows the older subject |
+| 12 | The note says the cut times are recording positions and `duration_ms` is the run file clock. 1273.0 and 1275 are not run-file offsets. | CAPTURE.md | Wording of the clock paragraph. No extra offset number |
+| 13 | Local commands are recorded as local commands. GitHub Actions did not start because the account is locked for a billing issue. | CAPTURE.md | This table. No rerun of GitHub Actions |

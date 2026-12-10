@@ -15,10 +15,11 @@ fs_read_text_file, tests_run_tests
 
 4
 00:00:19,800 --> 00:00:24,600
+From the run file
 24 LLM calls. 22,803 bytes. 1270.4s
 1 host. 2 MCP servers.
 
 5
 00:00:19,800 --> 00:00:24,600
-Printed by the program in this session
+Session mark file:
 finished without a passing test run
