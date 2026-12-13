@@ -252,8 +252,23 @@ export function reportCompleteness(log, nowMs = Date.now()) {
     truncated: src.truncated === true,
     calls_dropped: positive(src.calls_dropped),
     calls_deferred: positive(src.calls_deferred),
+    // VAN-709: child processes whose calls may not all be in the record.
+    child_processes_unfinished: positive(src.child_processes_unfinished),
   };
   if (counts.truncated || counts.calls_dropped > 0 || counts.calls_deferred > 0) return { state: "partial", ...counts };
+  // VAN-709: a slower /proc sample where /proc was the only source for some process.
+  if (typeof src.sampling_gap === "string" && src.sampling_gap) {
+    const ms = Number.isInteger(src.sampler_interval_ms) ? src.sampler_interval_ms : "unknown ";
+    return { state: "partial", reason: `sampling interval ${ms}ms`, ...counts };
+  }
+  if (counts.child_processes_unfinished > 0) {
+    const n = counts.child_processes_unfinished;
+    return {
+      state: "partial",
+      reason: `${n} child process${n === 1 ? "" : "es"} of the run had not finished writing ${n === 1 ? "its" : "their"} calls, so calls may be missing`,
+      ...counts,
+    };
+  }
   const unknown = (reason) => ({ state: "unknown", reason, ...counts });
   const state = runStateOf(src, nowMs);
   if (state !== "finished") return unknown(`run ${state}`);
@@ -298,7 +313,8 @@ function recordRows(info) {
   const list = (v) => (v == null ? "unknown" : v.join(", ") || "none");
   const yesNo = (v) => (v == null ? "unknown" : v ? "yes" : "no");
   const c = info.completeness;
-  const completeness = c.state === "partial"
+  const completeness = c.state === "partial" && c.reason ? `partial (${c.reason})`
+    : c.state === "partial"
     ? `partial (truncated: ${c.truncated ? "yes" : "no"}, dropped: ${c.calls_dropped}, deferred: ${c.calls_deferred})`
     : c.state === "unknown" ? `unknown (${c.reason})`
       : c.signal ? `complete (the writer says no recorded call was left out; the hook finished its final write before ${c.signal})`

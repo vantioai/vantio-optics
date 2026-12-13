@@ -35,6 +35,7 @@ const {
   noteWrappedSocket,
   primaryHome,
   readRecordFile,
+  procSampleIntervalMs,
   recordWrappedRun,
   describeRunState,
   runRecordIntervalMs,
@@ -636,11 +637,13 @@ function runCommand(rest) {
   let runningFlush = null;
   let finished = false;
 
+  // VAN-709: the interval is written into the record (sampler_interval_ms).
+  const sampleIntervalMs = procSampleIntervalMs();
   const sampler = child.pid && process.platform === "linux"
     ? createWrapSampler({
       procRoot: "/proc",
       rootPid: child.pid,
-      intervalMs: 20,
+      intervalMs: sampleIntervalMs,
       // A hook loaded through a shebang does not see a native child (an npm
       // launcher that starts a native binary). Its new destinations still
       // print live from /proc. Node and Python processes print their own.
@@ -685,6 +688,8 @@ function runCommand(rest) {
       ppid: process.pid,
       startedAt,
       procSampling: Boolean(sampler),
+      samplerIntervalMs: sampler ? sampleIntervalMs : null,
+      runtime: nodeRuntime ? "node" : (pythonRuntime ? "python" : null),
       processes: sampled.processes,
       connections: sampled.connections,
     };

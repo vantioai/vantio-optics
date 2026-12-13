@@ -93,8 +93,22 @@ function reportCompleteness(log, nowMs, runStateOf) {
   const dropped = count(src.calls_dropped);
   const deferred = count(src.calls_deferred);
   const truncated = src.truncated === true;
-  const counts = { truncated, calls_dropped: dropped, calls_deferred: deferred };
+  // VAN-709: child processes of the run whose calls may not all be in it.
+  const children = count(src.child_processes_unfinished);
+  const counts = { truncated, calls_dropped: dropped, calls_deferred: deferred, child_processes_unfinished: children };
   if (truncated || dropped > 0 || deferred > 0) return Object.assign({ state: "partial" }, counts);
+  // VAN-709: a slower /proc sample where /proc was the only source for some
+  // process (a native child, or a hook that did not confirm it loaded).
+  if (typeof src.sampling_gap === "string" && src.sampling_gap) {
+    const ms = Number.isInteger(src.sampler_interval_ms) ? src.sampler_interval_ms : "unknown ";
+    return Object.assign({ state: "partial", reason: `sampling interval ${ms}ms` }, counts);
+  }
+  if (children > 0) {
+    return Object.assign({
+      state: "partial",
+      reason: `${children} child process${children === 1 ? "" : "es"} of the run had not finished writing ${children === 1 ? "its" : "their"} calls, so calls may be missing`,
+    }, counts);
+  }
   const unknown = (reason) => Object.assign({ state: "unknown", reason }, counts);
   const state = runStateOf ? runStateOf(src, nowMs).state : (src.run_state == null ? "finished" : "running");
   if (state !== "finished") return unknown(`run ${state}`);
@@ -120,6 +134,7 @@ function scopeText(scope) {
 
 function completenessText(c) {
   if (c.state === "partial") {
+    if (c.reason) return `partial (${c.reason})`;
     return `partial (truncated: ${c.truncated ? "yes" : "no"}, dropped: ${c.calls_dropped}, deferred: ${c.calls_deferred})`;
   }
   if (c.state === "unknown") return `unknown (${c.reason})`;

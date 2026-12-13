@@ -80,6 +80,8 @@ Optional call fields with a type: `method`, `path`, `scheme`, `request_bytes`, `
 | `calls_limit`, `calls_dropped` | With `truncated: true`: the most calls listed, and the calls counted but not listed. |
 | `calls_deferred` | First sightings that waited for a busy seen lock. 0 when none. |
 | `journal_lines_dropped` | `live.jsonl` lines not written (full queue, lock busy at exit, write error). 0 when none. |
+| `child_processes_unfinished` | `vantio run`, final record: child processes or worker threads whose calls may not all be in `calls`. Above 0 reads partial. |
+| `sampler_interval_ms`, `sampling_gap` | `vantio run`, final record: the `/proc` sample interval, and why a slower interval may have missed a socket (`native_child`, `hook_not_confirmed`). A `sampling_gap` reads partial. |
 | `final_flush` | `true` in a final record the Node or Python hook finished writing at exit. A running record never has it. A program ended by a signal other than `SIGKILL` reads complete only when it is `true`. |
 
 ## Fields only one runtime writes

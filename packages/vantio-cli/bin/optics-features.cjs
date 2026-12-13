@@ -1270,6 +1270,38 @@ function runRecordIntervalMs(rawValue) {
   return Math.min(RUN_RECORD_INTERVAL_MAX_MS, Math.max(RUN_RECORD_INTERVAL_MIN_MS, value));
 }
 
+// The /proc sample interval `vantio run` uses. Default 20 ms. A whole number
+// of ms from VANTIO_PROC_SAMPLE_INTERVAL_MS (10 to 5000) overrides it.
+const PROC_SAMPLE_INTERVAL_DEFAULT_MS = 20;
+
+function procSampleIntervalMs(rawValue) {
+  const raw = rawValue === undefined ? process.env.VANTIO_PROC_SAMPLE_INTERVAL_MS : rawValue;
+  const text = raw == null ? "" : String(raw).trim();
+  if (!/^[0-9]+$/.test(text)) return PROC_SAMPLE_INTERVAL_DEFAULT_MS;
+  return Math.min(5000, Math.max(10, Number(text)));
+}
+
+// A slower /proc sample can miss a short socket. It matters where /proc is
+// the only source: a native child process (not Node or Python), or a program
+// whose runtime hook did not confirm it loaded (for example Python without the
+// SDK). Then the record says why it is partial (VAN-584, VAN-709). Returns
+// null when the sample interval is the default or nothing relies on /proc.
+function samplingGap(log, input) {
+  const interval = input.samplerIntervalMs;
+  if (!Number.isInteger(interval) || interval <= PROC_SAMPLE_INTERVAL_DEFAULT_MS) return null;
+  const runtimes = log.scope && Array.isArray(log.scope.runtimes) ? log.scope.runtimes : [];
+  if (!input.runtime || !runtimes.includes(input.runtime)) return "hook_not_confirmed";
+  const nativeChild = (input.processes || []).some((proc) => proc && proc.pid !== input.pid && !programRuntime(proc.program));
+  return nativeChild ? "native_child" : null;
+}
+
+function programRuntime(name) {
+  const base = basename(String(name || "")).toLowerCase();
+  if (base === "node" || base === "nodejs") return "node";
+  if (base === "python" || base === "python3" || /^python3\.\d+$/.test(base)) return "python";
+  return null;
+}
+
 // VANTIO_RUN_RECORD_MAX_CALLS: the most calls one run record lists (VAN-590).
 // Default 100000. ASCII digits, at least 1. Anything else gives the default.
 // Past the limit the record keeps counting calls, bytes and hosts in its
@@ -2251,6 +2283,84 @@ function runLogFile(traceId) {
   return join(primaryHome(), "runs", `${safe}.json`);
 }
 
+// VAN-709: a child process or worker thread of a `vantio run` that loaded a
+// hook (Node or Python) does not own the run record. It writes its calls to a
+// part file next to the record, runs/<trace>.json.child-<pid>[-t<thread>].
+// The name does not end in .json, so no reader lists it. `vantio run` merges
+// the parts into the final record. A part that still says "running", or that
+// cannot be read, means calls may be missing: the record counts it in
+// child_processes_unfinished and reads partial.
+const CHILD_PART_MARK = ".json.child-";
+
+function childPartFile(traceId, pid, threadId) {
+  const base = runLogFile(traceId);
+  return `${base.slice(0, -".json".length)}${CHILD_PART_MARK}${pid}${threadId ? `-t${threadId}` : ""}`;
+}
+
+function mergeChildParts(traceId) {
+  const record = runLogFile(traceId);
+  const dir = dirname(record);
+  const prefix = `${basename(record).slice(0, -".json".length)}${CHILD_PART_MARK}`;
+  const out = { calls: [], unfinished: 0, merged: 0 };
+  let names = [];
+  try { names = readdirSync(dir).filter((name) => name.startsWith(prefix)); } catch { return out; }
+  for (const name of names.sort()) {
+    const path = join(dir, name);
+    const loaded = readJsonObject(path, { nofollow: true });
+    const part = loaded.json;
+    if (loaded.error || !part || part.vantio_child_record !== "1" || part.trace_id !== traceId || !Array.isArray(part.calls)) {
+      out.unfinished += 1;
+      continue;
+    }
+    const pid = Number.isInteger(part.pid) ? part.pid : null;
+    for (const call of part.calls) {
+      if (!call || typeof call !== "object") continue;
+      out.calls.push(Object.assign({}, call, {
+        pid: Number.isInteger(call.pid) ? call.pid : pid,
+        ppid: Number.isInteger(call.ppid) ? call.ppid : (Number.isInteger(part.ppid) ? part.ppid : null),
+        program: cleanToken(call.program, 256) || cleanToken(part.program, 256),
+      }));
+    }
+    if (part.state === "finished" && !(Number.isInteger(part.calls_dropped) && part.calls_dropped > 0)) out.merged += 1;
+    else out.unfinished += 1;
+    try { rmSync(path, { force: true }); } catch { /* left for the next run to ignore */ }
+  }
+  return out;
+}
+
+// Totals the runtime wrote, kept true after child calls were added (VAN-709).
+function addChildCallsToSummary(summary, added) {
+  const counted = countedCalls(added);
+  if (counted.length === 0) return;
+  if (summary.total_bytes !== undefined) {
+    const sizes = counted.map((call) => call.bytes);
+    summary.total_bytes = Number.isInteger(summary.total_bytes) && sizes.every((n) => Number.isInteger(n))
+      ? summary.total_bytes + sizes.reduce((a, n) => a + n, 0)
+      : null;
+  }
+  const failed = (call) => Boolean(call.error) || call.ok === false;
+  if (Number.isInteger(summary.errors)) summary.errors += counted.filter(failed).length;
+  if (Array.isArray(summary.providers)) {
+    summary.providers = [...new Set([...summary.providers, ...counted.map((call) => call.provider).filter(Boolean)])];
+  }
+  if (summary.by_host && typeof summary.by_host === "object") {
+    for (const call of counted) {
+      const row = summary.by_host[call.hostname] || (summary.by_host[call.hostname] = { calls: 0, bytes: 0, errors: 0 });
+      row.calls += 1;
+      row.bytes += Number.isInteger(call.bytes) ? call.bytes : 0;
+      row.errors += failed(call) ? 1 : 0;
+    }
+  }
+  if (summary.by_provider && typeof summary.by_provider === "object") {
+    for (const call of counted) {
+      const key = call.provider || "unknown";
+      const row = summary.by_provider[key] || (summary.by_provider[key] = { calls: 0, bytes: 0 });
+      row.calls += 1;
+      row.bytes += Number.isInteger(call.bytes) ? call.bytes : 0;
+    }
+  }
+}
+
 function wrappedScope(prior, procSampling) {
   const list = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === "string" && v) : []);
   const before = prior && typeof prior === "object" ? prior : {};
@@ -2273,6 +2383,9 @@ function recordWrappedRun(input) {
   }
   const calls = existing && Array.isArray(existing.calls) ? existing.calls.map((call) => ({ ...call })) : [];
   const listedBefore = calls.length;
+  // VAN-709: calls from child processes and worker threads, at the final write.
+  const children = input.running ? null : mergeChildParts(traceId);
+  if (children) for (const call of children.calls) calls.push(call);
   const seenDest = new Set(calls.map((call) => normalizeHost(call.hostname)).filter(Boolean));
   // Sockets that a call above already records by name. The interceptor and
   // the Python SDK list them as remote_addresses (VAN-407).
@@ -2389,6 +2502,14 @@ function recordWrappedRun(input) {
   // Fields schema v3 requires, for a record that no runtime wrote (a program
   // Optics only saw from /proc). A runtime's own values are kept.
   if (log.cli_version === undefined) log.cli_version = CLI_VERSION;
+  if (children) {
+    if (children.calls.length) addChildCallsToSummary(log.summary, children.calls);
+    log.child_processes_unfinished = children.unfinished;
+  }
+  if (!input.running && Number.isInteger(input.samplerIntervalMs)) {
+    log.sampler_interval_ms = input.samplerIntervalMs;
+    log.sampling_gap = samplingGap(log, input);
+  }
   if (log.summary.total_bytes === undefined) {
     // What readers already derive from the calls: a sum, or null when a size is unknown.
     const sizes = countedCalls(calls).map((call) => call.bytes);
@@ -3639,6 +3760,10 @@ module.exports = {
   runStateOf,
   stepFollowExport,
   writeRunFileAtomic,
+  childPartFile,
+  mergeChildParts,
+  procSampleIntervalMs,
+  samplingGap,
   validateWebhookToken,
   watchLiveJournal,
   ZERO_CALL_HINT,

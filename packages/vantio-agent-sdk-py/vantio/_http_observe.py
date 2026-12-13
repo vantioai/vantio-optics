@@ -425,6 +425,10 @@ def _append(rec: dict[str, Any]) -> None:
     _note_live(rec, session["trace_id"] if session is not None else None)
     _terminal.live_line(rec)
     _note_running(rec)
+    try:
+        _note_child_call()
+    except Exception:
+        pass
 
 
 def _clock_local(moment: datetime) -> str:
@@ -3652,6 +3656,88 @@ def _write_run_log(
         _warn_run_write_once(exc)
 
 
+# VAN-709: a child process of a `vantio run` (a subprocess, or a
+# multiprocessing or os.fork child) does not own the run record. Its calls go
+# to a part file next to the record, runs/<trace>.json.child-<pid>, which
+# `vantio run` merges into the final record. The part is written at the first
+# call ("running") and when the child ends ("finished"). The name does not end
+# in .json, so no reader lists it. Same rule as the Node interceptor.
+_child_part_pid: Optional[int] = None
+_child_part_seq = 0
+
+
+def _is_run_child() -> bool:
+    return (
+        _run_owner_pid is not None
+        and _run_owner_pid != os.getpid()
+        and bool(_trace_id)
+        and os.environ.get("VANTIO_RUN_ISSUED_TRACE_ID") == _trace_id
+    )
+
+
+def _write_child_part(finished: bool) -> None:
+    global _child_part_seq
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in _trace_id)[:80]
+    runs = os.path.join(_vantio_home(), "runs")
+    os.makedirs(runs, mode=0o700, exist_ok=True)
+    path = os.path.join(runs, f"{safe}.json.child-{os.getpid()}")
+    with _lock:
+        calls = list(_calls)
+        dropped = int(_overflow["calls"])
+    _annotate_remote_addresses(calls)
+    part = {
+        "vantio_child_record": "1",
+        "trace_id": _trace_id,
+        "state": "finished" if finished else "running",
+        "runtime": "python",
+        "pid": os.getpid(),
+        "ppid": os.getppid(),
+        "program": _program_label(),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "calls_dropped": dropped,
+        "calls": calls,
+    }
+    _child_part_seq += 1
+    tmp = f"{path}.{os.getpid()}.{_child_part_seq}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(part, fh)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _finish_child_part() -> None:
+    if _child_part_pid != os.getpid():
+        return
+    try:
+        _write_child_part(True)
+    except Exception:
+        pass
+
+
+def _note_child_call() -> None:
+    global _child_part_pid
+    if _child_part_pid == os.getpid() or not _is_run_child():
+        return
+    _write_child_part(False)
+    _child_part_pid = os.getpid()
+    # A multiprocessing child ends with os._exit, so atexit does not run in
+    # it. Its finalizers do.
+    mp_util = sys.modules.get("multiprocessing.util")
+    if mp_util is not None:
+        try:
+            mp_util.Finalize(None, _finish_child_part, exitpriority=100)
+        except Exception:
+            pass
+
+
 def _finish_run_log(session: dict[str, Any]) -> None:
     """Stop the running record, then write the final record that replaces it."""
     # Buffered live lines are written first, so the final record has the
@@ -3671,6 +3757,7 @@ def _finish_run_log(session: dict[str, Any]) -> None:
     with _run_write_lock:
         _run_closed = True
         _write_run_log(session["trace_id"], session["calls"], session["started"], overflow=session.get("overflow"))
+        _finish_child_part()
         _run_owner_pid = None
         _run_own_count = 0
         _run_sent.clear()

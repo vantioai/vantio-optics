@@ -48,6 +48,7 @@ const {
   runRecordIntervalMs,
   runRecordMaxCalls,
   writeRunFileAtomic,
+  childPartFile,
 } = require("./optics-features.cjs");
 const { NODE_HOOKS } = require("./optics-origin.cjs");
 
@@ -324,6 +325,7 @@ _calls.push = function vantioRecordCall(...items) {
   }
   const last = items.length ? items[items.length - 1] : null;
   if (last && typeof last === "object" && !last[LIVE_NOTED]) announceLiveDestination(last);
+  try { noteChildCall(); } catch { /* a child part must never affect the agent */ }
   try {
     const host = last && typeof last === "object" ? last.hostname : undefined;
     if (host && !_runHostsSeen.has(host)) {
@@ -2339,6 +2341,31 @@ function liveJournalCounts() {
   }
 }
 
+// One call as the run record lists it. A child part (VAN-709) uses the same shape.
+function recordCallShape(call) {
+  return {
+    hostname:      maskHost(call.hostname),
+    provider:      call.provider || guessProvider(call.hostname),
+    method:        call.method || null,
+    // Masked again here: every path in the record passes this rule (VAN-592).
+    path:          maskPath(call.path) || null,
+    scheme:        call.scheme || null,
+    request_bytes: call.request_bytes != null ? call.request_bytes : null,
+    bytes:         call.bytes || 0,
+    status:        call.status != null ? call.status : null,
+    ok:            call.ok != null ? call.ok : null,
+    content_type:  call.content_type || null,
+    duration_ms:   call.duration_ms != null ? call.duration_ms : null,
+    action:        call.action,
+    ts:            call.ts || null,
+    mediation:     call.mediation || null,
+    redactions:    call.redactions || 0,
+    error:         maskText(call.error) || null,
+    error_class:   maskText(call.error_class) || null,
+    ...(remoteAddressesFor(call.hostname) ? { remote_addresses: remoteAddressesFor(call.hostname) } : {}),
+  };
+}
+
 function writeRunLogFile(running) {
   // Only the owner of the run writes its record, running or final.
   if (!ownsRunRecord) return;
@@ -2416,27 +2443,7 @@ function writeRunLogFile(running) {
       // and live.jsonl lines not written (full queue, lock busy at exit,
       // write error). 0 when none.
       ...liveJournalCounts(),
-      calls: _calls.map((call) => ({
-        hostname:      maskHost(call.hostname),
-        provider:      call.provider || guessProvider(call.hostname),
-        method:        call.method || null,
-        // Masked again here: every path in the record passes this rule (VAN-592).
-        path:          maskPath(call.path) || null,
-        scheme:        call.scheme || null,
-        request_bytes: call.request_bytes != null ? call.request_bytes : null,
-        bytes:         call.bytes || 0,
-        status:        call.status != null ? call.status : null,
-        ok:            call.ok != null ? call.ok : null,
-        content_type:  call.content_type || null,
-        duration_ms:   call.duration_ms != null ? call.duration_ms : null,
-        action:        call.action,
-        ts:            call.ts || null,
-        mediation:     call.mediation || null,
-        redactions:    call.redactions || 0,
-        error:         maskText(call.error) || null,
-        error_class:   maskText(call.error_class) || null,
-        ...(remoteAddressesFor(call.hostname) ? { remote_addresses: remoteAddressesFor(call.hostname) } : {}),
-      })),
+      calls: _calls.map(recordCallShape),
       summary: {
         total_calls:   totalCalls,
         total_bytes:   totalBytes,
@@ -2494,6 +2501,47 @@ const ownsRunRecord = (() => {
   return true;
 })();
 
+// VAN-709: a child process or worker thread of a `vantio run` does not own
+// the run record. Its calls go to a part file next to the record, which
+// `vantio run` merges into the final record. The part is written at the
+// first call (state "running") and again when this process or thread exits
+// (state "finished"). A part that still says running when `vantio run` writes
+// the final record means calls may be missing: the record then reads partial.
+const IN_VANTIO_RUN = Boolean(process.env.VANTIO_RUN_ISSUED_TRACE_ID) && process.env.VANTIO_RUN_ISSUED_TRACE_ID === RUN_TRACE_ID;
+const CHILD_THREAD_ID = (() => {
+  try {
+    const threads = require("node:worker_threads");
+    return threads.isMainThread ? 0 : threads.threadId;
+  } catch {
+    return 0;
+  }
+})();
+let childPartWritten = false;
+
+function writeChildPart(finished) {
+  const part = {
+    vantio_child_record: "1",
+    trace_id: RUN_TRACE_ID,
+    state: finished ? "finished" : "running",
+    runtime: "node",
+    pid: process.pid,
+    ppid: typeof process.ppid === "number" ? process.ppid : null,
+    thread_id: CHILD_THREAD_ID || null,
+    program: programLabelFromArgv(process.argv),
+    started_at: new Date(_startMs).toISOString(),
+    generated_at: new Date().toISOString(),
+    calls_dropped: _overflow.calls,
+    calls: _calls.map(recordCallShape),
+  };
+  writeRunFileAtomic(childPartFile(RUN_TRACE_ID, process.pid, CHILD_THREAD_ID), part);
+  childPartWritten = true;
+}
+
+function noteChildCall() {
+  if (ownsRunRecord || !IN_VANTIO_RUN || childPartWritten) return;
+  writeChildPart(false);
+}
+
 let runFlushTimer = null;
 function noteRunRecordChange() {
   if (!ownsRunRecord || RUN_INTERVAL_MS <= 0) return;
@@ -2541,6 +2589,10 @@ process.on("exit", () => {
   try { flushLiveAtExit(); } catch { /* counted inside; never stops the exit */ }
   // The final record replaces the running one. It has no run_state.
   writeRunLogFile(false);
+  // A child of the run writes its finished part instead (VAN-709).
+  if (!ownsRunRecord && childPartWritten) {
+    try { writeChildPart(true); } catch { /* never stops the exit */ }
+  }
 
   if (_calls.length === 0) {
     if (summaryRequested) {

@@ -73,6 +73,9 @@
     "socket_observation": { "type": "string", "description": "`vantio run` only." },
     "exit_code": { "type": ["integer", "null"], "description": "`vantio run` only, final record." },
     "exit_signal": { "type": ["string", "null"], "description": "`vantio run` only, final record." },
+    "child_processes_unfinished": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-709). `vantio run`, final record. Child processes or worker threads of the run whose calls may not all be in `calls` (still running, or their part could not be read). Above 0 reads partial." },
+    "sampler_interval_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Minor 1 (VAN-709). `vantio run`, final record. The /proc sample interval in ms." },
+    "sampling_gap": { "type": ["string", "null"], "description": "Minor 1 (VAN-709). `vantio run`, final record. native_child or hook_not_confirmed when the sample interval was above 20 ms and /proc was the only source for some process; the record then reads partial (sampling interval <n>ms). Null otherwise." },
     "final_flush": { "type": "boolean", "description": "Minor 1. true only in a final record a runtime hook finished writing at exit. A running record never has it. A reader may read a run ended by a signal other than SIGKILL as complete only when it is true." },
     "origin": { "type": "string", "description": "Minor 1 (VAN-600). Writers write real or demo. real: an Optics hook or `vantio run` wrote the record. demo: `vantio demo` wrote it. A record without origin, or with any other value, is read as unknown origin: it is never counted as real traffic and its completeness is unknown." },
     "scope": {
