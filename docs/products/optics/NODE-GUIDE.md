@@ -1,6 +1,6 @@
 # Node guide
 
-This page is `@vantio/cli@0.3.27`. The CLI in this source tree is that frozen version.
+This page is `@vantio/cli@0.3.27`. The CLI in this source tree is the unpublished 0.4.0 candidate.
 
 ## Attach
 

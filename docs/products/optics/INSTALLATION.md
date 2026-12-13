@@ -8,7 +8,7 @@ Free Optics needs no account and no API key. The CLI does not read a saved key f
 | --- | --- |
 | Package | `@vantio/cli` |
 | Public version | `0.3.27` (npm latest on 2026-11-19) |
-| Source in this commit | `0.3.27`, the same bytes as the npm package |
+| Source in this commit | `0.4.0`, a release candidate that is not published. Install the published `0.3.27`. |
 | Command | `vantio` |
 | Engine | Node.js `>=18.3.0` |
 | License | MIT |

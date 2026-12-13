@@ -78,7 +78,7 @@ Not released. Merging does not publish.
 - The operator file (`VANTIO_MCP_POLICY`) keeps only its `approved` pins, which feed rug-pull findings. Allow/deny rules in it (`default`, `tools`, `class_defaults`, `argument_rules`, `server_requests`) are ignored, with one stderr note. Rule-based control is Phantom Engine (Roadmap).
 - The unused `blocked_hosts` list and the byte-based cost estimate were removed. The run summary and `vantio prove` show the cost as unknown.
 - An MCP server with no entry in the operator file gets the same injection and naming scan as a listed one (VAN-599). It was recorded as `server_unlisted` and not scanned. Its records now carry `"server_unlisted": true`; findings only, no frame changes. Rug-pull findings still need `approved` pins.
-### `@vantio/cli` source after 0.3.27 (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
+### `@vantio/cli` 0.4.0 candidate (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
 
 Not on npm. For the next minor release. VAN-588, approved by Zach on 2026-12-09 (VAN-599 item 14): one breaking change, with no period that prints both key sets.
 
@@ -121,7 +121,7 @@ Output streams:
 | --- | --- | --- |
 | `vantio run --json <program>` | The program's stdout and the JSON shared stdout | stdout is the JSON only. The program's stdout goes to stderr |
 | `vantio export --jsonl=-` / `--syslog=-` | `Exported N event(s) …` printed on stdout after the events | That line goes to stderr |
-### `@vantio/cli` source after 0.3.27 (unreleased)
+### `@vantio/cli` 0.4.0 candidate (unreleased)
 
 Not on npm. VAN-588:
 
