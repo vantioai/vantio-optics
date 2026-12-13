@@ -142,6 +142,10 @@ _generation = 0
 _written_generation = -1
 _started_ms = 0.0
 _trace_id = ""
+# VAN-594: W3C ids of the run for OTLP export, set when a run starts. The same
+# rule as the Node interceptor: a valid TRACEPARENT in the environment gives
+# the trace id and parent span id, an invalid one is ignored.
+_run_otel: dict[str, Any] = {}
 # Host lists stay empty. Optics does not load a cloud policy.
 _policy: dict[str, Any] = {
     "allowed_hosts": [],
@@ -363,6 +367,54 @@ def _run_record_max_calls(value: Optional[str] = None) -> int:
         return _RUN_MAX_CALLS_DEFAULT
     number = int(raw)
     return number if number >= 1 else _RUN_MAX_CALLS_DEFAULT
+
+
+_TRACEPARENT_RE = re.compile(r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-.*)?$", re.DOTALL)
+_TRACE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_SPAN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+
+
+def _is_trace_id(value: object) -> bool:
+    return isinstance(value, str) and bool(_TRACE_ID_RE.fullmatch(value)) and value.strip("0") != ""
+
+
+def _is_span_id(value: object) -> bool:
+    return isinstance(value, str) and bool(_SPAN_ID_RE.fullmatch(value)) and value.strip("0") != ""
+
+
+def _random_hex(nbytes: int) -> str:
+    while True:
+        value = os.urandom(nbytes).hex()
+        if value.strip("0"):
+            return value
+
+
+def _parse_traceparent(value: object) -> Optional[dict[str, str]]:
+    """Trace and span id of a valid W3C traceparent, otherwise None.
+
+    Version ff is invalid. Version 00 has exactly four fields; a later version
+    may add fields after the flags. Only the two ids are kept.
+    """
+    if not isinstance(value, str) or len(value) > 512:
+        return None
+    match = _TRACEPARENT_RE.fullmatch(value.strip())
+    if not match:
+        return None
+    version, trace_id, span_id, _flags, rest = match.groups()
+    if version == "ff" or (version == "00" and rest):
+        return None
+    if not _is_trace_id(trace_id) or not _is_span_id(span_id):
+        return None
+    return {"trace_id": trace_id, "span_id": span_id}
+
+
+def _new_run_otel(traceparent: object) -> dict[str, Any]:
+    parent = _parse_traceparent(traceparent)
+    return {
+        "trace_id": parent["trace_id"] if parent else _random_hex(16),
+        "span_id": _random_hex(8),
+        "parent_span_id": parent["span_id"] if parent else None,
+    }
 
 
 def _append(rec: dict[str, Any]) -> None:
@@ -1307,6 +1359,8 @@ def _record(
     for key in ("error", "error_class"):
         if key in rec:
             rec[key] = mask_text(rec[key])
+    # VAN-594: each call is one span, a child of the run's root span.
+    rec["span_id"] = _random_hex(8)
     optics = "SUCCESS"
     application = _application_status(rec.get("status"))
     rec["opticsStatus"] = optics
@@ -3202,6 +3256,8 @@ def _write_run_log(running: bool = False) -> None:
                 "providerResponse": "Provider response",
             },
             "trace_id": _trace_id,
+            # VAN-594: the run's W3C trace and root span, as the Node writer writes them.
+            **({"otel": dict(_run_otel)} if _run_otel else {}),
             # VAN-600: say what the record is. The Node writer writes the same keys.
             "origin": "real",
             "scope": {"runtimes": ["python"], "hooks": list(_PY_HOOKS), "proc_sampling": False},
@@ -3295,7 +3351,7 @@ def _reset_overflow() -> None:
 
 
 def install(trace_id: str) -> None:
-    global _depth, _started_ms, _trace_id
+    global _depth, _started_ms, _trace_id, _run_otel
     with _lock:
         _depth += 1
         if _depth == 1:
@@ -3303,6 +3359,7 @@ def install(trace_id: str) -> None:
             _reset_overflow()
             _started_ms = time.time()
             _trace_id = trace_id
+            _run_otel = _new_run_otel(os.environ.get("TRACEPARENT"))
             _load_policy()
             urllib.request.urlopen = _observe_urlopen  # type: ignore[assignment]
             _install_opener()

@@ -68,6 +68,10 @@ As of 2026-11-19 the two versions below are also on the registries. The notes un
 - New attributes: `server.port`, `gen_ai.operation.name`, `gen_ai.request.model` (only when the URL path names the model), `error.type`. The scope has a version, `schemaUrl` `https://opentelemetry.io/schemas/1.45.0`, and `vantio.semconv.*` attributes. The GenAI and MCP conventions are in Development status upstream.
 - The new-destination log record points at the span of the call it is about.
 - gRPC export now encodes `parentSpanId`, the scope version and attributes, `schemaUrl`, and boolean attributes such as `vantio.no_host`.
+- The root span carries `vantio.verified` `false` and `vantio.verification` `unsigned`, like every exported call span and log record (VAN-598).
+- The Python writer (`packages/vantio-agent-sdk-py`) writes `otel` and a call `span_id` by the Node rule: a valid `TRACEPARENT` is reused, an invalid one is ignored. It does not read a call's `traceparent` header.
+- `vantio run` gives a call seen only from `/proc` a `span_id` under the run's `otel`, and writes `otel` when no runtime hook did.
+- Run record schema v3 minor 2 lists `otel`, call `span_id` and call `otel_parent` (optional).
 
 ### Unreleased: reports never read complete when Optics could not see the whole run (VAN-611, source only)
 

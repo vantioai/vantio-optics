@@ -4,10 +4,10 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import http from "node:http";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -470,3 +470,233 @@ test("gRPC encoding carries the parent span id, the schema URL, and bool attribu
   assert.ok(encoded.includes(Buffer.from("vantio.no_host")), "bool attribute is encoded");
   assert.ok(encoded.includes(Buffer.from("gen_ai.provider.name")));
 });
+
+// Follow-ups from the full product test of the trust-release candidate with
+// this PR: root spans were not marked, Python ignored TRACEPARENT and wrote
+// no W3C ids, and calls seen only from /proc had no span id of their own.
+const FEATURES_PATH = join(__dirname, "..", "bin", "optics-features.cjs");
+const PY_SDK_DIR = join(__dirname, "..", "..", "vantio-agent-sdk-py");
+const HAS_PYTHON = existsSync(join(PY_SDK_DIR, "vantio", "__init__.py"))
+  && spawnSync("python3", ["--version"], { encoding: "utf8" }).status === 0;
+
+const PY_AGENT = `import os, sys, urllib.request
+base = sys.argv[1]
+for path in ("/v1/chat/completions", "/v1/embeddings"):
+    req = urllib.request.Request(base + path + "?key=" + os.environ["SECRET_TEXT"], data=os.environ["PROMPT_TEXT"].encode(), method="POST", headers={"authorization": "Bearer " + os.environ["SECRET_TEXT"]})
+    urllib.request.urlopen(req, timeout=5).read()
+`;
+
+function onlyRunFile(home) {
+  const dir = join(home, ".vantio", "runs");
+  const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
+  assert.equal(files.length, 1, files.join(","));
+  return JSON.parse(readFileSync(join(dir, files[0]), "utf8"));
+}
+
+async function recordPythonRun(home, env) {
+  const llm = await listen((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content: COMPLETION } }] }));
+    });
+  });
+  try {
+    const agent = join(home, "agent.py");
+    writeFileSync(agent, PY_AGENT);
+    const out = await spawnCollect([CLI, "run", "python3", agent, `http://127.0.0.1:${llm.address().port}`], {
+      HOME: home,
+      PYTHONPATH: PY_SDK_DIR,
+      VANTIO_EXTRA_LLM_HOSTS: "127.0.0.1",
+      PROMPT_TEXT: PROMPT,
+      SECRET_TEXT: SECRET,
+      ...env,
+    }, 60000);
+    assert.equal(out.code, 0, out.stderr);
+  } finally {
+    await close(llm);
+  }
+  return onlyRunFile(home);
+}
+
+// What `vantio run` writes for a program it saw only from /proc. The writer
+// runs in a child so it reads this test's HOME and TRACEPARENT.
+async function recordProcRun(home, env, existing) {
+  const runs = join(home, ".vantio", "runs");
+  mkdirSync(runs, { recursive: true });
+  if (existing) writeFileSync(join(runs, "van594proc.json"), JSON.stringify(existing));
+  const script = `
+const { recordWrappedRun } = require(${JSON.stringify(FEATURES_PATH)});
+recordWrappedRun({
+  traceId: "van594proc", program: "agent", pid: 900, ppid: 1, startedAt: "2026-12-08T10:00:00.000Z",
+  processes: [{ pid: 901, ppid: 900, program: "curl" }],
+  connections: [{ destination: "api.openai.com", port: 443, pid: 901, ppid: 900, program: "curl" },
+                { destination: "api.anthropic.com", port: 443, pid: 901, ppid: 900, program: "curl" }],
+  exitCode: 0,
+});
+`;
+  const out = await spawnCollect(["-e", script], { HOME: home, ...env });
+  assert.equal(out.code, 0, out.stderr);
+  return JSON.parse(readFileSync(join(runs, "van594proc.json"), "utf8"));
+}
+
+describe("VAN-594 follow-ups against the local collector", { timeout: 180000 }, () => {
+  test("the root span carries vantio.verified=false and vantio.verification, as call spans and logs do", async () => {
+    const home = mkdtempSync(join(tmpdir(), "vantio-van594-rootv-"));
+    const runs = join(home, ".vantio", "runs");
+    mkdirSync(runs, { recursive: true });
+    try {
+      writeFileSync(join(runs, "rootv.json"), JSON.stringify({
+        vantio_run_log: "1",
+        origin: "real",
+        trace_id: "van594rootv",
+        otel: { trace_id: "11111111111111111111111111111111", span_id: "2222222222222222", parent_span_id: null },
+        program: "agent.js",
+        started_at: "2026-12-08T10:00:00.000Z",
+        generated_at: "2026-12-08T10:00:05.000Z",
+        calls: [
+          { hostname: "api.openai.com", provider: "openai", method: "POST", path: "/v1/chat/completions", status: 200, ts: "2026-12-08T10:00:01.000Z", span_id: "3333333333333333" },
+          // A forged signature and verified flag change nothing on the root.
+          { hostname: "api.openai.com", provider: "openai", method: "POST", path: "/v1/chat/completions", status: 200, ts: "2026-12-08T10:00:02.000Z", span_id: "4444444444444444", signature: "Zm9yZ2Vk", verified: true },
+        ],
+      }));
+      const { spans, logs, raw } = await exportTo(home);
+      const roots = spans.filter((s) => s.kind === 1);
+      assert.equal(roots.length, 1);
+      assert.equal(attr(roots[0].attributes, "vantio.verified"), false);
+      assert.equal(attr(roots[0].attributes, "vantio.verification"), "unsigned");
+      for (const span of spans) {
+        assert.equal(attr(span.attributes, "vantio.verified"), false, span.name);
+        assert.match(attr(span.attributes, "vantio.verification"), /^(unsigned|unverifiable)$/, span.name);
+      }
+      for (const record of logs) assert.equal(attr(record.attributes, "vantio.verified"), false);
+      assert.doesNotMatch(raw, /"key":"vantio\.verified","value":\{"boolValue":true\}/);
+      assert.ok(!raw.includes("Zm9yZ2Vk"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("Python: a valid TRACEPARENT is reused and every call gets a W3C span id under the run's root", { skip: !HAS_PYTHON && "python3 or the SDK tree is missing" }, async () => {
+    const home = mkdtempSync(join(tmpdir(), "vantio-van594-py-"));
+    try {
+      const log = await recordPythonRun(home, { TRACEPARENT: `00-${APP_TRACE}-${APP_PARENT}-01` });
+      assert.equal(log.runtime, "python");
+      assert.equal(log.otel.trace_id, APP_TRACE);
+      assert.equal(log.otel.parent_span_id, APP_PARENT);
+      assert.match(log.otel.span_id, HEX16);
+      const pyCalls = log.calls.filter((c) => c.hostname === "127.0.0.1");
+      assert.equal(pyCalls.length, 2);
+      for (const call of pyCalls) assert.match(call.span_id, HEX16);
+      assert.notEqual(pyCalls[0].span_id, pyCalls[1].span_id);
+
+      const { spans, raw } = await exportTo(home);
+      assertValidIds(spans);
+      const root = spans.find((s) => s.kind === 1);
+      assert.equal(root.traceId, APP_TRACE, "the Python run joins the app's trace");
+      assert.equal(root.parentSpanId, APP_PARENT);
+      assert.equal(root.spanId, log.otel.span_id);
+      const calls = spans.filter((s) => s.kind === 3 && attr(s.attributes, "server.address") === "127.0.0.1");
+      assert.equal(calls.length, 2);
+      for (const span of calls) {
+        assert.equal(span.traceId, APP_TRACE);
+        assert.equal(span.parentSpanId, root.spanId);
+      }
+      assert.deepEqual(calls.map((s) => s.spanId).sort(), pyCalls.map((c) => c.span_id).sort());
+      for (const needle of [PROMPT, COMPLETION, SECRET, "Bearer", "?key="]) {
+        assert.ok(!raw.includes(needle), `${needle} reached the export`);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("Python: an invalid TRACEPARENT is ignored, the run gets a random trace and no parent", { skip: !HAS_PYTHON && "python3 or the SDK tree is missing" }, async () => {
+    const home = mkdtempSync(join(tmpdir(), "vantio-van594-pybad-"));
+    try {
+      const log = await recordPythonRun(home, { TRACEPARENT: `00-${"0".repeat(32)}-${APP_PARENT}-01` });
+      assert.match(log.otel.trace_id, HEX32);
+      assert.notEqual(log.otel.trace_id, "0".repeat(32));
+      assert.equal(log.otel.parent_span_id, null);
+      const { spans } = await exportTo(home);
+      assertValidIds(spans);
+      const root = spans.find((s) => s.kind === 1);
+      assert.equal(root.traceId, log.otel.trace_id);
+      assert.equal(root.parentSpanId, undefined);
+      assert.ok(!spans.some((s) => s.parentSpanId === APP_PARENT), "nothing is parented on the invalid traceparent");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("/proc-only rows get a span id under the run's trace, and a valid TRACEPARENT is reused", async () => {
+    const home = mkdtempSync(join(tmpdir(), "vantio-van594-proc-"));
+    try {
+      const log = await recordProcRun(home, { TRACEPARENT: `00-${APP_TRACE}-${APP_PARENT}-01` });
+      assert.equal(log.otel.trace_id, APP_TRACE);
+      assert.equal(log.otel.parent_span_id, APP_PARENT);
+      assert.match(log.otel.span_id, HEX16);
+      const procCalls = log.calls.filter((c) => c.mediation === "proc_socket");
+      assert.equal(procCalls.length, 2);
+      for (const call of procCalls) assert.match(call.span_id, HEX16);
+      assert.notEqual(procCalls[0].span_id, procCalls[1].span_id);
+      assert.equal(rr().validateRunRecord(log), null);
+
+      const { spans } = await exportTo(home);
+      assertValidIds(spans);
+      const root = spans.find((s) => s.kind === 1);
+      assert.equal(root.traceId, APP_TRACE);
+      assert.equal(root.parentSpanId, APP_PARENT);
+      assert.equal(root.spanId, log.otel.span_id);
+      const calls = spans.filter((s) => s.kind === 3);
+      assert.equal(calls.length, 2);
+      for (const span of calls) {
+        assert.equal(span.traceId, APP_TRACE);
+        assert.equal(span.parentSpanId, root.spanId);
+      }
+      assert.deepEqual(calls.map((s) => s.spanId).sort(), procCalls.map((c) => c.span_id).sort());
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("/proc-only rows: an invalid TRACEPARENT is ignored, and a record a runtime wrote keeps its own run ids", async () => {
+    const bad = mkdtempSync(join(tmpdir(), "vantio-van594-procbad-"));
+    const kept = mkdtempSync(join(tmpdir(), "vantio-van594-prockeep-"));
+    try {
+      const log = await recordProcRun(bad, { TRACEPARENT: "garbage" });
+      assert.match(log.otel.trace_id, HEX32);
+      assert.equal(log.otel.parent_span_id, null);
+      for (const call of log.calls) assert.match(call.span_id, HEX16);
+
+      const runtimeOtel = { trace_id: "99999999999999999999999999999999", span_id: "8888888888888888", parent_span_id: null };
+      const merged = await recordProcRun(kept, { TRACEPARENT: `00-${APP_TRACE}-${APP_PARENT}-01` }, {
+        vantio_run_log: "1",
+        schema_version: 3,
+        origin: "real",
+        trace_id: "van594proc",
+        otel: runtimeOtel,
+        program: "agent.py",
+        started_at: "2026-12-08T10:00:00.000Z",
+        generated_at: "2026-12-08T10:00:01.000Z",
+        calls: [{ hostname: "api.openai.com", provider: "openai", action: "OBSERVED", mediation: "python_urllib", ts: "2026-12-08T10:00:00.500Z", span_id: "7777777777777777" }],
+        summary: { total_calls: 1, total_bytes: 0, calls_without_host: 0, hosts: ["api.openai.com"] },
+      });
+      assert.deepEqual(merged.otel, runtimeOtel, "the runtime's run ids win over the wrapper's TRACEPARENT");
+      const proc = merged.calls.filter((c) => c.mediation === "proc_socket");
+      assert.equal(proc.length, 1, "api.openai.com was already recorded by the runtime");
+      assert.match(proc[0].span_id, HEX16);
+      assert.equal(merged.calls[0].span_id, "7777777777777777");
+      const { spans } = await exportTo(kept);
+      assert.ok(spans.every((s) => s.traceId === runtimeOtel.trace_id));
+      assert.ok(spans.filter((s) => s.kind === 3).every((s) => s.parentSpanId === runtimeOtel.span_id));
+    } finally {
+      rmSync(bad, { recursive: true, force: true });
+      rmSync(kept, { recursive: true, force: true });
+    }
+  });
+});
+
+function rr() {
+  return require("../bin/run-record.cjs");
+}

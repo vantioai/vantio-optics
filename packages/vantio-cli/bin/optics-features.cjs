@@ -31,7 +31,7 @@ const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, parseA
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
 const { discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
-const { isSpanId, isTraceId } = require("./optics-trace-context.cjs");
+const { isSpanId, isTraceId, parseTraceparent, randomSpanId, randomTraceId } = require("./optics-trace-context.cjs");
 const semconv = require("./optics-otel-semconv.cjs");
 const { maskLiveEvent, maskMcpRecord, maskRunLog, maskStoredPath, maskText } = require("./optics-mask.cjs");
 const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
@@ -1573,6 +1573,10 @@ function runRootSpans(observations) {
         ["vantio.program", row.program],
         ["vantio.trace_id", row.trace_id],
         ["process.pid", row.pid],
+        // The export writes the root span itself. It carries no signature,
+        // so it is unverified like every other exported span (VAN-598).
+        ["vantio.verified", false],
+        ["vantio.verification", exportVerification(null).verification],
       ]),
       status: { code: 0 },
     };
@@ -2366,6 +2370,20 @@ function wrappedScope(prior, procSampling) {
   };
 }
 
+// VAN-594: the run's W3C ids in a record `vantio run` writes. A record a
+// runtime hook already wrote keeps its own ids. Otherwise a valid TRACEPARENT
+// is reused and an invalid one is ignored, as in the Node and Python writers.
+function wrappedRunOtel(existing, env) {
+  const prior = existing && existing.otel && typeof existing.otel === "object" ? existing.otel : null;
+  if (prior && isTraceId(prior.trace_id) && isSpanId(prior.span_id)) return prior;
+  const parent = parseTraceparent(env && env.TRACEPARENT);
+  return {
+    trace_id: parent ? parent.trace_id : randomTraceId(),
+    span_id: randomSpanId(),
+    parent_span_id: parent ? parent.span_id : null,
+  };
+}
+
 function recordWrappedRun(input) {
   const traceId = input.traceId;
   const path = runLogFile(traceId);
@@ -2411,6 +2429,11 @@ function recordWrappedRun(input) {
       ppid: Number.isInteger(conn.ppid) ? conn.ppid : null,
       program: cleanToken(conn.program, 256),
     });
+  }
+  // VAN-594: a call seen only from /proc gets its own span id, a child of the
+  // run's root span. A row that already has one keeps it across writes.
+  for (const call of calls) {
+    if (call.mediation === "proc_socket" && !isSpanId(call.span_id)) call.span_id = randomSpanId();
   }
   const processes = [];
   const seenPid = new Set();
@@ -2479,6 +2502,7 @@ function recordWrappedRun(input) {
     origin: (existing && existing.origin) || "real",
     scope: wrappedScope(existing && existing.scope, input.procSampling),
     truncated: existing && typeof existing.truncated === "boolean" ? existing.truncated : false,
+    otel: wrappedRunOtel(existing, input.env || process.env),
   });
   // Fields schema v3 requires, for a record that no runtime wrote (a program
   // Optics only saw from /proc). A runtime's own values are kept.
