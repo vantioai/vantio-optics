@@ -1,12 +1,12 @@
-# Observe only
+# Observe only — no enforce
 
-**Vantio Optics** records LLM egress metadata and keeps that record on the machine.
+**Vantio Optics** (Free) is the **Observe** plane. It sees LLM egress metadata; it never says **no** on its own.
 
-This doc is the fence: what Optics records, and what this repository does not ship. Phantom Engine is in development.
+This doc is the Free-tier fence: what Optics does, what it explicitly does not do, and where Phantom Engine and Enterprise sit.
 
 ---
 
-## What Optics does
+## What Optics does (Free)
 
 | Capability | Optics |
 |------------|:------:|
@@ -22,29 +22,46 @@ This doc is the fence: what Optics records, and what this repository does not sh
 **Privacy posture:**
 
 - Does **not** capture prompts or completions by default
-- Records the call and leaves the call as the program sent it
-- Free-tier events are labelled **`OBSERVED`**
+- Does **not** block, redact, or enforce policy alone
+- Free-tier events are labelled **`OBSERVED`** — not `ALLOWED`, `BLOCKED`, or `REDACTED`
 - CLI display separates **Optics status** from **Application outcome**. A provider HTTP code is the application outcome. See [Optics to OpenTelemetry](./optics-otel-mapping.md).
 
 ---
 
-## Phantom Engine
+## What Optics does not do (Roadmap)
 
-Phantom Engine is in development. This repository does not document its setup.
+Optics does not change or block behavior. The items below are out of scope for Optics. They are Roadmap items for Phantom Engine, which is not available to customers today.
 
-Paths this repository does not record:
-
-| Out of scope for this repository | Note |
-|----------------------------------|------|
-| TLS observe on enrolled Linux systems | Phantom Engine is in development. |
-| A process seen on the machine with no app record | Phantom Engine is in development. |
-| Fork inheritance on enrolled Linux systems | Phantom Engine is in development. |
-| CIDR / enrolled-cgroup egress policy | Phantom Engine is in development. |
-| Append-oriented audit ledger | Not in this repository. |
+| Out of scope for Optics | Roadmap product |
+|-------------------------|-----------------|
+| Block by hostname | Phantom Engine (Roadmap) |
+| PII redaction | Phantom Engine (Roadmap) |
+| Spend / size caps | Phantom Engine (Roadmap) |
+| Dry-run, then enforce | Phantom Engine (Roadmap) |
+| Policy-as-code publish / rollout | Phantom Engine (Roadmap) |
+| Blocking CI gates | Phantom Engine (Roadmap) |
 
 ---
 
-## Honest gap
+## What Optics does not cover (Roadmap)
+
+The items below are out of scope for Optics. The products named are Roadmap and are not available to customers today.
+
+| Out of scope for Optics alone | Roadmap product |
+|-------------------------------|---------|
+| TLS observe on enrolled Linux systems | **Vantio Phantom Engine** |
+| Rogue Reconciliation (seen on the Linux system, no app record) | Phantom Engine |
+| Fork inheritance on enrolled Linux systems | Phantom Engine |
+| CIDR / enrolled-cgroup egress policy | Phantom Engine |
+| Append-oriented audit ledger (Enterprise) | Vantio Enterprise |
+
+**Fence:** Phantom Engine is Roadmap. It is designed for Linux systems you enroll and would not cover AI that never runs on that system.
+
+Enterprise (Roadmap) workflow: **Rogue Reconciliation**, to correlate app and Linux system evidence when they diverge.
+
+---
+
+## Honest gap (by design)
 
 Optics intercepts via Node `fetch`, `undici.fetch`, `undici.request`, `undici.stream` / `pipeline` / `dispatch` / `connect` / `upgrade`, and `http`/`https` (`vantio run`) or Python `shield()` (urllib; requests/httpx/aiohttp when installed). Those paths **can be skipped**:
 
@@ -53,22 +70,27 @@ Optics intercepts via Node `fetch`, `undici.fetch`, `undici.request`, `undici.st
 - Runtimes without instrumentation
 - Browser paths
 
-**This is not a bug.** Paths outside the wrap are absent from the record.
+**This is not a bug.** Ungoverned paths stay silent:
 
-Use `vantio discover --local` to inspect what Optics actually saw.
+```
+Vantio Optics (see)  →  Vantio Phantom Engine (rules you set + machines you own)
+```
+
+Use `vantio discover --local` to inspect what Optics actually saw. The gap between that and full org coverage is named, not hidden.
 
 ---
 
 ## Quick reference
 
 ```bash
-# Optics — local record, no key required
+# Optics — observe only, no key required
 vantio run node agent.js
 vantio prove
 vantio discover --local
-```
 
-Phantom Engine is in development.
+# Phantom Engine — Linux system install (not in this repo)
+# See vantio-phantom-engine
+```
 
 ---
 

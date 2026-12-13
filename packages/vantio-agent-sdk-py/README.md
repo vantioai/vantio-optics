@@ -1,16 +1,16 @@
 # vantio-agent-sdk · Vantio Optics (Python)
 
-This package is **Vantio Optics** for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free.
+**Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics does not block, redact, or cap spend on its own.
 
-Phantom Engine is in development.
+Optics helps you see supported calls. Phantom Engine is in development (Roadmap). Enterprise is Roadmap.
 
-> **Optics** (Free, available now) · **Phantom Engine** (Roadmap) · **Enterprise** (Roadmap)
+> **Optics** (Free) · **Phantom Engine** (in development, Roadmap) · **Enterprise** (Roadmap)
 
 ```bash
 pip install 'vantio-agent-sdk==3.1.2'
 ```
 
-3.1.2 is the PyPI latest release, checked 2026-12-13. This directory's `pyproject.toml` is 3.1.3, which is not published.
+3.1.2 is the PyPI release checked on 2026-11-19. This directory's `pyproject.toml` is 3.1.3.
 
 Prefixing `vantio run python` without this SDK does not intercept. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
@@ -38,7 +38,7 @@ Each recorded call keeps two machine fields and three customer lines:
 
 `APPLICATION_ERROR` stays the machine category for an unsuccessful provider response. The customer line is the observed outcome for that status, not a generic error label. The run log names the headings in `status_labels` and sets `schema_status` to `unstable-pre-1.0`. Mixed machine outcomes in one run are `PARTIAL`. The summary line for that run is `Partial`.
 
-When the hostname is in the supported provider catalog, the record names that provider and the destination, and transport lines say Provider. Any other host, including an extra host, is an upstream service: the response heading is Upstream response, and transport lines say Upstream service (for example `Upstream service could not be resolved`, `Connection to upstream service failed`, `Secure connection to upstream service failed`, `Upstream request timed out`). HTTP status lines still name the observed result, such as `Provider authentication failed` for HTTP 401. The record leaves the provider result as the program received it.
+When the hostname is in the supported provider catalog, the record names that provider and the destination, and transport lines say Provider. Any other host, including an extra host, is an upstream service: the response heading is Upstream response, and transport lines say Upstream service (for example `Upstream service could not be resolved`, `Connection to upstream service failed`, `Secure connection to upstream service failed`, `Upstream request timed out`). HTTP status lines still name the observed result, such as `Provider authentication failed` for HTTP 401. Optics does not block, reject, or enforce the provider result.
 
 `http.client` and `pycurl` still do not store an HTTP status on the success path. That outcome stays `UNAVAILABLE`, with the line `Provider outcome unavailable` and the response `No HTTP response`.
 
@@ -48,7 +48,7 @@ Telemetry is unchanged: it stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEME
 
 ## 3.0.15 — telemetry wording
 
-Anonymous usage telemetry stays off unless you set `VANTIO_TELEMETRY=1`. The wire payload is unchanged from 3.0.14. Free Optics still needs no account and no API key.
+Anonymous usage telemetry stays off unless you set `VANTIO_TELEMETRY=1`. The wire payload, including the `hosts` field, is unchanged from 3.0.14. Free Optics still needs no account and no API key.
 
 ## 3.0.14 — packaging metadata only
 
@@ -106,71 +106,39 @@ get_current_trace_id()  # None — outside shield() frame
 
 ---
 
-## fetch_policy() — policy retrieval
+## fetch_policy() and redact_pii(): placeholders, no policy and no redaction
 
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
+These two functions stay importable so existing code keeps working. In this package they do nothing to your traffic:
 
-Fetches your tenant's governance policy from `GET /api/v1/config`. Fails open — if the
-control plane is unreachable, a permissive default policy is returned so your agent never
-stalls waiting for governance.
+- `fetch_policy(api_key)` makes no network call and does not send the key. It writes one line to stderr and returns `VantioPolicy()`, whose fields are the defaults below.
+- `redact_pii(text, pii_types=None)` does not change the text. It writes one line to stderr and returns `RedactionResult(text=text, redactions=[])`, with `text` unchanged.
 
 ```python
 from vantio import fetch_policy, redact_pii
-import os
 
-policy = fetch_policy(os.environ["VANTIO_API_KEY"])
+policy = fetch_policy("unused")
+# policy.enforce is False, policy.pii_redact is False (no network call)
 
-# `policy.enforce` and `policy.blocked_hosts` are field names on the object.
-# Phantom Engine is in development. This package records; it does not apply those fields.
-
-# Use with redact_pii for local text rewriting
-if policy.pii_redact:
-    result = redact_pii(user_input, policy.pii_types)
-    prompt = result.text   # PII scrubbed before the LLM call
+result = redact_pii("Contact bob@example.com")
+# result.text == "Contact bob@example.com", result.redactions == []
 ```
 
-`VantioPolicy` fields:
+`VantioPolicy` is a plain data class with these defaults. Optics does not read it and does not act on it.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `enforce` | `bool` | Field name on the returned object. Phantom Engine is in development. |
-| `pii_redact` | `bool` | Whether to redact PII from requests |
-| `pii_types` | `list[str]` | PII categories to redact (`"ssn"`, `"email"`, `"credit_card"`, `"phone"`) |
-| `allowed_hosts` | `list[str]` | Allow-list of LLM hosts; empty = all known hosts allowed |
-| `blocked_hosts` | `list[str]` | Field name on the returned object. |
-| `max_request_bytes` | `int` | Hard cap on outbound request size; `0` = no limit |
-| `spend_cap_usd` | `float` | Soft USD spend cap; `0` = no cap |
+| Field | Type | Default |
+|-------|------|---------|
+| `enforce` | `bool` | `False` |
+| `pii_redact` | `bool` | `False` |
+| `pii_types` | `list[str]` | `["ssn", "email", "credit_card", "phone"]` |
+| `allowed_hosts` | `list[str]` | `[]` |
+| `blocked_hosts` | `list[str]` | `[]` |
+| `max_request_bytes` | `int` | `0` |
+| `spend_cap_usd` | `float` | `0.0` |
+| `dry_run` | `bool` | `False` |
 
----
+`RedactionResult` has `text` (the input, unchanged) and `redactions` (always empty).
 
-## redact_pii() — local PII scrubbing
-
-Pure, side-effect-free local PII redaction using the same patterns as the CLI interceptor
-and `@vantio/agent-sdk`. No content leaves the process.
-
-```python
-from vantio import redact_pii
-
-result = redact_pii("Contact bob@example.com or call 555-123-4567")
-# result.text       → "Contact [VANTIO_REDACTED:EMAIL] or call [VANTIO_REDACTED:PHONE]"
-# result.redactions → ["email", "phone"]
-```
-
-Pass a custom `pii_types` list to control which categories are scanned (values are
-case-insensitive):
-
-```python
-result = redact_pii(text, pii_types=["email", "ssn"])
-```
-
-Built-in categories: `ssn`, `email`, `credit_card`, `phone`.
-
-`RedactionResult` fields:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `text` | `str` | Input string with PII replaced by `[VANTIO_REDACTED:LABEL]` tokens |
-| `redactions` | `list[str]` | Category name per matched span (one entry per replacement) |
+Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is in development. They are not built, and nothing in this package depends on them.
 
 ---
 
@@ -184,8 +152,7 @@ async with shield():
     await report_anomaly(
         target_host="api.openai.com",
         bytes_severed=14382,
-        # Valid values: "OBSERVED" | "ALLOWED" | "REDACTED" | "BLOCKED_HOST" | "BLOCKED_SIZE" | "BLOCKED_SPEND"
-        action_taken="BLOCKED_HOST",
+        action_taken="OBSERVED",
     )
 ```
 
@@ -233,7 +200,7 @@ The local Optics record stores:
 - Process ID and timestamp
 - A trace ID linking calls in the same `shield()` / `vantio run python` wrap
 
-That local record is not the telemetry ping. The ping's fields are listed in the telemetry section above.
+That local record is not the telemetry ping. The ping's fields, `hosts` included, are listed in the telemetry section above.
 
 Prompts, completions, and request content are never stored.
 

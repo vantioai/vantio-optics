@@ -9,4 +9,4 @@ vantio run node agent.js
 
 Optional `shield()` for a single trace id — see [framework-integrations.md](../../../docs/framework-integrations.md).
 
-Phantom Engine is in development. This example only records.
+Phantom Engine is Roadmap and is not part of this example.

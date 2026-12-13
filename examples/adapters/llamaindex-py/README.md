@@ -16,4 +16,4 @@ async def ask(q: str):
     return await llm.acomplete(q)
 ```
 
-This example records. Phantom Engine is in development and is not in this repository. Python `shield()` in the current PyPI release records urllib and, when installed, httpx — which LlamaIndex uses. Pin `vantio-agent-sdk==3.1.2`.
+Fence: observe. Phantom Engine is Roadmap and is not in this repository. Python `shield()` in the current PyPI release records urllib and, when installed, httpx — which LlamaIndex uses. Pin `vantio-agent-sdk==3.1.2` (PyPI latest, checked 2026-12-13).

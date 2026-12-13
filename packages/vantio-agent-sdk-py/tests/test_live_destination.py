@@ -30,6 +30,8 @@ class LiveDestinationTest(unittest.TestCase):
                 "bytes": 10,
                 "ts": "2026-10-21T18:03:07+00:00",
             })
+            # The second call's line is buffered (VAN-584); write it out first.
+            _http_observe._flush_journal()
             lines = Path(home, "live.jsonl").read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(lines), 2)
             first = json.loads(lines[0])
