@@ -154,3 +154,39 @@ def mask_host(host: Any) -> Any:
     if _unmasked():
         return host
     return host.rsplit("@", 1)[1]
+
+
+# A path read back from a stored record. A path that cannot be handled safely
+# (not a string, not starting with "/", over 512 characters, or with a space,
+# control or non-ASCII character) is omitted: None, never passed on. Same rule
+# as maskStoredPath in optics-mask.cjs.
+_STORED_PATH_RE = re.compile(r"/[\x21-\x7e]*")
+_MAX_STORED_PATH = 512
+
+
+def mask_stored_path(path: Any) -> Any:
+    if not isinstance(path, str):
+        return None
+    bare = path.split("#", 1)[0].split("?", 1)[0]
+    if len(bare) > _MAX_STORED_PATH or not _STORED_PATH_RE.fullmatch(bare):
+        return None
+    return mask_path(bare)
+
+
+def mask_mcp_record(record: Any) -> Any:
+    """One MCP observation record, written or read. Server and tool names are
+    masked as text; a `path` (VAN-642) passes mask_stored_path and is left out
+    when it cannot be handled safely. Same rule as maskMcpRecord in Node."""
+    if not isinstance(record, dict):
+        return record
+    out = dict(record)
+    for key in ("server_id", "tool_name"):
+        if isinstance(out.get(key), str):
+            out[key] = mask_text(out[key])
+    if "path" in out:
+        path = mask_stored_path(out["path"])
+        if path:
+            out["path"] = path
+        else:
+            del out["path"]
+    return out

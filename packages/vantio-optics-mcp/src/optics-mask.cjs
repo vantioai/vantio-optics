@@ -184,12 +184,20 @@ function maskLiveEvent(event) {
   return out;
 }
 
-// One MCP observation record, written or read.
+// One MCP observation record, written or read. An HTTP record's `path`
+// (VAN-642) passes the stored-path rule: query and fragment dropped, each
+// secret-looking segment replaced, and a path that cannot be handled safely
+// left out of the record.
 function maskMcpRecord(record) {
   if (!record || typeof record !== "object") return record;
   const out = { ...record };
   if (typeof out.server_id === "string") out.server_id = maskText(out.server_id);
   if (typeof out.tool_name === "string") out.tool_name = maskText(out.tool_name);
+  if (Object.prototype.hasOwnProperty.call(out, "path")) {
+    const path = maskStoredPath(out.path);
+    if (path) out.path = path;
+    else delete out.path;
+  }
   return out;
 }
 

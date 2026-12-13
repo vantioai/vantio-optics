@@ -174,7 +174,7 @@ def _log(records: list) -> None:
                 reason = (record.get("decision") or {}).get("reason")
                 if reason in ("ignored_non_json", "empty"):
                     continue
-                line = json.dumps(_masked(record), separators=(",", ":")) + "\n"
+                line = json.dumps(_masked(_with_process(record)), separators=(",", ":")) + "\n"
                 if size >= _LOG_MAX:
                     return
                 handle.write(line)
@@ -183,17 +183,97 @@ def _log(records: list) -> None:
         return
 
 
-def _masked(record: dict) -> dict:
-    """Server and tool names pass the same mask as recorded paths (VAN-592)."""
+# VAN-642: optional fields on vantio.mcp_observation.v1. Same rules as
+# mcp-observation-fields.cjs in Node.
+_HEX = frozenset("0123456789abcdef")
+
+
+def _valid_trace_id(value) -> bool:
+    """A W3C trace-id: 32 lowercase hex characters, not all zero."""
+    return (
+        isinstance(value, str)
+        and len(value) == 32
+        and all(ch in _HEX for ch in value)
+        and value != "0" * 32
+    )
+
+
+def _trace_id_from_traceparent(value):
+    if not isinstance(value, str):
+        return None
+    parts = value.strip().split("-")
+    if len(parts) < 4:
+        return None
+    version, trace_id, parent_id, flags = parts[:4]
+    if len(version) != 2 or not all(ch in _HEX for ch in version) or version == "ff":
+        return None
+    if version == "00" and len(parts) != 4:
+        return None
+    if len(parent_id) != 16 or not all(ch in _HEX for ch in parent_id) or parent_id == "0" * 16:
+        return None
+    if len(flags) != 2 or not all(ch in _HEX for ch in flags):
+        return None
+    return trace_id if _valid_trace_id(trace_id) else None
+
+
+def _trace_id(env) -> "str | None":
+    """TRACEPARENT's trace-id first, then VANTIO_TRACE_ID; any other form is left out."""
+    from_parent = _trace_id_from_traceparent(env.get("TRACEPARENT"))
+    if from_parent:
+        return from_parent
+    value = env.get("VANTIO_TRACE_ID")
+    return value if _valid_trace_id(value) else None
+
+
+def _start_ticks_from_stat(text) -> "int | None":
+    """Field 22 of /proc/<pid>/stat, counted after the last ")" of the command name."""
+    if not isinstance(text, str) or ")" not in text:
+        return None
+    fields = text[text.rindex(")") + 1 :].split()
+    if len(fields) < 20:
+        return None
+    value = fields[19]
+    if not value.isdigit() or not value.isascii() or len(value) > 20:
+        return None
+    return int(value)
+
+
+def _pid_start(pid=None, stat_path=None, platform=None) -> "int | None":
+    """Start time of the process in clock ticks since boot. Linux only."""
+    if (platform or sys.platform) != "linux":
+        return None
+    pid = os.getpid() if pid is None else pid
     try:
-        from vantio._mask import mask_text
-    except Exception:
-        return record
+        with open(stat_path or f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as handle:
+            return _start_ticks_from_stat(handle.read())
+    except OSError:
+        return None
+
+
+def _with_process(record: dict) -> dict:
+    """`pid` is this process (the MCP client); `pid_start` its start time on Linux."""
     out = dict(record)
-    for key in ("server_id", "tool_name"):
-        if isinstance(out.get(key), str):
-            out[key] = mask_text(out[key])
+    out["pid"] = os.getpid()
+    start = _pid_start()
+    if start is not None:
+        out["pid_start"] = start
+    trace_id = _trace_id(os.environ)
+    if trace_id:
+        out["trace_id"] = trace_id
     return out
+
+
+def _masked(record: dict) -> dict:
+    """Server and tool names pass the same mask as recorded paths (VAN-592).
+    A `path` passes the stored-path rule (VAN-642). Without the mask module a
+    path is left out, never written raw."""
+    try:
+        from vantio._mask import mask_mcp_record
+    except Exception:
+        out = dict(record)
+        out.pop("path", None)
+        return out
+    return mask_mcp_record(record)
 
 
 def _server_id(command: str) -> str:

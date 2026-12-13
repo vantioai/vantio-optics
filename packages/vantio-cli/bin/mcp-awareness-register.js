@@ -97,7 +97,7 @@ function openLog() {
       if (!record || record.schema !== "vantio.mcp_observation.v1") return;
       const reason = record.decision && record.decision.reason;
       if (reason === "ignored_non_json" || reason === "empty") return;
-      const line = `${JSON.stringify(maskMcpRecord(record))}\n`;
+      const line = `${JSON.stringify(maskMcpRecord(withProcess(record)))}\n`;
       mkdirSync(root, { recursive: true });
       const size = existsSync(file) ? statSync(file).size : 0;
       if (size >= MAX_LOG) return;
@@ -106,6 +106,40 @@ function openLog() {
       // The log is not an availability dependency.
     }
   };
+}
+
+// VAN-642: optional fields on vantio.mcp_observation.v1. `pid` is this
+// process (the MCP client) and `pid_start` its start time on Linux.
+// `trace_id` is a W3C trace-id (TRACEPARENT first, then VANTIO_TRACE_ID);
+// any other form is left out. Rules: mcp-observation-fields.cjs.
+let fields = null;
+let startTicks;
+
+function withProcess(record) {
+  if (!fields) fields = require("./mcp-observation-fields.cjs");
+  if (startTicks === undefined) startTicks = fields.pidStart();
+  const out = { ...record, pid: process.pid };
+  if (startTicks != null) out.pid_start = startTicks;
+  const traceId = fields.traceIdFromEnv(process.env);
+  if (traceId) out.trace_id = traceId;
+  return out;
+}
+
+// An HTTP record keeps the request URL path. maskMcpRecord drops the query
+// and fragment and masks a secret-looking segment before the line is written.
+function withPath(writeLog, input) {
+  const path = pathFromInput(input);
+  if (!path) return writeLog;
+  return (record) => writeLog(record && typeof record === "object" ? { ...record, path } : record);
+}
+
+function pathFromInput(input) {
+  try {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input && input.url;
+    return new URL(href).pathname || null;
+  } catch {
+    return null;
+  }
 }
 
 // Server and tool names pass the same mask as recorded paths (VAN-592).
@@ -131,6 +165,7 @@ function patchFetch(runtime, policy, writeLog) {
 }
 
 function observeRequest(runtime, policy, writeLog, input, body) {
+  writeLog = withPath(writeLog, input);
   try {
     const out = runtime.inspectExchange({
       policy,
@@ -146,6 +181,7 @@ function observeRequest(runtime, policy, writeLog, input, body) {
 }
 
 function observeResponse(runtime, policy, writeLog, input, response) {
+  writeLog = withPath(writeLog, input);
   try {
     if (!response || typeof response.clone !== "function" || !response.headers || typeof response.headers.get !== "function") return;
     const type = String(response.headers.get("content-type") || "");

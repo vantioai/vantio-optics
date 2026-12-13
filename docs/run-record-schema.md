@@ -96,6 +96,23 @@ These stay optional. The schema names each one, so a test fails if a writer adds
 
 Readers use: `trace_id`, `started_at`, `generated_at`, `duration_ms`, `cli_version`, `program`, `system_hostname`, `pid`, `ppid`, `node_version`, `platform`, `arch`, `runtime`, `run_state`, `update_interval_ms`, `processes`, `exit_code`, `exit_signal`, `schema_version`, `summary.total_calls`, `summary.total_bytes`, `summary.calls_without_host`, `summary.hosts`, `summary.providers`, `summary.errors`, `summary.by_host`, and per call `hostname`, `provider`, `method`, `path`, `action`, `status`, `ok`, `bytes`, `bytes_observed`, `duration_ms`, `ts`, `error`, `error_class`, `mediation`, `redactions`, `pid`, `ppid`, `program`. The MCP server also reads `machine`, which no writer sets; it shows `—`.
 
+## MCP observation records (`vantio.mcp_observation.v1`)
+
+Status: Roadmap. This is in source (VAN-642). It is not in a published release.
+
+MCP observations are a separate file, `~/.vantio/mcp-observations.jsonl` (or `$VANTIO_HOME`), one JSON object per line with `schema: "vantio.mcp_observation.v1"`. They are metadata only: no payload, argument values or tool results (`retention: { payload: false, values: false }`).
+
+VAN-642 adds four optional fields. Nothing is renamed or removed and the schema name stays `v1` (an owner decision: additive fields, no `v2`), so a reader that ignores unknown fields reads a new line as before, and a line without the new fields reads as before.
+
+| Field | Writer | Meaning |
+| --- | --- | --- |
+| `trace_id` | Node register, Python wrap | A W3C trace-id: 32 lowercase hex characters, not all zero (the VAN-594 rule). The trace-id of an incoming `TRACEPARENT` is used first, then `VANTIO_TRACE_ID` when it has that form. Any other value (the `0x` + 16 hex id `vantio run` issues by default, uppercase, all zero, a malformed `traceparent`) is left out. |
+| `pid` | Node register, Python wrap | The process that wrote the line: the MCP client, not the server. |
+| `pid_start` | Node register, Python wrap | The start time of that process, field 22 of `/proc/<pid>/stat` (clock ticks since boot). `pid` plus `pid_start` names one process even after the PID is reused. Linux only; left out on other platforms and when the file cannot be read. |
+| `path` | Node register, HTTP transport only | The request URL path. The query string and fragment are dropped, and a segment that looks like a key, token, email or long random ID is replaced with `{secret}`, `{email}` or `{id}` (the VAN-592 rules in `optics-mask.cjs` and `vantio/_mask.py`). A path that cannot be handled safely is left out. |
+
+Readers (`vantio discover`, `coverage`, `destinations`, `export` and the other `optics-features` commands) mask `path`, `server_id` and `tool_name` again when they read a line, so a line written by an older or unmasked writer never shows a raw value. `VANTIO_UNMASK=1` turns masking off for local debugging only.
+
 ## Not in this version
 
 The Node and Python field names stay as they are. Whether the record moves to one JSON shape with one naming style is an open question (VAN-588). That change would be a major version.
