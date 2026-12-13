@@ -31,6 +31,7 @@ Also changed for callers:
 - `@vantio/agent-sdk`: `reportAnomaly()` does not send to an ingest URL that is not http or https, that holds credentials, or that is plain http to another machine, and it does not follow redirects. It warns instead.
 - `vantio-agent-sdk`: `@shield` on a function that is not async raises `TypeError` when it is applied.
 - `@vantio/optics-mcp`: moves from zod 3 to zod 4. `tools/list` input schemas drop `"additionalProperties": false`, and validation error wording changes.
+- `@vantio/optics-mcp`: needs Node.js 20 or later (`engines.node` `>=20`, was `>=18.3.0`). Its `@modelcontextprotocol/sdk` dependency pulls in `@hono/node-server` 2.x, which declares Node 20, and Node 18 is past end of life. `@vantio/cli` and `@vantio/agent-sdk` have no production dependencies and keep `>=18.3.0` and `>=18.0.0`.
 
 ### `@vantio/cli` 0.4.0 (proposed)
 
@@ -90,6 +91,7 @@ Package: `bin/vantio.js` ships executable (VAN-254). `repository.url` names `van
 
 ### `@vantio/optics-mcp` 0.2.0 (proposed)
 
+- **Breaking:** needs Node.js 20 or later (`engines.node` `>=20`, was `>=18.3.0`), because `@hono/node-server` 2.x, which `@modelcontextprotocol/sdk` 1.32 depends on, declares Node 20. With npm's `engine-strict`, an install on Node 18 fails; without it, npm warns (VAN-306).
 - The `initialize` handshake reports the package version. 0.1.2 reported `0.1.0` (VAN-310).
 - Run records are checked against `schemas/run-record.v3.json`, which now ships in the package. A record that does not match, or that cannot be read, is skipped and counted in `skipped_records`; a cut-short line in `mcp-observations.jsonl` is skipped the same way (VAN-593, VAN-404).
 - `optics_prove` writes an Optics observation report: origin, scope, completeness and a Program exit row, unsigned. A missing error count reads unknown. Cost reads unknown (VAN-600, VAN-601, VAN-611, VAN-583).
