@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -54,6 +55,15 @@ def _package_version() -> str:
     return found.group(1)
 
 
+def _when_build_missing(env: "os._Environ[str] | dict[str, str]", have_build: bool) -> str:
+    """run with build; without it, fail under CI (VAN-261), else skip."""
+    if have_build:
+        return "run"
+    if env.get("CI", "").strip().lower() in {"1", "true", "yes"}:
+        return "fail"
+    return "skip"
+
+
 def _runtime_from_wheel(path: Path) -> dict[str, bytes]:
     found: dict[str, bytes] = {}
     with zipfile.ZipFile(path) as archive:
@@ -87,7 +97,10 @@ def _metadata_text(blob: bytes) -> str:
 
 class WheelSdistEquivalenceTests(unittest.TestCase):
     def test_wheel_and_sdist_runtime_sources_match(self) -> None:
-        if importlib.util.find_spec("build") is None:
+        action = _when_build_missing(os.environ, importlib.util.find_spec("build") is not None)
+        if action == "fail":
+            self.fail("build is not installed and CI is set: CI must install build so this check runs")
+        if action == "skip":
             self.skipTest("build is not installed; local verification installs it and does not upload")
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -200,3 +213,33 @@ class SdistMemberRuleTests(unittest.TestCase):
 
     def test_package_version_matches_pyproject(self) -> None:
         self.assertEqual(_package_version(), _project_version())
+
+
+class BuildMissingUnderCiTests(unittest.TestCase):
+    """The build test must not skip quietly in CI (VAN-261)."""
+
+    def test_ci_true_without_build_fails(self) -> None:
+        self.assertEqual(_when_build_missing({"CI": "true"}, False), "fail")
+        self.assertEqual(_when_build_missing({"CI": "1"}, False), "fail")
+
+    def test_negative_local_without_build_skips(self) -> None:
+        self.assertEqual(_when_build_missing({}, False), "skip")
+        self.assertEqual(_when_build_missing({"CI": "false"}, False), "skip")
+        self.assertEqual(_when_build_missing({"CI": ""}, False), "skip")
+
+    def test_with_build_runs_everywhere(self) -> None:
+        self.assertEqual(_when_build_missing({"CI": "true"}, True), "run")
+        self.assertEqual(_when_build_missing({}, True), "run")
+
+    def test_ci_true_without_build_fails_the_real_test(self) -> None:
+        import unittest.mock as mock
+
+        real = importlib.util.find_spec
+        with mock.patch.dict(os.environ, {"CI": "true"}), mock.patch.object(
+            importlib.util, "find_spec", side_effect=lambda n, *a: None if n == "build" else real(n, *a)
+        ):
+            result = unittest.TestResult()
+            WheelSdistEquivalenceTests("test_wheel_and_sdist_runtime_sources_match").run(result)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("CI must install build", result.failures[0][1])
