@@ -99,6 +99,17 @@ async function checkReaders(runtime, name) {
   const noHostLine = `Calls with no known host: ${noHost} (not counted above)`;
   const listedLine = `Calls with no known host: ${noHost} (listed above, not counted in the summary)`;
   const say = (what) => `${runtime} ${name}: ${what}`;
+  // VAN-732: the per-row checks below were in open-core and were dropped
+  // here when VAN-588 renamed the keys.
+  // A row with no known host never gets the success word. It gets the token
+  // the summary uses for a run with nothing counted. Run files keep their own
+  // keys (`hostname`, `opticsStatus`); `--json` rows use the v1 contract keys
+  // (`host`, `optics_status`, VAN-588).
+  const rowsFollowTheRule = (list, what, hostKey = "host", statusKey = "optics_status") => {
+    for (const c of list) assert.equal(c[statusKey], c[hostKey] ? "SUCCESS" : "NOT_OBSERVED", say(`${what} row status`));
+    assert.equal(list.filter((c) => c[statusKey] === "NOT_OBSERVED").length, noHost, say(`${what} no-host rows`));
+    assert.equal(list.filter((c) => c[statusKey] === "SUCCESS").length, known, say(`${what} success rows`));
+  };
 
   const { home, trace, stderr } = vantioRun(runtime, name, "--summary");
 
@@ -116,6 +127,18 @@ async function checkReaders(runtime, name) {
     assert.match(stderr, new RegExp(`LLM calls: +${known}\\n`), say("summary text"));
     assert.match(stderr, new RegExp(`Total bytes: +${bytes}\\n`));
     assert.equal(stderr.includes(noHostLine), noHost > 0, say("summary no-host line"));
+    // Every other count in the summary comes from the same counted calls.
+    assert.deepEqual(log.summary.providers, known ? ["other"] : [], say("run file providers"));
+    assert.deepEqual(Object.keys(log.summary.by_provider), known ? ["other"] : [], say("run file by_provider"));
+    assert.equal(log.summary.errors, 0);
+    // The live line of a call with no known host.
+    assert.equal(stderr.includes("Optics status: Not observed — host unknown — curl"), noHost > 0, say("live line"));
+    assert.ok(!/Optics status: Successful — host unknown/.test(stderr), say("no success word on a no-host live line"));
+    // open-core printed "Successful" here. Optics says "Observed" (VAN-641):
+    // the line is printed before any response exists.
+    const watched = WATCHED.replace(/\./g, "\\.");
+    assert.equal((stderr.match(new RegExp(`Optics status: Observed — ${watched} — curl`, "g")) || []).length, known, say("live line per known call"));
+    assert.ok(!/Optics status: Successful — /.test(stderr), say("no success word on a live line"));
     // The JSON event.
     const jsonRun = vantioRun(runtime, name, "--json");
     const eventLine = jsonRun.stderr.split("\n").find((l) => l.includes('"run_summary"'));
@@ -127,6 +150,9 @@ async function checkReaders(runtime, name) {
     assert.equal(event.optics_status, status, say("event status"));
   } else {
     assert.equal(log.summary.opticsStatus, status, say("run file status"));
+    // The Python wrapper stores a status on each call.
+    rowsFollowTheRule(log.calls, "run file", "hostname", "opticsStatus");
+    for (const c of log.calls) assert.equal(c.opticsLabel, c.hostname ? "Successful" : "Not observed", say("run file row label"));
   }
 
   // discover: text, --json, --host.
@@ -148,9 +174,13 @@ async function checkReaders(runtime, name) {
   assert.equal(prove.summary.total_bytes, bytes);
   assert.equal(prove.summary.calls_without_host, noHost);
   assert.equal(prove.optics_status, status, say("prove status"));
+  rowsFollowTheRule(prove.calls, "prove");
   const md = vantio(home, ["prove", `--run=${trace}`, "--format=md"]).stdout;
   assert.match(md, new RegExp(`## Call log \\(${rows} call${rows === 1 ? "" : "s"}\\)\\n`), say("prove md heading"));
-  assert.equal(md.split("\n").filter((l) => /^\| \d+ \|/.test(l)).length, rows);
+  const mdRows = md.split("\n").filter((l) => /^\| \d+ \|/.test(l));
+  assert.equal(mdRows.length, rows);
+  assert.equal(mdRows.filter((l) => l.includes("| `—` | Not observed |")).length, noHost, say("prove md no-host rows"));
+  assert.equal(mdRows.filter((l) => l.includes("| Successful |")).length, known, say("prove md success rows"));
   assert.match(md, new RegExp(`\\| Total calls \\| \\*\\*${known}\\*\\* \\|`), say("prove md total"));
   assert.equal(md.includes(listedLine), noHost > 0, say("prove md line"));
   const htmlPath = join(mkdtempSync(join(tmpdir(), "van394-proof-")), "proof.html");
@@ -159,6 +189,8 @@ async function checkReaders(runtime, name) {
   assert.match(html, new RegExp(`<h2>Call log \\(${rows} call${rows === 1 ? "" : "s"}\\)</h2>`), say("prove html heading"));
   assert.match(html, new RegExp(`<div class="metric-value">${known}</div><div class="metric-label">Total calls</div>`));
   assert.equal(html.includes(listedLine), noHost > 0, say("prove html line"));
+  assert.equal((html.match(/<td>Not observed<\/td>/g) || []).length, noHost, say("prove html no-host rows"));
+  assert.equal((html.match(/<td>Successful<\/td>/g) || []).length, known, say("prove html success rows"));
   const list = vantio(home, ["prove", "--list"]).stdout;
   assert.match(list, new RegExp(`^${trace} +${known} +`, "m"), say(`prove --list: ${list}`));
 
@@ -187,15 +219,24 @@ async function checkReaders(runtime, name) {
   assert.equal(tail.shown, rows);
   assert.equal(tail.total_calls, known, say("tail total_calls"));
   assert.equal(tail.optics_status, status, say("tail status"));
+  rowsFollowTheRule(tail.calls, "tail");
+  const tailText = vantio(home, ["tail", `--run=${trace}`, "--all"]).stdout.split("\n").filter((l) => l.endsWith(trace) && /^\d{4}-/.test(l));
+  assert.equal(tailText.filter((l) => /\s—\s+Not observed\s/.test(l)).length, noHost, say("tail text no-host rows"));
+  assert.equal(tailText.filter((l) => /\sSuccessful\s/.test(l)).length, known, say("tail text success rows"));
   const search = JSON.parse(vantio(home, ["search", `--run=${trace}`, "--json"]).stdout);
   assert.equal(search.calls.length, rows, say("search lists every row"));
   assert.equal(search.optics_status, status, say("search status"));
+  rowsFollowTheRule(search.calls, "search");
   const exported = vantio(home, ["export", "--jsonl=-"]).stdout
     .split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
     .filter((e) => e.kind === "observation" && e.trace_id === trace);
   assert.equal(exported.length, rows, say("export lists every call"));
   assert.equal(exported.filter((e) => e.no_host === true).length, noHost, say("export marks the no-host call"));
   assert.ok(exported.filter((e) => e.host === WATCHED).every((e) => !("no_host" in e)), say("export marks only that call"));
+  // open-core's export said OBSERVED for a known call. Export v2 (VAN-588)
+  // says SUCCESS, as every other command does.
+  for (const e of exported) assert.equal(e.optics_status, e.no_host ? "NOT_OBSERVED" : "SUCCESS", say("export status"));
+  assert.equal(exported.filter((e) => e.optics_status === "NOT_OBSERVED").length, noHost, say("export no-host rows"));
 
   // The MCP readers.
   if (HAS_MCP) {
