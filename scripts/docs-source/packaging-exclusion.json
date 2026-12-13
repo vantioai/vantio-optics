@@ -1,0 +1,20 @@
+{
+  "schema": "vantio.docs-source.packaging-exclusion/v1",
+  "note": "Ported from vantio-open-core docs/governance/PACKAGING-EXCLUSION.json (main a56bdfe2) and the customer-doc denies in docs-release-lib.mjs. The Python wheel and sdist are also built and read by packages/vantio-agent-sdk-py/tests/test_packaging_exclusion.py.",
+  "path_denies": [
+    "docs/internal/",
+    "phantom-engine/customer/",
+    "customer-confidential",
+    "CUSTOMER-MANUAL",
+    "PRIVATE-MANUAL",
+    "LEAVE_ENGINEERING_GAP.md",
+    "pe-customer/"
+  ],
+  "customer_denies": ["CUSTOMER-MANUAL", "PRIVATE-MANUAL", "phantom-engine/customer/", "pe-customer/"],
+  "public_packages": [
+    { "id": "cli", "kind": "npm", "path": "packages/vantio-cli" },
+    { "id": "node-sdk", "kind": "npm", "path": "packages/vantio-agent-sdk" },
+    { "id": "optics-mcp", "kind": "npm", "path": "packages/vantio-optics-mcp" },
+    { "id": "python-sdk", "kind": "python", "path": "packages/vantio-agent-sdk-py", "wheel_packages": ["vantio"] }
+  ]
+}
