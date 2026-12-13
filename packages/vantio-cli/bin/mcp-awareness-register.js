@@ -109,14 +109,19 @@ function openLog() {
 }
 
 // VAN-642: optional fields on vantio.mcp_observation.v1. `pid` is this
-// process (the MCP client). `trace_id` is the `vantio run` trace id, so a
-// record joins its run record; it is left out when unset or not a plain token.
-const TRACE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+// process (the MCP client) and `pid_start` its start time on Linux.
+// `trace_id` is a W3C trace-id (TRACEPARENT first, then VANTIO_TRACE_ID);
+// any other form is left out. Rules: mcp-observation-fields.cjs.
+let fields = null;
+let startTicks;
 
 function withProcess(record) {
+  if (!fields) fields = require("./mcp-observation-fields.cjs");
+  if (startTicks === undefined) startTicks = fields.pidStart();
   const out = { ...record, pid: process.pid };
-  const traceId = process.env.VANTIO_TRACE_ID;
-  if (typeof traceId === "string" && TRACE_ID_RE.test(traceId)) out.trace_id = traceId;
+  if (startTicks != null) out.pid_start = startTicks;
+  const traceId = fields.traceIdFromEnv(process.env);
+  if (traceId) out.trace_id = traceId;
   return out;
 }
 

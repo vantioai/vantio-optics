@@ -183,16 +183,82 @@ def _log(records: list) -> None:
         return
 
 
-_TRACE_ID_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-")
+# VAN-642: optional fields on vantio.mcp_observation.v1. Same rules as
+# mcp-observation-fields.cjs in Node.
+_HEX = frozenset("0123456789abcdef")
+
+
+def _valid_trace_id(value) -> bool:
+    """A W3C trace-id: 32 lowercase hex characters, not all zero."""
+    return (
+        isinstance(value, str)
+        and len(value) == 32
+        and all(ch in _HEX for ch in value)
+        and value != "0" * 32
+    )
+
+
+def _trace_id_from_traceparent(value):
+    if not isinstance(value, str):
+        return None
+    parts = value.strip().split("-")
+    if len(parts) < 4:
+        return None
+    version, trace_id, parent_id, flags = parts[:4]
+    if len(version) != 2 or not all(ch in _HEX for ch in version) or version == "ff":
+        return None
+    if version == "00" and len(parts) != 4:
+        return None
+    if len(parent_id) != 16 or not all(ch in _HEX for ch in parent_id) or parent_id == "0" * 16:
+        return None
+    if len(flags) != 2 or not all(ch in _HEX for ch in flags):
+        return None
+    return trace_id if _valid_trace_id(trace_id) else None
+
+
+def _trace_id(env) -> "str | None":
+    """TRACEPARENT's trace-id first, then VANTIO_TRACE_ID; any other form is left out."""
+    from_parent = _trace_id_from_traceparent(env.get("TRACEPARENT"))
+    if from_parent:
+        return from_parent
+    value = env.get("VANTIO_TRACE_ID")
+    return value if _valid_trace_id(value) else None
+
+
+def _start_ticks_from_stat(text) -> "int | None":
+    """Field 22 of /proc/<pid>/stat, counted after the last ")" of the command name."""
+    if not isinstance(text, str) or ")" not in text:
+        return None
+    fields = text[text.rindex(")") + 1 :].split()
+    if len(fields) < 20:
+        return None
+    value = fields[19]
+    if not value.isdigit() or not value.isascii() or len(value) > 20:
+        return None
+    return int(value)
+
+
+def _pid_start(pid=None, stat_path=None, platform=None) -> "int | None":
+    """Start time of the process in clock ticks since boot. Linux only."""
+    if (platform or sys.platform) != "linux":
+        return None
+    pid = os.getpid() if pid is None else pid
+    try:
+        with open(stat_path or f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as handle:
+            return _start_ticks_from_stat(handle.read())
+    except OSError:
+        return None
 
 
 def _with_process(record: dict) -> dict:
-    """VAN-642: `pid` is this process (the MCP client). `trace_id` is the
-    `vantio run` trace id, left out when unset or not a plain token."""
+    """`pid` is this process (the MCP client); `pid_start` its start time on Linux."""
     out = dict(record)
     out["pid"] = os.getpid()
-    trace_id = os.environ.get("VANTIO_TRACE_ID") or ""
-    if 0 < len(trace_id) <= 128 and all(ch in _TRACE_ID_CHARS for ch in trace_id):
+    start = _pid_start()
+    if start is not None:
+        out["pid_start"] = start
+    trace_id = _trace_id(os.environ)
+    if trace_id:
         out["trace_id"] = trace_id
     return out
 

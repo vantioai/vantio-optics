@@ -1,5 +1,5 @@
-// VAN-642: vantio.mcp_observation.v1 gains optional `trace_id`, `pid` and, for
-// the HTTP transport, `path`. A URL path that can carry a secret is never
+// VAN-642: vantio.mcp_observation.v1 gains optional `trace_id` (W3C form
+// only), `pid`, `pid_start` (Linux) and, for the HTTP transport, `path`. A URL path that can carry a secret is never
 // stored verbatim: it passes the VAN-592 mask (optics-mask.cjs in Node,
 // vantio/_mask.py in Python). Nothing is renamed; a line without the new
 // fields reads as before.
@@ -22,13 +22,15 @@ const PY_FIXTURE = join(SDK_PY, "tests", "mcp_observation_paths.json");
 const require = createRequire(import.meta.url);
 const { maskMcpRecord } = require(join(CLI_DIR, "bin", "optics-mask.cjs"));
 const features = require(join(CLI_DIR, "bin", "optics-features.cjs"));
+const fields = require(join(CLI_DIR, "bin", "mcp-observation-fields.cjs"));
 const DOC = JSON.parse(readFileSync(FIXTURE, "utf8"));
 const joined = (parts) => parts.join("");
 
 // Fake values, assembled so this file holds no key prefix next to its body.
 const FAKE_KEY = ["sk", "-", "FAKEfake0123456789abcdef"].join("");
 const FAKE_ID = "Zq3XbP9LmN2kR7tY1wVu5sHd";
-const TRACE = "0xfeedfacecafe0642";
+const TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
+const PARENT_TRACE = "0af7651916cd43dd8448eb211c80319c";
 const BASE = {
   schema: "vantio.mcp_observation.v1",
   at: "2026-12-12T00:00:00.000Z",
@@ -99,6 +101,74 @@ test("negative: a record without a path does not gain one, and other fields are 
   assert.equal(out.trace_id, TRACE);
 });
 
+// ---- trace_id and pid_start rules ----
+
+test("the case list has W3C trace_id cases and the negatives the owners asked for", () => {
+  const names = DOC.trace_ids.map((c) => c.name).join("\n");
+  for (const word of ["16-hex", "uppercase", "all-zero", "malformed traceparent"]) assert.match(names, new RegExp(`negative: .*${word}`));
+});
+
+for (const c of DOC.trace_ids) {
+  test(`trace_id: ${c.name}`, () => assert.equal(fields.traceIdFromEnv(c.env), c.expected));
+}
+
+test("Python gives the same trace_id for every case", (t) => {
+  const bin = python();
+  if (!bin) return t.skip("python3 not installed");
+  const code = [
+    "import json, sys",
+    `sys.path.insert(0, ${JSON.stringify(WRAP)})`,
+    "import mcp_awareness",
+    `doc = json.load(open(${JSON.stringify(FIXTURE)}, encoding="utf-8"))`,
+    "print(json.dumps([mcp_awareness._trace_id(c['env']) for c in doc['trace_ids']]))",
+  ].join("\n");
+  const r = spawnSync(bin, ["-I", "-c", code], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), DOC.trace_ids.map((c) => c.expected));
+});
+
+const STAT = "4242 (a) b) c) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 1000 10";
+
+test("pid_start is field 22 of /proc/<pid>/stat, counted after the last \")\"", () => {
+  assert.equal(fields.startTicksFromStat(STAT), 987654);
+  if (process.platform === "linux") {
+    const own = fields.startTicksFromStat(readFileSync(`/proc/${process.pid}/stat`, "utf8"));
+    assert.ok(Number.isInteger(own) && own >= 0);
+    assert.equal(fields.pidStart(), own);
+  }
+});
+
+test("negative: pid_start is null when the stat file is unreadable, malformed, or not on Linux", () =>
+  withHome((home) => {
+    assert.equal(fields.pidStart(process.pid, join(home, "missing-stat")), null);
+    const bad = join(home, "bad-stat");
+    writeFileSync(bad, "4242 (a) S 1 2 3");
+    assert.equal(fields.pidStart(process.pid, bad, "linux"), null);
+    writeFileSync(bad, STAT.replace("987654", "98x654"));
+    assert.equal(fields.pidStart(process.pid, bad, "linux"), null);
+    writeFileSync(bad, STAT);
+    assert.equal(fields.pidStart(process.pid, bad, "linux"), 987654);
+    assert.equal(fields.pidStart(process.pid, bad, "darwin"), null);
+    assert.equal(fields.startTicksFromStat("no parenthesis"), null);
+  }));
+
+test("Python reads pid_start the same way and leaves it out when unreadable", (t) =>
+  withHome((home) => {
+    const bin = python();
+    if (!bin) return t.skip("python3 not installed");
+    const bad = join(home, "bad-stat");
+    writeFileSync(bad, STAT);
+    const code = [
+      "import json, sys",
+      `sys.path.insert(0, ${JSON.stringify(WRAP)})`,
+      "import mcp_awareness as m",
+      `print(json.dumps([m._pid_start(stat_path=${JSON.stringify(bad)}, platform="linux"), m._pid_start(stat_path=${JSON.stringify(join(home, "missing"))}, platform="linux"), m._pid_start(stat_path=${JSON.stringify(bad)}, platform="darwin"), m._start_ticks_from_stat("4242 (a) S 1")]))`,
+    ].join("\n");
+    const r = spawnSync(bin, ["-I", "-c", code], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), [987654, null, null, null]);
+  }));
+
 // ---- the Node writer ----
 
 const HTTP_AGENT = `
@@ -149,16 +219,34 @@ test("an HTTP MCP request: the line has trace_id, pid and a masked path; the raw
       assert.equal(line.schema, "vantio.mcp_observation.v1");
       assert.equal(line.trace_id, TRACE);
       assert.ok(Number.isInteger(line.pid) && line.pid > 0, JSON.stringify(line));
+      if (process.platform === "linux") assert.ok(Number.isInteger(line.pid_start) && line.pid_start >= 0, JSON.stringify(line));
+      else assert.equal("pid_start" in line, false);
     }
   }));
 
-test("negative: a VANTIO_TRACE_ID that is not a plain token is left out; pid is still written", () =>
+test("an incoming TRACEPARENT's trace-id is used before VANTIO_TRACE_ID", () =>
   withHome(async (home) => {
     const agent = join(home, "agent.js");
     writeFileSync(agent, HTTP_AGENT);
     const r = await runCli(["run", "node", agent], {
       HOME: home,
-      VANTIO_TRACE_ID: "bad trace/id",
+      VANTIO_TRACE_ID: TRACE,
+      TRACEPARENT: `00-${PARENT_TRACE}-00f067aa0ba902b7-01`,
+      MCP_PATHS: JSON.stringify(["/mcp"]),
+    });
+    assert.equal(r.code, 0, r.stderr);
+    const log = readLog(home);
+    assert.ok(log.lines.length >= 1, log.text);
+    for (const line of log.lines) assert.equal(line.trace_id, PARENT_TRACE);
+  }));
+
+test("negative: a VANTIO_TRACE_ID not in W3C form (0x + 16 hex) is left out; pid is still written", () =>
+  withHome(async (home) => {
+    const agent = join(home, "agent.js");
+    writeFileSync(agent, HTTP_AGENT);
+    const r = await runCli(["run", "node", agent], {
+      HOME: home,
+      VANTIO_TRACE_ID: "0xfeedfacecafe0642",
       MCP_PATHS: JSON.stringify(["/mcp"]),
     });
     assert.equal(r.code, 0, r.stderr);
@@ -206,6 +294,7 @@ test("the Python writer adds trace_id and pid and masks a path", (t) =>
     assert.equal(log.lines.length, 1, log.text);
     assert.equal(log.lines[0].trace_id, TRACE);
     assert.ok(Number.isInteger(log.lines[0].pid) && log.lines[0].pid > 0);
+    if (process.platform === "linux") assert.ok(Number.isInteger(log.lines[0].pid_start));
     assert.equal(log.lines[0].path, "/mcp/{secret}");
     assert.equal(log.text.includes(FAKE_KEY), false);
     assert.equal(log.text.includes(FAKE_ID), false);

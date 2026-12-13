@@ -1,5 +1,5 @@
 {
-  "about": "VAN-642 MCP observation path cases, shared by packages/vantio-cli/test/mcp-observation-schema.test.js and packages/vantio-agent-sdk-py/tests/test_mcp_observation.py. The Python copy (tests/mcp_observation_paths.json) must stay byte-identical; the Node test checks that. An input given as a list is joined with no separator, so this file never holds a key prefix next to its body. `raw` is the secret-shaped segment that must not be in the masked record. `expected` null means the path is left out. Every key here is fake.",
+  "about": "VAN-642 MCP observation path and trace_id cases, shared by packages/vantio-cli/test/mcp-observation-schema.test.js and packages/vantio-agent-sdk-py/tests/test_mcp_observation.py. The Python copy (tests/mcp_observation_paths.json) must stay byte-identical; the Node test checks that. An input given as a list is joined with no separator, so this file never holds a key prefix next to its body. `raw` is the secret-shaped segment that must not be in the masked record. `expected` null means the path is left out. Every key here is fake.",
   "paths": [
     {
       "name": "key prefix segment",
@@ -168,6 +168,127 @@
       "raw": [
         "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
       ],
+      "expected": null
+    }
+  ],
+  "trace_ids": [
+    {
+      "name": "traceparent",
+      "env": {
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+      },
+      "expected": "4bf92f3577b34da6a3ce929d0e0e4736"
+    },
+    {
+      "name": "traceparent wins over VANTIO_TRACE_ID",
+      "env": {
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "VANTIO_TRACE_ID": "0af7651916cd43dd8448eb211c80319c"
+      },
+      "expected": "4bf92f3577b34da6a3ce929d0e0e4736"
+    },
+    {
+      "name": "VANTIO_TRACE_ID in W3C form",
+      "env": {
+        "VANTIO_TRACE_ID": "0af7651916cd43dd8448eb211c80319c"
+      },
+      "expected": "0af7651916cd43dd8448eb211c80319c"
+    },
+    {
+      "name": "future traceparent version with extra fields",
+      "env": {
+        "TRACEPARENT": "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra"
+      },
+      "expected": "4bf92f3577b34da6a3ce929d0e0e4736"
+    },
+    {
+      "name": "malformed traceparent falls back to VANTIO_TRACE_ID",
+      "env": {
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7",
+        "VANTIO_TRACE_ID": "0af7651916cd43dd8448eb211c80319c"
+      },
+      "expected": "0af7651916cd43dd8448eb211c80319c"
+    },
+    {
+      "name": "negative: 16-hex VANTIO_TRACE_ID",
+      "env": {
+        "VANTIO_TRACE_ID": "feedfacecafe0642"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: vantio run 0x form",
+      "env": {
+        "VANTIO_TRACE_ID": "0xfeedfacecafe0642"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: uppercase VANTIO_TRACE_ID",
+      "env": {
+        "VANTIO_TRACE_ID": "0AF7651916CD43DD8448EB211C80319C"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: all-zero VANTIO_TRACE_ID",
+      "env": {
+        "VANTIO_TRACE_ID": "00000000000000000000000000000000"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: uuid VANTIO_TRACE_ID",
+      "env": {
+        "VANTIO_TRACE_ID": "123e4567-e89b-12d3-a456-426614174000"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: malformed traceparent (no flags)",
+      "env": {
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: traceparent all-zero trace-id",
+      "env": {
+        "TRACEPARENT": "00-00000000000000000000000000000000-00f067aa0ba902b7-01"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: traceparent uppercase trace-id",
+      "env": {
+        "TRACEPARENT": "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: traceparent version ff",
+      "env": {
+        "TRACEPARENT": "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: traceparent zero parent-id",
+      "env": {
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: version 00 with extra fields",
+      "env": {
+        "TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra"
+      },
+      "expected": null
+    },
+    {
+      "name": "negative: nothing set",
+      "env": {},
       "expected": null
     }
   ]
