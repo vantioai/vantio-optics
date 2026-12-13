@@ -1,6 +1,6 @@
 # Telemetry
 
-Optics can send one optional usage ping to Vantio. The ping is separate from the local run log. The local run log stays on the machine. The ping is product telemetry, not customer evidence.
+Optics can send one optional usage ping to Vantio. The ping carries a `hosts` field, a list of LLM hostnames; the field table below says what each package puts in it. The ping is separate from the local run log. The local run log stays on the machine. The ping is product telemetry, not customer evidence.
 
 Use the row for the package you installed. Checked on 2026-10-21.
 

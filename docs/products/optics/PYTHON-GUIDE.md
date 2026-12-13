@@ -1,16 +1,17 @@
 # Python guide
 
-These pages describe the published PyPI release `vantio-agent-sdk` 3.1.2. They do not claim this git tree's package version matches that release.
+Registry check: 2026-11-19. The unpinned install is 3.1.2. This git tree is 3.1.3.
 
-| | Published release these pages describe |
-| --- | --- |
-| Package | `vantio-agent-sdk` |
-| Version | **3.1.2** |
-| `pip install 'vantio-agent-sdk==3.1.2'` | Installs 3.1.2 |
-| Telemetry gate | Off unless `VANTIO_TELEMETRY=1` |
-| `schema_status` on the run file | `unstable-pre-1.0` |
+| | Published install | This git tree |
+| --- | --- | --- |
+| Package | `vantio-agent-sdk` | `vantio-agent-sdk` |
+| Version | **3.1.2** | **3.1.3**, not on PyPI |
+| `pip install 'vantio-agent-sdk==3.1.2'` | Installs 3.1.2 | Does not install 3.1.3 |
+| Telemetry gate | Off unless `VANTIO_TELEMETRY=1`. The wheel's `vantio/_telemetry.py` matches this tree. | Same file |
+| `schema_status` on the run file | `unstable-pre-1.0` in the 3.1.2 wheel | `unstable-pre-1.0` |
+| `vantio/_http_observe.py` | The 3.1.2 wheel | Differs from the 3.1.2 wheel. Do not describe 3.1.3 as the published package. |
 
-`vantio-agent-sdk==3.0.14` is an older release. Its telemetry and HTTP notes stay in [shield() on 3.0.14](#shield-on-3014). CLI `@vantio/cli@0.3.27` is the published reader. Display rules are in [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
+`vantio-agent-sdk==3.0.14` is an older release. Its telemetry and HTTP notes stay in [shield() on 3.0.14](#shield-on-3014). CLI `@vantio/cli@0.3.27` is the published reader. This tree's CLI is 0.4.0, an unpublished candidate. Display rules are in [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
 ## Install the published SDK
 
@@ -37,7 +38,7 @@ Prefixing `vantio run python` without the SDK does not intercept.
 
 ## `shield()` on 3.0.14
 
-3.0.14 is an older PyPI release. The published release these pages describe is 3.1.2, and its telemetry stays off unless `VANTIO_TELEMETRY=1`.
+3.0.14 is an older PyPI release. The current release is 3.1.2, and its telemetry stays off unless `VANTIO_TELEMETRY=1`.
 
 ```python
 # Example status: illustrative
@@ -85,9 +86,9 @@ A local check of the published 3.0.14 wheel, using `urllib.request.urlopen` agai
 
 ## Published 3.1.1, from the 3.1.0 record
 
-An unpinned Python install on 2026-10-21 returned 3.1.1. The package changelog records 3.1.1 as no SDK behavior change from 3.1.0. The 3.1.1 wheel writes `vantio_run_log` `"1"`, `schema_version` 2, `schema_status` `unstable-pre-1.0`, and `workflow` `sight_loop`. These pages do not claim this git tree matches that wheel. The published release these pages describe is 3.1.2.
+On 2026-10-21 an unpinned PyPI install returned 3.1.1. The package changelog records 3.1.1 as no SDK behavior change from 3.1.0. The 3.1.1 wheel writes `vantio_run_log` `"1"`, `schema_version` 2, `schema_status` `unstable-pre-1.0`, and `workflow` `sight_loop`. Its telemetry, outcome, process-wrap, and `sdk.py` modules match this tree. Its HTTP observe module does not match 3.1.2.
 
-The bullets below are the 3.1.0 record published as 3.1.1.
+The bullets below are the 3.1.0 record. They are not a line-by-line description of the larger 3.1.2 file. The 3.1.2 changelog adds a live destination record. That addition is source, not the 3.1.1 wheel.
 
 In the 3.1.0 record published as 3.1.1:
 
@@ -123,4 +124,4 @@ Run logs written by v3 use `schema_version` 2. The CLI does not migrate old file
 
 ## Names that are not free Optics
 
-`fetch_policy`, `redact_pii`, and `report_anomaly` are exported by the package. They belong to a separately provisioned control plane. This manual does not document them. Free Optics does not require them, and Optics does not apply policy.
+`fetch_policy`, `redact_pii`, and `report_anomaly` are exported by the package. They belong to a separately provisioned control plane. This manual does not document them. Free Optics does not require them, and Optics does not enforce policy.

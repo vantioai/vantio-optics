@@ -1,15 +1,15 @@
 # Known limitations
 
-This page lists what Optics does not do, and the gaps that are easy to over-read. These pages describe published CLI 0.3.27 and published Python 3.1.2. They do not claim this git tree matches those releases. Coverage, new-destination, and export commands are described below. Published npm CLI 0.3.24 does not include them.
+This page lists what Optics does not do, and the gaps that are easy to over-read. Versions checked on 2026-11-19: published CLI 0.3.27 and published Python 3.1.2. This source tree is CLI 0.4.0 (unpublished candidate) and Python 3.1.3. Coverage, new-destination, and export commands are described below. Published npm CLI 0.3.24 does not include them.
 
 ## Absent on purpose in the current products
 
 | Item | State |
 | --- | --- |
-| Refusing a call, rewriting a payload, spend caps | Phantom Engine is in development. Free Optics records `OBSERVED`. |
+| Enforcement, blocking, redaction, spend caps | Phantom Engine. Free Optics records `OBSERVED` and does not apply those controls. |
 | SQLite or any other database | Absent. One JSON file per trace id. |
 | `vantio ui`, `vantio doctor`, a resident daemon | Absent. |
-| New-destination flag | `vantio destinations` in this source tree flags the first connection from a program to a destination that is not on the allowlist. It leaves the call as the program sent it and it does not page a person. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
+| New-destination flag | `vantio destinations` in this source tree flags the first connection from a program to a destination that is not on the allowlist. It does not stop the call and it does not page a person. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
 | OTLP export | `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary gRPC over HTTP/2. Optics does not start a collector. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
 | Stable schema | Absent. Contract is `unstable-pre-1.0`. |
 | PKG-02 and any shared record vocabulary included as a runtime | Future work. Not in the CLI or the published SDK. |
@@ -23,23 +23,35 @@ This page lists what Optics does not do, and the gaps that are easy to over-read
 | Windows ACL | Not set. Unix modes `0700` / `0600` only, and only when the writer creates the path. |
 | Fleet inventory | `discover` and `vantio coverage` read records on this system. They do not connect to other machines. |
 
-Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved.
+Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved. They are not protected by Optics.
+
+## What a run does not see
+
+Optics is a local userspace wrap started by `vantio run`. It has no kernel component, no eBPF and no resident daemon. Optics does not stop the call.
+
+- `/proc` socket sampling runs every 20 ms. A connection that opens and closes between two samples is not in the record. A run whose only source is sampling has completeness `unknown`.
+- One process writes the run record: the first process that loads the hook. A child process that inherits the hook does not write its calls into that record. In a local check on this tree, an HTTP call made only by a Node child process was missing from the parent's record, and the record still said `complete`.
+- There is no file-open sensor. Optics does not record which files a program opens.
+- There is no DNS observation. Name lookups are not recorded.
+- There is no browser observation. Browsers stay outside the wrap.
 
 ## Record gaps
 
 - Node writes a file for zero calls. Python writes only when at least one call was stored. "No file" means different things.
-- CLI readers ignore `VANTIO_HOME`. Writers and the MCP reader honor it.
+- Writers, CLI readers and the MCP reader all honor `VANTIO_HOME`. A run written with one `VANTIO_HOME` is not found by a reader started with another.
 - Node provider labels are substring guesses. Published Python labels are `"other"`.
 - The same trace id overwrites one file. Prefix search can hit the wrong file.
 - A crash during the single write can leave a partial file. Write errors are swallowed.
 - `SIGKILL` skips the flush.
+- Calls from child processes (VAN-709). Under `vantio run`, a Node child (`spawn`, `exec`, `fork`), a Node worker thread, and a Python child (`subprocess`, `multiprocessing` with `fork`, `spawn` or `forkserver`, `os.fork`) that loaded the hook write their calls to a part file next to the record (`runs/<trace>.json.child-<pid>`). `vantio run` adds them to the final record. A child that had not finished writing when the program ended (it outlived the program, or was killed) is counted in `child_processes_unfinished`, and the record reads `partial` with that reason, never `complete`. A child the hook does not reach (another runtime, a cleared `NODE_OPTIONS` or `PYTHONPATH`, a Node child of a Python program, or a Python child of a Node program) is not seen and is not counted. Calls a child makes after `vantio run` wrote the final record are not added, and its part file is left in `runs/`.
+- `/proc` sample interval. `vantio run` samples `/proc` sockets every 20 ms by default (`VANTIO_PROC_SAMPLE_INTERVAL_MS` overrides it) and writes the interval as `sampler_interval_ms`. A slower interval can miss a short socket. When it is above 20 ms and `/proc` was the only source for some process (a native child process, or a program whose Node or Python hook did not confirm it loaded, such as Python without the SDK), the record reads `partial` with the reason `sampling interval <n>ms` (`sampling_gap`), never `complete`.
 - Query strings are dropped. Path segments are stored and can hold secrets.
 - Published Python 3.0.14 urllib records an HTTP error status with `error` `network_error`. The return path in that source can store `ok` true on a 4xx or 5xx. Display uses the status code.
 - Python files contain `"workflow": "sight_loop"`. That string is not current product terminology.
 - The published PyPI summary and the MCP package description still contain that older phrase. This manual does not adopt it.
 - `vantio prove` HTML and MCP Markdown do not show the same columns.
 - `prove --from` can render JSON that Optics did not write.
-- One corrupt JSON file fails `search`, `discover`, and `prove --list`, is flagged by `status`, and is skipped by MCP.
+- A corrupt JSON file is skipped with one stderr line by the CLI readers (exit 2) and MCP, and is flagged by `status`. A named run (`--run`, `diff`) that is corrupt still exits 1.
 - Node and Python envelopes differ under the same `schema_version`. Nothing migrates them.
 
 ## Telemetry gap between published packages
@@ -56,4 +68,4 @@ Not covered by those tests as a product guarantee: SQLite, retention, cross-proc
 
 ## Unpublished source is not the product
 
-These pages describe published PyPI `vantio-agent-sdk` 3.1.2. They do not claim this git tree's package version matches that release. This manual did not upload a package.
+Reading `packages/vantio-agent-sdk-py` in this tree shows version 3.1.3. The PyPI read on 2026-11-19 reported latest version 3.1.2. This manual did not upload a package. Behavior that exists only in 3.1.3 is source. It is not what `pip install vantio-agent-sdk` returns.

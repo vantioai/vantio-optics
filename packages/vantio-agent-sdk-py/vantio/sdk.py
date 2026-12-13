@@ -1,8 +1,8 @@
 """
-Vantio Optics Python SDK — Sight Loop observe.
+Vantio Optics Python SDK: see what your AI agents send. Local, metadata only.
 Provides shield() decorator/context-manager and report_anomaly() for cloud ingest.
 fetch_policy() does not load a policy. redact_pii() does not rewrite text.
-Enforcement is provided by Phantom Engine.
+Phantom Engine is in development (Roadmap).
 Zero dependencies beyond the Python standard library. requests, httpx, and
 aiohttp are optional: if they are installed, shield() observes them the same way
 as urllib.
@@ -12,23 +12,28 @@ from __future__ import annotations
 import asyncio
 import functools
 import hashlib
+import inspect
 import hmac
 import json
 import os
 import sys
+import urllib.parse
 import urllib.request
 import urllib.error
 import uuid
 import warnings
+import contextvars
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Callable, List, Optional, TypeVar
+from typing import Any, Awaitable, Callable, Coroutine, List, Optional, ParamSpec, TypeVar, overload
 
 from ._http_observe import install as install_http_observe
 from ._http_observe import uninstall as uninstall_http_observe
 from ._telemetry import send_run_telemetry_once
 
 T = TypeVar("T")
+P = ParamSpec("P")
+R = TypeVar("R")
 
 _trace_id_var: ContextVar[Optional[str]] = ContextVar("vantio_trace_id", default=None)
 
@@ -47,22 +52,40 @@ class VantioContext:
     trace_id: str
 
 
-def _decorate(fn: Callable, trace_id: Optional[str]) -> Callable:
+def _is_async_callable(fn: object) -> bool:
+    if inspect.iscoroutinefunction(fn):
+        return True
+    call = getattr(fn, "__call__", None)
+    return call is not None and inspect.iscoroutinefunction(call)
+
+
+def _decorate(fn: Callable[P, Awaitable[R]], trace_id: Optional[str]) -> Callable[P, Coroutine[Any, Any, R]]:
     """Shared decorator implementation used by both `@shield` (bare) and
     `@shield(trace_id=...)` (via _ShieldContextManager.__call__ below) so the
-    two entry points can never drift out of sync with each other."""
+    two entry points can never drift out of sync with each other.
+
+    Only async functions are accepted. A sync function is rejected here, at
+    decoration time, before its body can run."""
+    if not callable(fn):
+        raise TypeError(f"shield() decorates an async function; got {type(fn).__name__}")
+    if not _is_async_callable(fn):
+        name = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None) or type(fn).__name__
+        raise TypeError(
+            f"@shield needs an async function (async def); {name!r} is not async. "
+            "For sync code, use `async with shield():` around the call."
+        )
 
     @functools.wraps(fn)
-    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         tid = trace_id or str(uuid.uuid4())
         token = _trace_id_var.set(tid)
         # Lane 1: anonymous, opt-in, once-per-process usage ping. Never blocks.
         send_run_telemetry_once(_sdk_version())
-        install_http_observe(tid)
+        observe = install_http_observe(tid)
         try:
             return await fn(*args, **kwargs)
         finally:
-            uninstall_http_observe()
+            uninstall_http_observe(observe)
             _trace_id_var.reset(token)
 
     return wrapper
@@ -77,27 +100,39 @@ class _ShieldContextManager:
     with a confusing "object is not callable" TypeError.
     """
 
-    def __init__(self, trace_id: Optional[str] = None):
+    def __init__(self, trace_id: Optional[str] = None) -> None:
         self._trace_id = trace_id or str(uuid.uuid4())
-        self._token = None
+        self._token: Optional[contextvars.Token[Optional[str]]] = None
+        self._observe: Any = None
 
     async def __aenter__(self) -> VantioContext:
         self._token = _trace_id_var.set(self._trace_id)
         # Lane 1: anonymous, opt-in, once-per-process usage ping. Never blocks.
         send_run_telemetry_once(_sdk_version())
-        install_http_observe(self._trace_id)
+        self._observe = install_http_observe(self._trace_id)
         return VantioContext(trace_id=self._trace_id)
 
     async def __aexit__(self, *_: Any) -> None:
-        uninstall_http_observe()
+        observe, self._observe = self._observe, None
+        uninstall_http_observe(observe)
         if self._token is not None:
             _trace_id_var.reset(self._token)
 
-    def __call__(self, fn: Callable) -> Callable:
+    def __call__(self, fn: Callable[P, Awaitable[R]]) -> Callable[P, Coroutine[Any, Any, R]]:
         return _decorate(fn, self._trace_id)
 
 
-def shield(fn: Optional[Callable] = None, *, trace_id: Optional[str] = None):
+@overload
+def shield(fn: Callable[P, Awaitable[R]], *, trace_id: Optional[str] = None) -> Callable[P, Coroutine[Any, Any, R]]: ...
+
+
+@overload
+def shield(fn: None = None, *, trace_id: Optional[str] = None) -> _ShieldContextManager: ...
+
+
+def shield(
+    fn: Optional[Callable[P, Awaitable[R]]] = None, *, trace_id: Optional[str] = None
+) -> "Callable[P, Coroutine[Any, Any, R]] | _ShieldContextManager":
     """
     shield() — canonical Vantio interceptor.
 
@@ -136,6 +171,43 @@ def get_current_trace_id() -> Optional[str]:
     return _trace_id_var.get()
 
 
+def _ingest_url_problem(raw: str) -> Optional[str]:
+    """Return why an ingest URL is refused, or None when it may carry the key.
+
+    Same rule as ``vantio export``: http or https only, no credentials in the
+    URL, and plain http only to this machine.
+    """
+    try:
+        parsed = urllib.parse.urlsplit(str(raw))
+        host = (parsed.hostname or "").lower()
+        has_credentials = parsed.username is not None or parsed.password is not None
+    except ValueError:
+        return "ingest URL is not valid"
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.netloc:
+        return "ingest URL must be http or https"
+    if has_credentials:
+        return "ingest URL must not contain credentials"
+    if scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
+        return "ingest URL refuses plaintext to a remote host"
+    return None
+
+
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """The ingest request carries the API key, so it never follows a redirect.
+
+    urllib would send the identity header on to the new URL, which can be
+    another host or plain http.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+def _open_ingest(req: urllib.request.Request, timeout: float) -> Any:
+    return urllib.request.build_opener(_RefuseRedirect).open(req, timeout=timeout)
+
+
 async def report_anomaly(
     *,
     target_host: Optional[str] = None,
@@ -168,6 +240,13 @@ async def report_anomaly(
     url = ingest_url or os.environ.get("VANTIO_INGEST_URL")
     key = api_key or os.environ.get("VANTIO_API_KEY")
     if not url or not key:
+        return
+
+    # The identity header carries the API key. It never goes over plain http
+    # to another machine.
+    problem = _ingest_url_problem(url)
+    if problem:
+        warnings.warn(f"[vantio] report_anomaly() skipped: {problem}")
         return
 
     is_audit = audit_mode if audit_mode is not None else os.environ.get("VANTIO_AUDIT_MODE") == "1"
@@ -206,9 +285,7 @@ async def report_anomaly(
         loop = asyncio.get_running_loop()
         # Bound the blocking urlopen — without a timeout a stalled ingest endpoint
         # would hang the executor thread (and this coroutine) indefinitely.
-        await loop.run_in_executor(
-            None, functools.partial(urllib.request.urlopen, req, timeout=5)
-        )
+        await loop.run_in_executor(None, functools.partial(_open_ingest, req, 5))
     except Exception as exc:
         # Non-fatal — never crash the agent over an ingest failure. But NOT
         # silent: a bare `except: pass` here made a 403 (e.g. a free-tier key
@@ -225,7 +302,7 @@ async def report_anomaly(
 class VantioPolicy:
     """
     Local policy shape. Optics does not fetch it and does not apply it.
-    Enforcement is provided by Phantom Engine. Build one manually in tests.
+    Phantom Engine is in development (Roadmap). Build one manually in tests.
 
     Note: the ``pii_redact`` attribute corresponds to ``redact_pii`` in the
     JSON policy object and in the JS SDK. Named ``pii_redact`` here to avoid
@@ -282,12 +359,12 @@ def fetch_policy(
     Optics does not fetch a policy and does not send the API key.
 
     This writes a loud line and returns a permissive :class:`VantioPolicy`.
-    Enforcement is provided by Phantom Engine.
+    Phantom Engine is in development (Roadmap).
     """
     del api_key, ingest_url, timeout
     sys.stderr.write(
         "[ ∅ VANTIO ] fetch_policy does not load a policy and does not send VANTIO_API_KEY. "
-        "Enforcement is provided by Phantom Engine. Optics stays observational.\n"
+        "Phantom Engine is in development (Roadmap). Optics stays observational.\n"
     )
     return VantioPolicy()
 
@@ -302,7 +379,7 @@ class RedactionResult:
 
     Attributes:
         text:       The original string. Optics does not rewrite it.
-        redactions: Always empty. Enforcement is provided by Phantom Engine.
+        redactions: Always empty. Phantom Engine is in development (Roadmap).
     """
     text: str
     redactions: List[str]
@@ -316,12 +393,12 @@ def redact_pii(
     Optics does not rewrite request text.
 
     This writes a loud line and returns the original text with an empty
-    redaction list. Enforcement is provided by Phantom Engine.
+    redaction list. Phantom Engine is in development (Roadmap).
     """
     del pii_types
     sys.stderr.write(
         "[ ∅ VANTIO ] redact_pii does not rewrite request text. "
-        "Enforcement is provided by Phantom Engine.\n"
+        "Phantom Engine is in development (Roadmap).\n"
     )
     if not isinstance(text, str):
         return RedactionResult(text=text, redactions=[])

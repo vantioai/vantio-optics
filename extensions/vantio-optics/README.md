@@ -8,7 +8,7 @@ This extension runs the same local CLI commands. Phantom Engine is in developmen
 
 | Command | What it does |
 |---------|----------------|
-| **Vantio: Export Optics proof** | Runs `vantio prove --format=md` |
+| **Vantio: Export Optics observation report** | Runs `vantio prove --format=md` |
 | **Vantio: Discover local LLM hosts** | Runs `vantio discover --local` |
 | **Vantio: Show upgrade path** | Prints that Phantom Engine is in development |
 
