@@ -1,7 +1,8 @@
 // VAN-593: one frozen, versioned run-record schema (schemas/run-record.v3.json)
 // for the Node and Python writers. Both write schema_version 3 and match it.
 // Every reader skips a record that does not match, or is from a newer schema,
-// with one stderr line (or a skipped_records count with --json). A record with
+// with one stderr line (and a skipped_records count with --json), and the
+// command exits 2 (VAN-404). A record with
 // no schema_version, or a version below 3, is read as before.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -303,7 +304,8 @@ describe("VAN-593 readers", () => {
     try {
       const env = baseEnv(home);
       const list = await runCli(["prove", "--list"], env);
-      assert.equal(list.code, 0, list.stderr);
+      // VAN-404 (Zach, Dec 3): anything skipped is exit 2.
+      assert.equal(list.code, 2, list.stderr);
       assert.match(list.stdout, /0xvalid3/);
       assert.match(list.stdout, /0xlegacy0/);
       assert.doesNotMatch(list.stdout, /0xinvalid3|0xnewer4/);
@@ -314,18 +316,19 @@ describe("VAN-593 readers", () => {
       assert.ok(lines.some((l) => /^vantio prove: skipped .*0xnewer4\.json: schema_version 4 is newer than this reader \(3\); update @vantio\/cli$/.test(l)), list.stderr);
 
       const disc = await runCli(["discover"], env);
-      assert.equal(disc.code, 0, disc.stderr);
+      assert.equal(disc.code, 2, disc.stderr);
       assert.match(disc.stdout, /Scanned 2 run log\(s\)/);
       assert.equal(skippedLines(disc.stderr).length, 2, disc.stderr);
       const discJson = await runCli(["discover", "--json"], env);
-      assert.equal(discJson.code, 0, discJson.stderr);
+      assert.equal(discJson.code, 2, discJson.stderr);
       const dj = JSON.parse(discJson.stdout);
       assert.equal(dj.scanned_runs, 2);
       assert.equal(dj.skipped_records, 2);
-      assert.equal(skippedLines(discJson.stderr).length, 0);
+      // VAN-404: the line goes to stderr with --json too.
+      assert.equal(skippedLines(discJson.stderr).length, 2);
 
       const search = await runCli(["search", "openai", "--json"], env);
-      assert.equal(search.code, 0, search.stderr);
+      assert.equal(search.code, 2, search.stderr);
       const sj = JSON.parse(search.stdout);
       assert.equal(sj.matches, 2);
       assert.equal(sj.skipped_records, 2);
@@ -333,14 +336,14 @@ describe("VAN-593 readers", () => {
       assert.equal(skippedLines(searchText.stderr).length, 2, searchText.stderr);
 
       const cov = await runCli(["coverage", "--json"], env);
-      assert.equal(cov.code, 0, cov.stderr);
+      assert.equal(cov.code, 2, cov.stderr);
       assert.equal(JSON.parse(cov.stdout).skipped_records, 2);
       const covText = await runCli(["coverage"], env);
-      assert.equal(covText.code, 0, covText.stderr);
+      assert.equal(covText.code, 2, covText.stderr);
       assert.equal(skippedLines(covText.stderr).length, 2, covText.stderr);
 
       const exp = await runCli(["export", `--jsonl=${join(home, "out.jsonl")}`, "--dry-run", "--json"], env);
-      assert.equal(exp.code, 0, exp.stderr);
+      assert.equal(exp.code, 2, exp.stderr);
       assert.equal(JSON.parse(exp.stdout).skipped_records, 2);
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -352,11 +355,11 @@ describe("VAN-593 readers", () => {
     try {
       const env = baseEnv(home);
       const prove = await runCli(["prove", "--format=md"], env);
-      assert.equal(prove.code, 0, prove.stderr);
+      assert.equal(prove.code, 2, prove.stderr);
       assert.match(prove.stderr, /Using most recent run log: .*0xlegacy0\.json/);
       assert.equal(skippedLines(prove.stderr).length, 2, prove.stderr);
       const tail = await runCli(["tail", "--json"], env);
-      assert.equal(tail.code, 0, tail.stderr);
+      assert.equal(tail.code, 2, tail.stderr);
       assert.equal(JSON.parse(tail.stdout).trace_id, "0xlegacy0");
       const diff = await runCli(["diff", "0xvalid3", "0xlegacy0", "--json"], env);
       assert.equal(diff.code, 0, diff.stderr);

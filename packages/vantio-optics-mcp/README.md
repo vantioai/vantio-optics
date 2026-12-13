@@ -66,7 +66,7 @@ Local checkout:
 
 1. **Optics** (free, this MCP) — observe only
 2. **Phantom Engine** — in development (Roadmap)
-3. **Enterprise** — contact Vantio
+3. **Enterprise** — Roadmap
 
 ## License
 

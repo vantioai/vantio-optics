@@ -6,10 +6,10 @@ Use this file before answering questions about Vantio Optics. The version-matche
 
 | Install command people actually run | Version you may describe as installed |
 | --- | --- |
-| `npm install -g @vantio/cli` | `@vantio/cli@0.3.27` (npm latest on 2026-11-19) |
-| `pip install vantio-agent-sdk` | `vantio-agent-sdk==3.1.2` (PyPI latest on 2026-11-19) |
+| `npm install -g @vantio/cli@0.3.27` | `@vantio/cli@0.3.27` (npm latest, checked 2026-12-13) |
+| `pip install 'vantio-agent-sdk==3.1.2'` | `vantio-agent-sdk==3.1.2` (PyPI latest, checked 2026-12-13) |
 
-This git tree contains CLI **0.3.27** and Python **3.1.2**, the same versions the registries serve. Describe only commands in `vantio --help` for 0.3.27 as part of `npm install -g @vantio/cli`. Python 3.0.14 is an older pin, not the unpinned install.
+The registries serve CLI **0.3.27** and Python **3.1.2** (read 2026-11-19). This git tree holds an unpublished CLI release candidate, **0.4.0**, and Python **3.1.3**, which is not on PyPI. Describe only commands in `vantio --help` for 0.3.27 as part of `npm install -g @vantio/cli@0.3.27`. Python 3.0.14 is an older pin, not the unpinned install.
 
 `contract_version` is `unstable-pre-1.0`. Command `--json` output starts with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. Keys are snake_case, and a call's destination is `host`. A change to the keys bumps `schema`. Run files on disk have their own keys.
 

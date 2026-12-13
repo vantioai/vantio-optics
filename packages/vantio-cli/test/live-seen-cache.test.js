@@ -314,10 +314,15 @@ setTimeout(() => {}, 4000); // stay alive: the exit flush must not be what write
     const read = () => {
       try { return readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
     };
-    while (read().length < 21 && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
+    // VAN-710: the first call is exported as its observation plus a
+    // new_destination alert, as a one-shot export does: 21 calls, 22 events.
+    while (read().length < 22 && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
     const events = read();
-    assert.deepEqual(events.map((e) => e.path), Array.from({ length: 21 }, (_v, i) => `/v1/${i}`));
-    assert.equal(events[0].kind, "new_destination");
+    const observations = events.filter((e) => e.kind === "observation");
+    assert.deepEqual(observations.map((e) => e.path), Array.from({ length: 21 }, (_v, i) => `/v1/${i}`));
+    const alerts = events.filter((e) => e.kind === "new_destination");
+    assert.deepEqual(alerts.map((e) => e.path), ["/v1/0"]);
+    assert.equal(events.length, 22);
     child.kill("SIGKILL");
   } finally {
     follow.kill("SIGINT");

@@ -47,7 +47,7 @@ vantio discover: skipped /home/me/.vantio/runs/0xabc.json: does not match run-re
 vantio prove: skipped /home/me/.vantio/runs/0xdef.json: schema_version 4 is newer than this reader (3); update @vantio/cli
 ```
 
-With `--json`, no line is printed and the output has `skipped_records`, the number skipped. `optics_list_runs` in the MCP server returns `skipped_records` too, and the server writes the stderr line (stdout carries the protocol).
+With `--json`, the line still goes to stderr, stdout stays the JSON document, and the output has `skipped_records`, the number skipped. A file that cannot be read or is not valid JSON is skipped and counted the same way (`could not read the file (...)`). A command that skipped any file exits 2 (VAN-404). `optics_list_runs` in the MCP server returns `skipped_records` too, and the server writes the stderr line (stdout carries the protocol).
 
 When one record is asked for by id (`prove --run`, `tail --run`, `search --run`, `diff`) and it is skipped, the command prints the one line and exits 1. Without an id, `prove` and `tail` use the newest record that is read. `prove --from <file>` renders a file that is not a run record as before.
 
@@ -80,6 +80,9 @@ Minor 1 added these fields. They are optional in the schema, so a 3.0 record sti
 | `calls_limit`, `calls_dropped` | With `truncated: true`: the most calls listed, and the calls counted but not listed. |
 | `calls_deferred` | First sightings that waited for a busy seen lock. 0 when none. |
 | `journal_lines_dropped` | `live.jsonl` lines not written (full queue, lock busy at exit, write error). 0 when none. |
+| `child_processes_unfinished` | `vantio run`, final record: child processes or worker threads whose calls may not all be in `calls`. Above 0 reads partial. |
+| `sampler_interval_ms`, `sampling_gap` | `vantio run`, final record: the `/proc` sample interval, and why a slower interval may have missed a socket (`native_child`, `hook_not_confirmed`). A `sampling_gap` reads partial. |
+| `final_flush` | `true` in a final record the Node or Python hook finished writing at exit. A running record never has it. A program ended by a signal other than `SIGKILL` reads complete only when it is `true`. |
 
 ## Minor 2: W3C ids for OTLP export (VAN-594)
 

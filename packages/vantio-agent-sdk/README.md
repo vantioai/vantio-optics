@@ -56,8 +56,7 @@ await shield(async () => {
   await reportAnomaly({
     target_host:   "api.openai.com",
     bytes_severed: 14382,
-    // VantioActionTaken: "OBSERVED" | "ALLOWED" | "REDACTED" | "BLOCKED_HOST" | "BLOCKED_SIZE" | "BLOCKED_SPEND"
-    action_taken:  "BLOCKED_HOST",
+    action_taken:  "OBSERVED",
     pid:           process.pid,
   });
 });
@@ -67,37 +66,26 @@ Requires `VANTIO_CLOUD_INGEST=true` and `VANTIO_API_KEY` to be set. Non-fatal �
 
 ---
 
-## Policy & redaction (Vantio Phantom Engine)
+## `fetchPolicy()` and `redactPII()`: placeholders, no policy and no redaction
 
-Enforcement policy is served by the Phantom Engine control plane; the SDK applies it **locally** — Vantio is not a network proxy. The SDK ships two building blocks so you can fetch and enforce that policy yourself.
+These two functions are exported so existing imports keep working. In this package they do nothing to your traffic:
 
-### `fetchPolicy(apiKey, opts?)` — load the cloud-managed policy
-
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
-
-```ts
-import { fetchPolicy, type VantioPolicy } from "@vantio/agent-sdk";
-
-const policy: VantioPolicy = await fetchPolicy(process.env.VANTIO_API_KEY!);
-// { enforce, redact_pii, pii_types, allowed_hosts,
-//   blocked_hosts, max_request_bytes, spend_cap_usd }
-```
-
-GETs `/api/v1/config` with the `x-vantio-identity` header. **Fails open:** on any error — network failure, non-2xx, malformed body, or timeout — it returns a permissive copy of `DEFAULT_POLICY` so an unreachable control plane can never block your agent. Options: `ingestUrl`, `timeoutMs` (default 5000), `signal`.
-
-### `redactPII(text, piiTypes?)` — strip PII locally
+- `fetchPolicy(apiKey, opts?)` makes no network call and does not send `apiKey`. It prints one warning and returns a fresh copy of `DEFAULT_POLICY`, with `enforce` and `redact_pii` set to `false`.
+- `redactPII(text, piiTypes?)` does not change the text. It prints one warning and returns `{ text, redactions: [] }`, with `text` unchanged.
 
 ```ts
-import { redactPII } from "@vantio/agent-sdk";
+import { fetchPolicy, redactPII } from "@vantio/agent-sdk";
 
-const { text, redactions } = redactPII("ssn 123-45-6789, mail a@b.com");
-// text       → "ssn [VANTIO_REDACTED:SSN], mail [VANTIO_REDACTED:EMAIL]"
-// redactions → ["ssn", "email"]
+const policy = await fetchPolicy("unused");
+// policy.enforce === false, policy.redact_pii === false (no network call)
+
+const { text, redactions } = redactPII("mail a@b.com");
+// text === "mail a@b.com", redactions.length === 0
 ```
 
-A pure, side-effect-free function — **nothing ever leaves your process.** Supports `ssn`, `email`, `credit_card`, and `phone` (defaults to all four), using the same patterns and `[VANTIO_REDACTED:LABEL]` tokens as the CLI interceptor.
+The `VantioPolicy` type and the `VantioActionTaken` union are exported for typing only. Optics does not read a policy and does not act on one.
 
-The `VantioActionTaken` union (`"OBSERVED" | "ALLOWED" | "REDACTED" | "BLOCKED_HOST" | "BLOCKED_SIZE" | "BLOCKED_SPEND"`) is also exported for typing your own enforcement reporting.
+Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is in development. They are not built, and nothing in this package depends on them.
 
 ---
 
@@ -133,7 +121,7 @@ Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a sep
 No code changes for Node — use the CLI:
 
 ```bash
-npx @vantio/cli run node agent.js
+npx -y @vantio/cli@0.3.27 run node agent.js
 ```
 
 Python needs [`vantio-agent-sdk`](https://pypi.org/project/vantio-agent-sdk) on that interpreter. Prefixing `vantio run python` does not intercept by itself.

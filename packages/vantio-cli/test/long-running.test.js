@@ -813,7 +813,10 @@ writeFileSync(marker, "");
     assert.equal(log.run_state, undefined);
     assert.equal(log.pid, pid);
     const paths = log.calls.map((c) => c.path).filter(Boolean);
-    assert.deepEqual([...new Set(paths)].sort(), ["/parent-first", "/parent-more"]);
+    // VAN-709: the children's calls reach the final record, which `vantio run`
+    // writes after the program ends. They never replace the parent's record.
+    assert.deepEqual([...new Set(paths)].sort(), ["/child", "/parent-first", "/parent-more"]);
+    assert.equal(paths.filter((p) => p === "/child").length, 3, "each child's call is in the final record once");
     assert.ok(paths.length > 20, "the parent's calls are in the final record");
     rmSync(h.home, { recursive: true, force: true });
   });
