@@ -519,6 +519,62 @@ describe("policy suggest merges environments into the Contract A manifest (VAN-5
     });
   });
 
+  // VAN-541 limits (Zach, 2026-12-05). One negative test per limit not covered above.
+  test("limit: under strace it opens only run files, the runs folder and the HMAC file under HOME, and opens no socket", (t) => {
+    if (spawnSync("strace", ["-V"]).status !== 0) { t.skip("strace not on PATH"); return; }
+    inHome("trace", (home) => {
+      const vantio = join(home, ".vantio");
+      writeRuns(join(vantio, "runs"), [runLog("0xt1", [call("api.example.test", { port: 443 })])]);
+      writeFileSync(join(vantio, "runs", "notes.txt"), "not a run file\n");
+      writeFileSync(join(vantio, "config.json"), JSON.stringify({ apiKey: "placeholder" }));
+      writeFileSync(join(vantio, "seen-destinations.json"), "{}");
+      writeFileSync(join(vantio, "mcp-observations.jsonl"), `${JSON.stringify({ tool_hmac: "ab" })}\n`);
+      const log = join(home, "strace.txt");
+      const env = { ...process.env, HOME: home, VANTIO_TELEMETRY: "0", VANTIO_TELEMETRY_DISABLED: "1" };
+      delete env.VANTIO_HOME;
+      const r = spawnSync("strace", ["-f", "-qq", "-e", "trace=open,openat,socket,connect", "-o", log, process.execPath, CLI_PATH,
+        "policy", "suggest", "--target-environment", "staging", "--environment", "staging"], { encoding: "utf8", env, timeout: 60000 });
+      assert.equal(r.status, 0, r.stderr);
+      const lines = readFileSync(log, "utf8").split("\n");
+      assert.deepEqual(lines.filter((l) => /\b(socket|connect)\(/.test(l)), [], "no socket and no connect: no Enterprise or network call");
+      const opened = lines.map((l) => (l.match(/open(?:at)?\([^"]*"([^"]+)"/) || [])[1]).filter((p) => p && p.startsWith(home) && p !== log);
+      assert.deepEqual([...new Set(opened)].sort(), [
+        join(vantio, "mcp-observations.jsonl"),
+        join(vantio, "runs"),
+        join(vantio, "runs", "0xt1.json"),
+      ]);
+    });
+  });
+
+  test("limit: no file open, port or image digest is invented", () => {
+    inHome("invent", (home) => {
+      const runs = writeRuns(join(home, "staging"), [runLog("0xi1", [call("api.example.test"), call("files.example.test", { method: "PUT" })], { program: "/usr/bin/node" })]);
+      const { code, json, stdout, stderr } = suggestJson(["--target-environment", "staging", "--runs", runs, "--environment", "staging"], home);
+      assert.equal(code, 0, stderr);
+      // Ports: a call with no stored port stays absent.
+      for (const e of json.entries.filter((x) => x.key.class === "reach")) assert.equal(e.key.port, "absent", e.key.host);
+      assert.doesNotMatch(stdout, /"port":\s*\d/);
+      // Image digest: none named, so none appears.
+      assert.equal(json.image, "none");
+      for (const e of json.entries) assert.equal(e.image, "unbound");
+      assert.equal(json.read.runs[0].run_image, "unbound");
+      assert.doesNotMatch(stdout, /sha256:/);
+      // File opens: the run record has none, so there is no file or path entry.
+      assert.deepEqual([...new Set(json.entries.map((e) => e.key.class))].sort(), ["executable", "reach"]);
+      assert.doesNotMatch(stdout, /"(paths|files|file_opens|touch)"\s*:/);
+    });
+  });
+
+  test("limit: a missing default runs folder is an empty run with no default provider host", () => {
+    inHome("nofolder", (home) => {
+      const { code, json, stdout, stderr } = suggestJson(["--target-environment", "staging", "--environment", "staging"], home);
+      assert.equal(code, 0, stderr);
+      assert.deepEqual(json.entries, []);
+      assert.equal(json.read.runs[0].run_files, 0);
+      assert.doesNotMatch(stdout, /openai|anthropic|googleapis|"host"/i);
+    });
+  });
+
   test("the modules load no network module, write no signature and keep retired or overclaiming words out", () => {
     for (const file of ["policy-suggest.cjs", "observation-digest.cjs"]) {
       const src = readFileSync(join(__dirname, "..", "bin", file), "utf8");
