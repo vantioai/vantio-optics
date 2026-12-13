@@ -8,7 +8,7 @@ Optics keeps one JSON object per trace id. The shape is `unstable-pre-1.0`. Node
 | --- | --- |
 | Node interceptor | `$VANTIO_HOME/runs` if `VANTIO_HOME` is set, otherwise `~/.vantio/runs` |
 | Python SDK | Same rule: `VANTIO_HOME` or `~/.vantio`, then `runs` |
-| CLI reader (`prove`, `search`, `tail`, `diff`, `discover`, `status`) | `~/.vantio/runs` only. `VANTIO_HOME` is ignored. |
+| CLI reader (`prove`, `search`, `tail`, `diff`, `discover`, `status`) | `$VANTIO_HOME/runs` when `VANTIO_HOME` is set and not blank, otherwise `~/.vantio/runs`. A blank value is treated as unset. |
 | `@vantio/optics-mcp@0.1.2` | Honors `VANTIO_HOME`, otherwise `~/.vantio/runs` |
 
 File name: the trace id, characters outside `[A-Za-z0-9_-]` replaced with `_`, truncated to 80 characters, plus `.json`. Writing the same trace id again replaces the file.
@@ -37,7 +37,10 @@ Node writes on every exit hook, including zero calls. Python returns without wri
 | `scope.runtimes`, `scope.hooks` | Node writes `["node"]` and its hook families. Python writes `["python"]` and its hook families. `vantio run` keeps them. | Hooks a writer installs. A library that is not installed is not hooked. Empty `runtimes` means no in-process hook wrote the file. |
 | `scope.proc_sampling` | `vantio run` sets it when it sampled `/proc` sockets. | With empty `runtimes`, `/proc` sampling was the only source. |
 | `exit_code`, `exit_signal` | `vantio run`, final record. | How the program ended. Every report shows it as Program exit, and `prove --json` has `exit_code` and `exit_signal`. |
-| `truncated`, `calls_dropped`, `calls_deferred` | Writers write `truncated: false` when they left no call out. | `prove` reads `partial` when `truncated` is `true` or a dropped or deferred count is above 0. It reads `complete` only when the run is finished, the program was not ended by a signal (`exit_signal`), the origin is `real` or `demo`, a runtime hook attached (not `/proc` sampling alone), and `truncated` is `false`. Otherwise `unknown`, with the reason. |
+| `child_processes_unfinished` | `vantio run`, final record (VAN-709). Child processes or worker threads of the run that had not finished writing their calls. | Above 0 reads `partial`, with the reason. Calls the children finished writing are in `calls` with their `pid` and `program`. |
+| `sampler_interval_ms`, `sampling_gap` | `vantio run`, final record (VAN-709). The `/proc` sample interval, and `native_child` or `hook_not_confirmed` when it was above 20 ms and `/proc` was the only source for some process (else null). | A `sampling_gap` reads `partial` with the reason `sampling interval <n>ms`. |
+| `final_flush` | Node and Python hooks, final record only: `true` when the hook finished its last write at exit. A running record never has it. | A program ended by a signal other than `SIGKILL` can read `complete` only when this is `true`. |
+| `truncated`, `calls_dropped`, `calls_deferred` | Writers write `truncated: false` when they left no call out. | `prove` reads `partial` when `truncated` is `true` or a dropped or deferred count is above 0. It reads `complete` only when the run is finished, the program was not ended by a signal (`exit_signal`) or was ended by one other than `SIGKILL` after the hook recorded its final write (`final_flush: true`; the signal is shown), the origin is `real` or `demo`, a runtime hook attached (not `/proc` sampling alone), and `truncated` is `false`. Otherwise `unknown`, with the reason. |
 
 ## Read
 

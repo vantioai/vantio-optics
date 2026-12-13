@@ -2,13 +2,13 @@
 
 Optics is local. A fresh CLI install needs no account and no API key. The record is metadata: host, size, timing, and process. Prompts and completions are absent from the record.
 
-Versions, checked on 2026-12-09: the published packages are `@vantio/cli@0.3.27` and, for Python, `vantio-agent-sdk==3.1.2`. This git tree builds CLI 0.3.27 and Python 3.1.3. Install the Python SDK version that matches the CLI you run: the published 3.1.2 with the published CLI, or the wheel built from the same tree as your CLI. Details: [INSTALLATION.md](INSTALLATION.md).
+Versions, checked on 2026-12-09: the published packages are `@vantio/cli@0.3.27` and, for Python, `vantio-agent-sdk==3.1.2`. This git tree builds CLI 0.4.0 (unpublished candidate) and Python 3.1.3. Install the Python SDK version that matches the CLI you run: the published 3.1.2 with the published CLI, or the wheel built from the same tree as your CLI. Details: [INSTALLATION.md](INSTALLATION.md).
 
 ## 1. Install the CLI
 
 ```bash
 # Example status: illustrative
-npm install -g @vantio/cli
+npm install -g @vantio/cli@0.3.27
 vantio --version
 ```
 
