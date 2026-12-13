@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Fail when the package code here drifts from vantio-open-core main.
+"""Fail when the package code here drifts from a vantio-open-core checkout.
+
+Pass the open-core checkout of the matching branch: main for main, and the
+open-core branch of a release candidate for that candidate.
 
 During the freeze in docs/publishing.md, vantio-open-core still publishes
-@vantio/cli 0.3.26 and vantio-agent-sdk 3.1.2 from sealed bytes. The package
+@vantio/cli 0.3.27 and vantio-agent-sdk 3.1.2 from sealed bytes. The package
 code in this repository must stay byte-identical to open-core so the public
-home shows the code that ships.
+home shows the code that ships. The owner execute bit must match too: npm and
+git take a file's mode from the checkout, so a bin that is 0755 on one side and
+0644 on the other ships differently (VAN-254, VAN-585).
 
 Allowed differences:
-- README.md and CHANGELOG.md in each package
-- tests under test/ or tests/
+- README.md and CHANGELOG.md in each package, in bytes and in mode
+- tests under test/ or tests/, in bytes and in mode
 - repository, bugs, and homepage links in package.json and server.json, and
   the [project.urls] table in pyproject.toml
-- files listed in OPEN_CORE_ONLY, which stay in open-core only
+- files listed in OPEN_CORE_ONLY, each with its reason, which stay in
+  open-core only
 
 Usage: check_open_core_drift.py <path-to-open-core-checkout>
 """
@@ -20,6 +26,7 @@ from __future__ import annotations
 
 import json
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -35,8 +42,13 @@ FREE_TEXT = {"README.md", "CHANGELOG.md"}
 TEST_DIRS = {"test", "tests"}
 LINK_KEYS = {"repository", "bugs", "homepage"}
 OPEN_CORE_ONLY = {
-    "packages/vantio-cli/LEAVE_ENGINEERING_GAP.md",
-    "packages/vantio-optics-mcp/package-lock.json",
+    # Internal engineering notes for the frozen 0.3.26 line. Not public text.
+    "packages/vantio-cli/LEAVE_ENGINEERING_GAP.md":
+        "internal engineering notes; the public repository does not ship them",
+    # This repository is a pnpm workspace and CONTRIBUTING.md forbids
+    # package-lock.json here; open-core installs the MCP package with npm.
+    "packages/vantio-optics-mcp/package-lock.json":
+        "npm lockfile for open-core's install; this repository uses pnpm-lock.yaml",
 }
 
 
@@ -74,6 +86,14 @@ def normalized(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def executable(path: Path) -> bool:
+    return bool(path.stat().st_mode & stat.S_IXUSR)
+
+
+def mode_word(flag: bool) -> str:
+    return "executable" if flag else "not executable"
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
@@ -98,6 +118,12 @@ def main(argv: list[str]) -> int:
                 continue
             if normalized(here / rel) != normalized(core / rel):
                 problems.append(f"differs: {rel}")
+            ours_x = executable(here / rel)
+            theirs_x = executable(core / rel)
+            if ours_x != theirs_x:
+                problems.append(
+                    f"mode differs: {rel} (vantio-optics {mode_word(ours_x)}, open-core {mode_word(theirs_x)})"
+                )
     if problems:
         print("Package code drifted from vantio-open-core main:")
         for line in problems:

@@ -9,8 +9,6 @@ export const MAX_TOOLS = 256;
 export const MAX_SESSIONS = 64;
 export const MAX_TOMBSTONES = 64;
 export const MAX_PENDING = 128;
-export const MAX_RETAIN_KEYS = 8;
-export const MAX_RETAIN_BYTES = 512;
 export const MAX_NAME = 128;
 export const MAX_NESTED_OBJECTS = 8;
 export const MAX_NESTED_BYTES = 64 * 1024;
@@ -18,9 +16,8 @@ export const MAX_CANON = 64 * 1024;
 export const MAX_PROPERTY_NAMES = 64;
 export const MAX_ENUM = 16;
 export const MAX_TAPS = 64;
-export const MAX_GATES = 64;
 
-export const ACTIONS = ["ALLOW", "LOG", "WOULD_BLOCK", "BLOCK", "GAP"];
+export const ACTIONS = ["ALLOW", "LOG", "WOULD_FLAG", "GAP"];
 
 export const KNOWN_METHODS = [
   "initialize",
