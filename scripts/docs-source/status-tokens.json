@@ -1,0 +1,38 @@
+{
+  "schema": "vantio.docs-source.status-tokens/v1",
+  "note": "Ported from vantio-open-core docs/governance/STATUS-TOKENS.json (main a56bdfe2), refreshed for the --json contract vantio.optics.cli.v1 (VAN-588). Every optics_status / application_status literal the source writes must be a display token. Optics records OBSERVED only; the other action tokens stay in the Node SDK type so older code compiles.",
+  "schema_status": "unstable-pre-1.0",
+  "cli_schema": "vantio.optics.cli.v1",
+  "display_source": "packages/vantio-cli/bin/optics-cx.cjs",
+  "display_doc": "docs/products/optics/STATUS-AND-OUTCOMES.md",
+  "display_tokens": [
+    "OBSERVED",
+    "NOT_OBSERVED",
+    "UNSUPPORTED",
+    "UNAVAILABLE",
+    "APPLICATION_ERROR",
+    "OPTICS_ERROR",
+    "PARTIAL",
+    "SUCCESS"
+  ],
+  "status_literal_scan": [
+    "packages/vantio-cli/bin",
+    "packages/vantio-optics-mcp/src",
+    "packages/vantio-optics-mcp/bin",
+    "packages/vantio-agent-sdk-py/vantio"
+  ],
+  "action_source": "packages/vantio-agent-sdk/src/index.ts",
+  "action_doc": "packages/vantio-agent-sdk/README.md",
+  "action_tokens": [
+    "OBSERVED",
+    "ALLOWED",
+    "REDACTED",
+    "BLOCKED_HOST",
+    "BLOCKED_SIZE",
+    "BLOCKED_SPEND",
+    "ENFORCEMENT_GAP",
+    "DRY_RUN_BLOCKED_HOST",
+    "DRY_RUN_BLOCKED_SIZE",
+    "DRY_RUN_BLOCKED_SPEND"
+  ]
+}

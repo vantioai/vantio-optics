@@ -15,6 +15,7 @@ Operating guide for Cursor cloud agents in this repository. Product behavior sta
 | `docs/` | Product, privacy, and publishing docs. |
 | `scripts/check_open_core_drift.py` | Optional manual comparison with open-core `main` (not run in CI). |
 | `scripts/check_llms_full.mjs` | Checks that `docs/products/optics/llms-full.txt` matches the manual pages. |
+| `scripts/check_docs_source.mjs` | Checks exports, env vars, status tokens, supported paths, host catalogs and pack lists against the docs. Specs in `scripts/docs-source/`. |
 | `.github/workflows/ci.yml` | Install, lint, typecheck, test, and build. |
 | `.github/workflows/publish.yml` | `workflow_dispatch` only. Upload jobs are disabled. |
 | `.cursor/rules/` | Agent rules: workflow, tests, evidence, safety, claims. |
