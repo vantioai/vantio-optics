@@ -28,7 +28,7 @@ Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved. Th
 ## Record gaps
 
 - Node writes a file for zero calls. Python writes only when at least one call was stored. "No file" means different things.
-- CLI readers ignore `VANTIO_HOME`. Writers and the MCP reader honor it.
+- `vantio prove`, `search`, `tail`, `diff`, `discover`, and `status` read `~/.vantio/runs` only and ignore `VANTIO_HOME`. Writers and the MCP reader honor it. `vantio coverage`, `destinations`, and `export` read `~/.vantio` and `VANTIO_HOME`.
 - Node provider labels are substring guesses. Published Python labels are `"other"`.
 - The same trace id overwrites one file. Prefix search can hit the wrong file.
 - A crash during the single write can leave a partial file. Write errors are swallowed.

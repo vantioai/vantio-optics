@@ -321,7 +321,7 @@ vantio run --summary node agent.js
 
 `vantio run` attaches the interceptor for `node`, `npx`, `tsx`, and `ts-node`. A Node process started without `vantio run` is not attached.
 
-When the child exits, the CLI writes `~/.vantio/runs/<trace-id>.json`, including when no in-scope call happened. Commands that read logs use `~/.vantio/runs` from the home directory. They do not read `VANTIO_HOME`. If you set `VANTIO_HOME`, the writer and the reader can diverge. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+When the child exits, the CLI writes `~/.vantio/runs/<trace-id>.json`, including when no in-scope call happened. `vantio prove`, `search`, `tail`, `diff`, `discover`, and `status` read `~/.vantio/runs` from the home directory. They do not read `VANTIO_HOME`. If you set `VANTIO_HOME`, the writer and those readers can diverge. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## 4. Wrap a Python agent
 
@@ -449,7 +449,7 @@ npx -y @vantio/optics-mcp@0.1.2
 
 The npm description text still contains an older product phrase. This manual's name for the product is Vantio Optics. Tools in the 0.1.2 server include `optics_list_runs`, `optics_get_run`, `optics_prove`, `optics_discover_local`, `optics_explain`, and `optics_upgrade_path`. The upgrade tool points at Phantom Engine. This manual does not reproduce Phantom Engine setup.
 
-The MCP reader honors `VANTIO_HOME`. The CLI reader does not. See [RECORD-REFERENCE.md](RECORD-REFERENCE.md).
+The MCP reader honors `VANTIO_HOME`. `vantio prove`, `search`, `tail`, `diff`, `discover`, and `status` do not. See [RECORD-REFERENCE.md](RECORD-REFERENCE.md).
 
 The package version is 0.1.2. The server constructor in this source tree reports version `0.1.0` on the MCP server object. Use the package version when you talk about what npm installed.
 
@@ -567,18 +567,18 @@ FILE: PYTHON-GUIDE.md
 
 # Python guide
 
-Registry check: 2026-10-21. The unpinned install is 3.1.1. This git tree is 3.1.2.
+Registry check: 2026-10-21. The unpinned install is 3.1.1. This git tree is 3.1.3.
 
 | | Published install | This git tree |
 | --- | --- | --- |
 | Package | `vantio-agent-sdk` | `vantio-agent-sdk` |
-| Version | **3.1.1** | **3.1.2**, not on PyPI |
-| `pip install vantio-agent-sdk` | Installs 3.1.1 | Does not install 3.1.2 |
+| Version | **3.1.1** | **3.1.3**, not on PyPI |
+| `pip install vantio-agent-sdk` | Installs 3.1.1 | Does not install 3.1.3 |
 | Telemetry gate | Off unless `VANTIO_TELEMETRY=1`. The wheel's `vantio/_telemetry.py` matches this tree. | Same file |
 | `schema_status` on the run file | `unstable-pre-1.0` in the 3.1.1 wheel | `unstable-pre-1.0` |
-| `vantio/_http_observe.py` | The 3.1.1 wheel | Larger than the 3.1.1 wheel. Do not describe 3.1.2 as the published package. |
+| `vantio/_http_observe.py` | The 3.1.1 wheel | Larger than the 3.1.1 wheel. Do not describe 3.1.3 as the published package. |
 
-`vantio-agent-sdk==3.0.14` is an older release. Its telemetry and HTTP notes stay in [shield() on 3.0.14](#shield-on-3014). CLI `@vantio/cli@0.3.27` is the published reader. This tree's CLI is 0.3.26. Display rules are in [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
+`vantio-agent-sdk==3.0.14` is an older release. Its telemetry and HTTP notes stay in [shield() on 3.0.14](#shield-on-3014). CLI `@vantio/cli@0.3.27` is the published reader. This tree's CLI is 0.3.27. Display rules are in [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
 ## Install the published SDK
 
@@ -653,9 +653,9 @@ A local check of the published 3.0.14 wheel, using `urllib.request.urlopen` agai
 
 ## Published 3.1.1, from the 3.1.0 record
 
-`pip install vantio-agent-sdk` on 2026-10-21 installs 3.1.1. The package changelog records 3.1.1 as no SDK behavior change from 3.1.0. The 3.1.1 wheel writes `vantio_run_log` `"1"`, `schema_version` 2, `schema_status` `unstable-pre-1.0`, and `workflow` `sight_loop`. Its telemetry, outcome, process-wrap, and `sdk.py` modules match this tree. Its HTTP observe module does not match 3.1.2.
+`pip install vantio-agent-sdk` on 2026-10-21 installs 3.1.1. The package changelog records 3.1.1 as no SDK behavior change from 3.1.0. The 3.1.1 wheel writes `vantio_run_log` `"1"`, `schema_version` 2, `schema_status` `unstable-pre-1.0`, and `workflow` `sight_loop`. Its telemetry, outcome, process-wrap, and `sdk.py` modules match this tree. Its HTTP observe module does not match this tree's 3.1.3.
 
-The bullets below are the 3.1.0 record. They are not a line-by-line description of the larger 3.1.2 file. The 3.1.2 changelog adds a live destination record. That addition is source, not the 3.1.1 wheel.
+The bullets below are the 3.1.0 record. They are not a line-by-line description of the larger 3.1.3 file in this tree. The 3.1.2 changelog adds a live destination record. That addition is source, not the 3.1.1 wheel.
 
 In the 3.1.0 record published as 3.1.1:
 
@@ -1396,7 +1396,7 @@ Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved. Th
 ## Record gaps
 
 - Node writes a file for zero calls. Python writes only when at least one call was stored. "No file" means different things.
-- CLI readers ignore `VANTIO_HOME`. Writers and the MCP reader honor it.
+- `vantio prove`, `search`, `tail`, `diff`, `discover`, and `status` read `~/.vantio/runs` only and ignore `VANTIO_HOME`. Writers and the MCP reader honor it. `vantio coverage`, `destinations`, and `export` read `~/.vantio` and `VANTIO_HOME`.
 - Node provider labels are substring guesses. Published Python labels are `"other"`.
 - The same trace id overwrites one file. Prefix search can hit the wrong file.
 - A crash during the single write can leave a partial file. Write errors are swallowed.

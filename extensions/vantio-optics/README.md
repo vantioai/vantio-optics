@@ -18,7 +18,7 @@ Observe-only **Vantio Optics** commands for VS Code. Thin wrappers over the Vant
 npm install -g @vantio/cli@0.3.27
 ```
 
-0.3.24 is the npm release checked on 2026-10-21.
+0.3.27 is the npm release checked on 2026-11-19.
 
 Optics must have local run logs under `~/.vantio/runs` (from `vantio run`, SDK `@shield`, or equivalent).
 

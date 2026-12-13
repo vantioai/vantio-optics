@@ -75,7 +75,7 @@ npx -y @vantio/optics-mcp@0.1.2
 
 The npm description text still contains an older product phrase. This manual's name for the product is Vantio Optics. Tools in the 0.1.2 server include `optics_list_runs`, `optics_get_run`, `optics_prove`, `optics_discover_local`, `optics_explain`, and `optics_upgrade_path`. The upgrade tool points at Phantom Engine. This manual does not reproduce Phantom Engine setup.
 
-The MCP reader honors `VANTIO_HOME`. The CLI reader does not. See [RECORD-REFERENCE.md](RECORD-REFERENCE.md).
+The MCP reader honors `VANTIO_HOME`. `vantio prove`, `search`, `tail`, `diff`, `discover`, and `status` do not. See [RECORD-REFERENCE.md](RECORD-REFERENCE.md).
 
 The package version is 0.1.2. The server constructor in this source tree reports version `0.1.0` on the MCP server object. Use the package version when you talk about what npm installed.
 

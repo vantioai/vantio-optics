@@ -38,7 +38,7 @@ vantio run --summary node agent.js
 
 `vantio run` attaches the interceptor for `node`, `npx`, `tsx`, and `ts-node`. A Node process started without `vantio run` is not attached.
 
-When the child exits, the CLI writes `~/.vantio/runs/<trace-id>.json`, including when no in-scope call happened. Commands that read logs use `~/.vantio/runs` from the home directory. They do not read `VANTIO_HOME`. If you set `VANTIO_HOME`, the writer and the reader can diverge. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+When the child exits, the CLI writes `~/.vantio/runs/<trace-id>.json`, including when no in-scope call happened. `vantio prove`, `search`, `tail`, `diff`, `discover`, and `status` read `~/.vantio/runs` from the home directory. They do not read `VANTIO_HOME`. If you set `VANTIO_HOME`, the writer and those readers can diverge. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## 4. Wrap a Python agent
 
