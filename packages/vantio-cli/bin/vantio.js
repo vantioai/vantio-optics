@@ -1138,6 +1138,7 @@ function listRuns(dir, asJson = false) {
           if (kind.kind === "other") return null;
           if (!isReadable(kind)) {
             skippedRecords++;
+            markSkipped();
             process.stderr.write(skippedLine("prove", join(dir, f), kind));
             return null;
           }
@@ -1320,8 +1321,15 @@ const EXIT_SKIPPED = 2;
 // Records skipped while picking the latest run, for prove --json and tail --json.
 let latestRunSkips = 0;
 
-function skipUnreadable(err) {
+// Any skipped run file sets exit 2: one that cannot be read, and one that
+// does not match its schema or is newer (VAN-593). Zach, Dec 3: non-zero
+// "when anything was skipped".
+function markSkipped() {
   if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
+}
+
+function skipUnreadable(err) {
+  markSkipped();
   const detail = err && err.message ? String(err.message).split("\n")[0] : "unknown error";
   return { kind: "unreadable", reason: `could not read the file (${detail})` };
 }
@@ -1353,6 +1361,7 @@ function findMostRecentRun(dir, onSkip = null) {
       const kind = classifyRunRecord(log);
       if (!isReadable(kind)) {
         latestRunSkips++;
+        markSkipped();
         if (onSkip) onSkip(p, kind);
         continue;
       }
@@ -1509,7 +1518,9 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       const kind = classifyRunRecord(log);
       if (kind.kind !== "other" && !isReadable(kind)) {
         skippedRecords++;
-        if (!asJson) process.stderr.write(skippedLine("discover", filePath, kind));
+        markSkipped();
+        // One stderr line, also with --json; stdout stays the JSON (VAN-404).
+        process.stderr.write(skippedLine("discover", filePath, kind));
         continue;
       }
       if (log?.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
@@ -1696,6 +1707,7 @@ function listValidRunEntries(dir, sinceMs = null, onSkip = null) {
       const kind = classifyRunRecord(log);
       if (kind.kind === "other") continue;
       if (!isReadable(kind)) {
+        markSkipped();
         if (onSkip) onSkip(p, kind);
         continue;
       }
@@ -1796,7 +1808,7 @@ async function searchCommand(args) {
     entries = listValidRunEntries(dir, sinceMs, (p, kind) => {
       skippedRecords++;
       // VAN-404: an unreadable file is named on stderr even with --json.
-      if (!values.json || kind.kind === "unreadable") process.stderr.write(skippedLine("search", p, kind));
+      process.stderr.write(skippedLine("search", p, kind));
     });
   }
   // VAN-516 / VAN-611: the origin rule, as in discover. A run named by --run

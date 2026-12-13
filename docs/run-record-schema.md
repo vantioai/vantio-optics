@@ -47,7 +47,7 @@ vantio discover: skipped /home/me/.vantio/runs/0xabc.json: does not match run-re
 vantio prove: skipped /home/me/.vantio/runs/0xdef.json: schema_version 4 is newer than this reader (3); update @vantio/cli
 ```
 
-With `--json`, no line is printed and the output has `skipped_records`, the number skipped. A file that cannot be read or is not valid JSON is skipped and counted the same way, its line (`could not read the file (...)`) goes to stderr even with `--json`, and the command exits 2 (VAN-404). `optics_list_runs` in the MCP server returns `skipped_records` too, and the server writes the stderr line (stdout carries the protocol).
+With `--json`, the line still goes to stderr, stdout stays the JSON document, and the output has `skipped_records`, the number skipped. A file that cannot be read or is not valid JSON is skipped and counted the same way (`could not read the file (...)`). A command that skipped any file exits 2 (VAN-404). `optics_list_runs` in the MCP server returns `skipped_records` too, and the server writes the stderr line (stdout carries the protocol).
 
 When one record is asked for by id (`prove --run`, `tail --run`, `search --run`, `diff`) and it is skipped, the command prints the one line and exits 1. Without an id, `prove` and `tail` use the newest record that is read. `prove --from <file>` renders a file that is not a run record as before.
 

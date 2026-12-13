@@ -32,7 +32,7 @@ Browser traffic, a second language runtime, and a subprocess that drops the wrap
 
 ## A bad file is skipped
 
-When a `.json` file in the runs folder cannot be read or is not valid JSON, for example a record cut short by a crash, the readers skip it, read the other runs, and exit 2. `vantio prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations`, and `export` print one stderr line per skipped file:
+When a `.json` file in the runs folder cannot be read or is not valid JSON, for example a record cut short by a crash, or is a run record that does not match its schema or is from a newer schema, the readers skip it, read the other runs, and exit 2. `vantio prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations`, and `export` print one stderr line per skipped file:
 
 ```
 vantio search: skipped /home/me/.vantio/runs/0xabc.json: could not read the file (Unexpected end of JSON input)

@@ -128,6 +128,48 @@ describe("VAN-404: readers skip an unreadable run record", () => {
     }
   });
 
+  test("a schema-invalid record is skipped the same way: exit 2, one line, good run shown, --json parseable", async () => {
+    const home = homeWithBrokenRecord();
+    try {
+      const runs = join(home, ".vantio", "runs");
+      rmSync(join(runs, `${BROKEN}.json`));
+      // A run record that says schema v3 but has no calls array (VAN-593).
+      const now = new Date().toISOString();
+      writeFileSync(join(runs, "0xinvalid3.json"), JSON.stringify({
+        vantio_run_log: "1", schema_version: 3, plane: "optics", data_note: "Metadata only.", trace_id: "0xinvalid3",
+        program: "agent.js", system_hostname: "host", started_at: now, generated_at: now, duration_ms: 1, cli_version: "0.3.27",
+        summary: { total_calls: 0, total_bytes: 0, calls_without_host: 0, hosts: [] },
+      }));
+      for (const [cmd, args, json] of [
+        ["prove", ["prove", "--list"], false],
+        ["prove", ["prove", "--list", "--json"], true],
+        ["prove", ["prove", "--json"], true],
+        ["tail", ["tail", "--json"], true],
+        ["search", ["search", "openai"], false],
+        ["search", ["search", "openai", "--json"], true],
+        ["discover", ["discover", "--json"], true],
+        ["coverage", ["coverage", "--json"], true],
+        ["destinations", ["destinations", "--json"], true],
+      ]) {
+        const result = await runCli(args, home);
+        assert.equal(result.code, 2, `${args.join(" ")}: ${result.stderr}`);
+        const lines = skipLines(result.stderr, cmd);
+        assert.equal(lines.length, 1, `${args.join(" ")} one warning: ${result.stderr}`);
+        assert.match(lines[0], /0xinvalid3\.json: does not match run-record schema v3/);
+        if (json) {
+          const body = JSON.parse(result.stdout);
+          assert.equal(body.skipped_records, 1, `${args.join(" ")} skipped_records`);
+          assert.doesNotMatch(result.stdout, /skipped |does not match/, `${args.join(" ")} warning stays off stdout`);
+        }
+        if (cmd !== "coverage" && cmd !== "destinations") {
+          assert.match(result.stdout, /api\.openai\.com|0xgood/, `${args.join(" ")} shows the good run`);
+        }
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("every reader's help names exit 2 for skipped run files", async () => {
     const home = mkdtempSync(join(tmpdir(), "vantio-van404-help-"));
     try {

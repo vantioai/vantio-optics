@@ -564,6 +564,8 @@ function listRunLogs(roots) {
       const log = loaded.json;
       const kind = classifyRunRecord(log);
       if (kind.kind !== "other" && !isReadable(kind)) {
+        // Any skipped record sets exit 2 (VAN-404, Zach Dec 3).
+        if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
         skipped.push({ path, kind });
         continue;
       }
@@ -1950,13 +1952,10 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFi
   };
 }
 
-// One stderr line per skipped run record. With --json the count is in the
-// output as skipped_records instead (VAN-593).
-// A record that could not be read is named on stderr even with --json
+// One stderr line per skipped run record (VAN-593), also with --json
 // (VAN-404): stdout still carries only the JSON.
-function reportSkipped(cmd, bundle, asJson) {
+function reportSkipped(cmd, bundle) {
   for (const item of bundle.skippedRecords || []) {
-    if (asJson && item.kind.kind !== "unreadable") continue;
     process.stderr.write(skippedLine(cmd, item.path, item.kind));
   }
 }
