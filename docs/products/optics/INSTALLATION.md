@@ -8,7 +8,7 @@ Free Optics needs no account and no API key. The CLI does not read a saved key f
 | --- | --- |
 | Package | `@vantio/cli` |
 | Public version | `0.3.27` (npm latest on 2026-11-19) |
-| Source in this commit | `0.3.27`, the same bytes as the npm package |
+| Source in this commit | `0.4.0`, an unpublished release candidate. These pages describe the published npm release `0.3.27`. |
 | Command | `vantio` |
 | Engine | Node.js `>=18.3.0` |
 | License | MIT |
@@ -30,8 +30,8 @@ There is no curl installer at `https://vantio.ai/install.sh`.
 | Item | Value |
 | --- | --- |
 | Package | `vantio-agent-sdk` |
-| Public version | `3.1.1` (PyPI latest on 2026-10-21) |
-| Source in this commit | `3.1.2`, not the PyPI package |
+| Public version | `3.1.2` (current PyPI release) |
+| Documented release | published `3.1.2`. These pages do not claim this git tree matches that release. |
 | Interpreter | Python `>=3.10` |
 | License | MIT |
 
@@ -41,9 +41,9 @@ pip install 'vantio-agent-sdk==3.1.2'
 python -c 'import vantio; print(vantio.__version__)'
 ```
 
-The printed version on a fresh PyPI install is `3.1.1`. If you are working from this git tree, `vantio.__version__` is `3.1.2`. Those are different files for `vantio/_http_observe.py`. Telemetry in the 3.1.1 wheel matches this tree: off unless `VANTIO_TELEMETRY=1`. Read [PYTHON-GUIDE.md](PYTHON-GUIDE.md) before you describe HTTP outcomes.
+The printed version on a fresh PyPI install is `3.1.2`. These pages describe that published release. They do not claim this git tree's package version matches it. Telemetry stays off unless `VANTIO_TELEMETRY=1`. Read [PYTHON-GUIDE.md](PYTHON-GUIDE.md) before you describe HTTP outcomes.
 
-Pin `==3.1.1` for the current published package. An unpinned `pip install vantio-agent-sdk` resolved to 3.1.1 on the registry check for this manual. It will follow PyPI whenever a later release is published. `vantio-agent-sdk==3.0.14` remains available if you pin that older release.
+Pin `==3.1.2` for the current published package. An unpinned Python install follows whatever PyPI serves next, so these pages always pin. `vantio-agent-sdk==3.0.14` remains available if you pin that older release.
 
 ## Node SDK
 
@@ -66,7 +66,7 @@ This package does not write `~/.vantio/runs`. Recording for Node is the CLI inte
 | --- | --- |
 | Package | `@vantio/optics-mcp` |
 | Public version | `0.1.2` |
-| Role | Read local run logs. No enforcement tools. |
+| Role | Read local run logs. |
 
 ```bash
 # Example status: illustrative
@@ -75,7 +75,7 @@ npx -y @vantio/optics-mcp@0.1.2
 
 The npm description text still contains an older product phrase. This manual's name for the product is Vantio Optics. Tools in the 0.1.2 server include `optics_list_runs`, `optics_get_run`, `optics_prove`, `optics_discover_local`, `optics_explain`, and `optics_upgrade_path`. The upgrade tool points at Phantom Engine. This manual does not reproduce Phantom Engine setup.
 
-The MCP reader honors `VANTIO_HOME`. The CLI reader does not. See [RECORD-REFERENCE.md](RECORD-REFERENCE.md).
+The MCP reader and the CLI readers both honor `VANTIO_HOME`. See [RECORD-REFERENCE.md](RECORD-REFERENCE.md).
 
 The package version is 0.1.2. The server constructor in this source tree reports version `0.1.0` on the MCP server object. Use the package version when you talk about what npm installed.
 
@@ -85,6 +85,6 @@ The package version is 0.1.2. The server constructor in this source tree reports
 - It does not create a SQLite database.
 - It does not enroll a Linux system in Phantom Engine.
 - It does not turn on telemetry for the CLI. CLI telemetry stays off until `VANTIO_TELEMETRY=1`.
-- It does not change the telemetry gate. Published CLI 0.3.24 and Python 3.1.1 stay off until `VANTIO_TELEMETRY=1`. See [TELEMETRY.md](TELEMETRY.md).
+- It does not change the telemetry gate. Published CLI 0.3.24 and Python 3.1.2 stay off until `VANTIO_TELEMETRY=1`. See [TELEMETRY.md](TELEMETRY.md).
 
 Removal steps: [UPGRADE-ROLLBACK-UNINSTALL.md](UPGRADE-ROLLBACK-UNINSTALL.md).

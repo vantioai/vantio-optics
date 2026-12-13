@@ -6,6 +6,9 @@ the Python `@shield` decorator) requires zero code changes for the common path.
 
 This guide shows the minimal wiring for the most popular agentic frameworks.
 
+Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap).
+<!-- needs Kate: wording (VAN-583) -->
+
 ---
 
 ## LangChain.js (Node.js / TypeScript)
@@ -60,7 +63,6 @@ vantio run node agent.js
 
 LangChain Python makes HTTP calls through `httpx` or `requests` — not through a
 patchable `fetch`. Use the Python `@shield` decorator to attach a trace context.
-For PII scrubbing before calls reach the LLM, use `redact_pii()`.
 
 ```python
 from langchain_openai import ChatOpenAI
@@ -76,27 +78,6 @@ async def run_chain():
 
 import asyncio
 asyncio.run(run_chain())
-```
-
-**With policy-driven PII redaction (Phantom Engine/Enterprise):**
-
-```python
-import os
-from vantio import shield, fetch_policy, redact_pii
-from langchain_openai import ChatOpenAI
-from langchain_core.messages import HumanMessage
-
-policy = fetch_policy(os.environ["VANTIO_API_KEY"])
-
-@shield
-async def run_chain(user_input: str):
-    prompt = user_input
-    if policy.pii_redact:
-        result = redact_pii(user_input, policy.pii_types)
-        prompt = result.text                    # scrubbed before LLM call
-
-    model = ChatOpenAI(model="gpt-4o")
-    return await model.ainvoke([HumanMessage(content=prompt)])
 ```
 
 > **Free note:** `@shield` provides trace context and enables `report_anomaly()` for
@@ -140,24 +121,6 @@ async def main():
     return result
 
 asyncio.run(main())
-```
-
-**With PII scrubbing on crew inputs:**
-
-```python
-import os
-from vantio import shield, fetch_policy, redact_pii
-
-policy = fetch_policy(os.environ.get("VANTIO_API_KEY", ""))
-
-async def run_crew(raw_input: str):
-    topic = raw_input
-    if policy.pii_redact:
-        topic = redact_pii(raw_input, policy.pii_types).text
-
-    async with shield() as ctx:
-        result = crew.kickoff(inputs={"topic": topic})
-    return result
 ```
 
 ---
@@ -275,7 +238,7 @@ asyncio.run(run())
 ```bash
 vantio run --summary node agent.js     # print a run summary on exit
 vantio run --audit   node agent.js     # flag events as VANTIO_AUDIT_MODE=1
-vantio prove                           # HTML proof artifact from most recent run
+vantio prove                           # HTML observation report (unsigned), most recent run
 vantio prove --list                    # list all local run logs
 vantio discover --local                # aggregate local run history (Free, no key)
 ```

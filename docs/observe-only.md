@@ -28,34 +28,26 @@ This doc is the Free-tier fence: what Optics does, what it explicitly does not d
 
 ---
 
-## What Optics does not do → Phantom Engine Enforce
+## What Optics does not do (Roadmap)
 
-If it can **change or block** behavior in production, it is **not** Free:
+Optics does not change or block behavior. The items below are out of scope for Optics. They are Roadmap items for Phantom Engine, which is not available to customers today.
 
-| Out of scope for Optics | Product |
-|-------------------------|---------|
-| Block by hostname | **Vantio Phantom Engine** (Enforce) |
-| PII redaction | Phantom Engine (Enforce) |
-| Spend / size caps | Phantom Engine (Enforce) |
-| Dry-run → hard enforce | Phantom Engine (Enforce) |
-| Policy-as-code publish / rollout | Phantom Engine (Enforce) |
-| Blocking CI gates | Phantom Engine |
-
-**Fence:** if it can say **no** in production → **Vantio Phantom Engine**.
-
-Phantom Engine Enforce workflow: **Rules that stick** — author policy, dry-run, enforce, ledger. Applies where the agent is wired; does not close raw sockets or SDK omission on its own.
-
-> **Note on Gate:** Gate is the internal name for the Enforce function set inside Phantom Engine. The
-> `@vantio/gate-mcp` package provides a legacy/compat dry-run evaluation tool. Gate is not a
-> current standalone public SKU.
+| Out of scope for Optics | Roadmap product |
+|-------------------------|-----------------|
+| Block by hostname | Phantom Engine (Roadmap) |
+| PII redaction | Phantom Engine (Roadmap) |
+| Spend / size caps | Phantom Engine (Roadmap) |
+| Dry-run, then enforce | Phantom Engine (Roadmap) |
+| Policy-as-code publish / rollout | Phantom Engine (Roadmap) |
+| Blocking CI gates | Phantom Engine (Roadmap) |
 
 ---
 
-## What Optics does not cover → Vantio Phantom Engine (Contact Vantio)
+## What Optics does not cover (Roadmap)
 
-If you need protection on machines you own when a process skips the app wrap:
+The items below are out of scope for Optics. The products named are Roadmap and are not available to customers today.
 
-| Out of scope for Optics alone | Product |
+| Out of scope for Optics alone | Roadmap product |
 |-------------------------------|---------|
 | TLS observe on enrolled Linux systems | **Vantio Phantom Engine** |
 | Rogue Reconciliation (seen on the Linux system, no app record) | Phantom Engine |
@@ -63,9 +55,9 @@ If you need protection on machines you own when a process skips the app wrap:
 | CIDR / enrolled-cgroup egress policy | Phantom Engine |
 | Append-oriented audit ledger (Enterprise) | Vantio Enterprise |
 
-**Fence:** Phantom Engine protects Linux systems you enroll — Observe, Enforce, and Control together, one purchase. It does not claim coverage for AI that never runs on that system.
+**Fence:** Phantom Engine is Roadmap. It is designed for Linux systems you enroll and would not cover AI that never runs on that system.
 
-Enterprise workflow: **Rogue Reconciliation** — correlate app and Linux system evidence when they diverge.
+Enterprise (Roadmap) workflow: **Rogue Reconciliation**, to correlate app and Linux system evidence when they diverge.
 
 ---
 

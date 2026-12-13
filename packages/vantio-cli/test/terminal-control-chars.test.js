@@ -209,6 +209,13 @@ test("a run file name is filtered in the 'not a Vantio run log' and 'could not r
       assert.doesNotMatch(result.stderr, CONTROL, args.join(" "));
       assert.doesNotMatch(result.stderr, /^FAKE LINE/m, args.join(" "));
     }
+    // A reader that skips a run file names it in a "skipped" line (VAN-404).
+    const newer = "0xnewer\u001b[2J\nFAKE LINE";
+    writeFileSync(join(dir, `${newer}.json`), JSON.stringify({ vantio_run_log: "1", schema_version: 99, calls: [] }));
+    const discover = await runCli(["discover"], home);
+    assert.match(discover.stderr, /skipped .*0xnewer/, discover.stderr);
+    assert.doesNotMatch(discover.stderr, CONTROL, "discover");
+    assert.doesNotMatch(discover.stderr, /^FAKE LINE/m, "discover");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
