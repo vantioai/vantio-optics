@@ -12,8 +12,8 @@ Checked against the public registries on 2026-10-21.
 
 | Package | What a fresh install returns | What this source tree contains |
 | --- | --- | --- |
-| `@vantio/cli` (npm) | **0.3.27** | **0.3.27**. `npm install -g @vantio/cli` installs 0.3.27 (npm latest on 2026-11-19). |
-| `vantio-agent-sdk` (PyPI) | **3.1.1** | **3.1.2**. `pip install vantio-agent-sdk` installs 3.1.1. |
+| `@vantio/cli` (npm) | **0.3.27** | **0.4.0** (unpublished candidate). `npm install -g @vantio/cli` installs 0.3.27 (npm latest on 2026-11-19). |
+| `vantio-agent-sdk` (PyPI) | **3.1.2** | **3.1.3**. `pip install vantio-agent-sdk` installs 3.1.2 (PyPI latest on 2026-11-19). |
 | `@vantio/agent-sdk` (npm) | **0.2.4** | **0.2.4**. This package does not write `~/.vantio/runs`. |
 | `@vantio/optics-mcp` (npm) | **0.1.2** | **0.1.2**. Read-only local log reader. |
 

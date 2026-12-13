@@ -1,6 +1,6 @@
 # Telemetry
 
-Optics can send one optional usage ping to Vantio. The ping is separate from the local run log. The local run log stays on the machine. The ping is product telemetry, not customer evidence.
+Optics can send one optional usage ping to Vantio. The ping carries a `hosts` field, a list of LLM hostnames; the field table below says what each package puts in it. The ping is separate from the local run log. The local run log stays on the machine. The ping is product telemetry, not customer evidence.
 
 Use the row for the package you installed. Checked on 2026-10-21.
 
@@ -37,7 +37,7 @@ Timeout: 3 seconds. Errors are discarded. The agent is not failed when the ping 
 
 ## Older release: Python 3.0.14
 
-This is not the package `pip install vantio-agent-sdk` returns. Pin `==3.0.14` to get it. The current release is 3.1.1, described above.
+This is not the package `pip install vantio-agent-sdk` returns. Pin `==3.0.14` to get it. The current release is 3.1.2, described above.
 
 `shield()` (decorator or `async with`) calls `send_run_telemetry_once` on entry. That function sends when `is_telemetry_disabled()` is false. In 3.0.14 that function is false unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
 

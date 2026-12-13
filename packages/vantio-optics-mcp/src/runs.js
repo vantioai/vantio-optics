@@ -2,7 +2,8 @@
  * Local Optics run-log helpers (read-only).
  * Mirrors ~/.vantio/runs written by `vantio run` / interceptor.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
+import { constants as bufferConstants } from "node:buffer";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -12,8 +13,93 @@ import { classifyRunRecord, isReadable, skippedLine } from "./run-record.js";
 // Records written before VAN-592 were not masked, so they are masked on read.
 const { maskRunLog } = createRequire(import.meta.url)("./optics-mask.cjs");
 
+// Largest run file read. It is the longest string Node can hold.
+const RUN_FILE_MAX_BYTES = bufferConstants.MAX_STRING_LENGTH;
+
+function fileError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+// Open only a regular file, never through a symlink. O_NONBLOCK keeps a FIFO
+// from blocking the open; the type check then refuses it.
+function readRunFile(path, maxBytes = RUN_FILE_MAX_BYTES) {
+  const link = lstatSync(path);
+  if (link.isSymbolicLink()) throw fileError("ELOOP", "is a symbolic link");
+  const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0) | (fsConstants.O_NOFOLLOW || 0);
+  const fd = openSync(path, flags);
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) throw fileError("EFTYPE", "is not a regular file");
+    if (info.size > maxBytes) throw fileError("EFBIG", `is larger than ${maxBytes} bytes`);
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(1 << 20, maxBytes - total + 1));
+      const read = readSync(fd, chunk, 0, chunk.length, null);
+      if (read === 0) break;
+      total += read;
+      if (total > maxBytes) throw fileError("EFBIG", `is larger than ${maxBytes} bytes`);
+      chunks.push(read === chunk.length ? chunk : chunk.subarray(0, read));
+    }
+    return { text: Buffer.concat(chunks, total).toString("utf8"), mtimeMs: info.mtimeMs };
+  } finally {
+    try { closeSync(fd); } catch { /* already closed */ }
+  }
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// The calls of a run, keeping only entries that are objects.
+export function runCalls(log) {
+  return Array.isArray(log?.calls) ? log.calls.filter(isRecord) : [];
+}
+
+// The summary of a run when it is an object, else an empty object.
+export function runSummary(log) {
+  return isRecord(log?.summary) ? log.summary : {};
+}
+
+// Read one run file. Returns null for JSON that is not a run log, and
+// { skipped } for a run record that does not match its schema or is from a
+// newer schema (VAN-593), or for a file that cannot be read or is not valid
+// JSON, such as a record cut short (VAN-404).
 function readRunLog(path) {
-  return maskRunLog(JSON.parse(readFileSync(path, "utf8")));
+  let text;
+  let mtimeMs;
+  let log;
+  try {
+    ({ text, mtimeMs } = readRunFile(path));
+    log = JSON.parse(text);
+  } catch (err) {
+    const detail = err && err.message ? String(err.message).split("\n")[0] : "unknown error";
+    return { skipped: { kind: "unreadable", reason: `could not read the file (${detail})` } };
+  }
+  try {
+    if (!isRecord(log) || log.vantio_run_log !== "1") return null;
+    const kind = classifyRunRecord(log);
+    if (!isReadable(kind)) return { skipped: kind };
+    return { log: maskRunLog(log), mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+// Markdown text: a line break becomes a space, and each mark that can start
+// inline markup, an HTML tag, or a table cell is escaped. Every backslash is
+// escaped too, so an escaped pipe can never be turned back into a cell edge.
+export function mdText(value) {
+  return String(value ?? "").replace(/[\r\n]+/g, " ").replace(/[\\`*_[\]<>|~&!]/g, (ch) => `\\${ch}`);
+}
+
+// A code span only for text that needs no escaping; anything else is escaped text.
+export function mdCode(value) {
+  const text = String(value ?? "").replace(/[\r\n]+/g, " ");
+  if (text && text.trim() === text && /^[^`|\\]*$/.test(text)) return `\`${text}\``;
+  return mdText(text);
 }
 
 export function runsDir(root = process.env.VANTIO_HOME || join(homedir(), ".vantio")) {
@@ -60,18 +146,16 @@ export function listRunLogs(dir = runsDir()) {
   for (const name of names) {
     const path = join(dir, name);
     try {
-      // Records written before VAN-592 are masked on read.
-      const log = readRunLog(path);
-      const kind = classifyRunRecord(log);
-      if (kind.kind === "other") continue;
-      if (!isReadable(kind)) {
+      const read = readRunLog(path);
+      if (!read) continue;
+      if (read.skipped) {
         skipped += 1;
-        process.stderr.write(skippedLine(path, kind));
+        process.stderr.write(skippedLine(path, read.skipped));
         continue;
       }
-      const st = statSync(path);
+      const { log } = read;
       const calls = logCountedCalls(log);
-      const summary = log.summary || {};
+      const summary = runSummary(log);
       entries.push({
         path,
         trace_id: log.trace_id || name.replace(/\.json$/, ""),
@@ -87,7 +171,7 @@ export function listRunLogs(dir = runsDir()) {
         hosts: Array.isArray(summary.hosts)
           ? summary.hosts
           : [...new Set(calls.map((c) => c.hostname).filter(Boolean))],
-        mtime_ms: st.mtimeMs,
+        mtime_ms: read.mtimeMs,
       });
     } catch {
       // skip corrupt
@@ -97,6 +181,12 @@ export function listRunLogs(dir = runsDir()) {
   entries.sort((a, b) => (b.mtime_ms || 0) - (a.mtime_ms || 0));
   entries.skipped_records = skipped;
   return entries;
+}
+
+function loaded(entry) {
+  const read = readRunLog(entry.path);
+  if (!read || read.skipped) return { error: "unreadable", message: `Run '${entry.trace_id}' could not be read. Use optics_list_runs.` };
+  return { log: read.log, path: entry.path };
 }
 
 // Owner decision, option A (VAN-394): a call with no known host is listed,
@@ -111,11 +201,11 @@ export function countedCalls(calls) {
 // It is read as main read it: every call counts, and no no-host count or line
 // is shown. Copies of hasNoHostField and logCountedCalls in optics-cx.cjs.
 export function hasNoHostField(log) {
-  return typeof log?.summary?.calls_without_host === "number";
+  return typeof runSummary(log).calls_without_host === "number";
 }
 
 export function logCountedCalls(log) {
-  const calls = Array.isArray(log?.calls) ? log.calls : [];
+  const calls = runCalls(log);
   return hasNoHostField(log) ? countedCalls(calls) : calls;
 }
 
@@ -162,20 +252,39 @@ export function reportCompleteness(log, nowMs = Date.now()) {
     truncated: src.truncated === true,
     calls_dropped: positive(src.calls_dropped),
     calls_deferred: positive(src.calls_deferred),
+    // VAN-709: child processes whose calls may not all be in the record.
+    child_processes_unfinished: positive(src.child_processes_unfinished),
   };
   if (counts.truncated || counts.calls_dropped > 0 || counts.calls_deferred > 0) return { state: "partial", ...counts };
+  // VAN-709: a slower /proc sample where /proc was the only source for some process.
+  if (typeof src.sampling_gap === "string" && src.sampling_gap) {
+    const ms = Number.isInteger(src.sampler_interval_ms) ? src.sampler_interval_ms : "unknown ";
+    return { state: "partial", reason: `sampling interval ${ms}ms`, ...counts };
+  }
+  if (counts.child_processes_unfinished > 0) {
+    const n = counts.child_processes_unfinished;
+    return {
+      state: "partial",
+      reason: `${n} child process${n === 1 ? "" : "es"} of the run had not finished writing ${n === 1 ? "its" : "their"} calls, so calls may be missing`,
+      ...counts,
+    };
+  }
   const unknown = (reason) => ({ state: "unknown", reason, ...counts });
   const state = runStateOf(src, nowMs);
   if (state !== "finished") return unknown(`run ${state}`);
-  // VAN-611: a signal, an unknown origin or /proc sampling alone never reads complete.
+  // VAN-611: a signal, an unknown origin or /proc sampling alone never reads
+  // complete. A signal other than SIGKILL may, when the hook recorded that it
+  // finished its final write (final_flush), as in the CLI's optics-origin.cjs.
   const signal = exitSignal(src);
-  if (signal) return unknown(`program ended by ${signal}; calls made after the hook's last write are not in the record`);
+  if (signal && !(src.final_flush === true && signal !== "SIGKILL")) {
+    return unknown(`program ended by ${signal}; calls made after the hook's last write are not in the record`);
+  }
   if (runOrigin(src) === "unknown") return unknown("the record does not say where it came from");
   if (reportScope(src).proc_sampling_only === true) {
     return unknown("/proc sampling only; no runtime hook attached, so calls between samples are not seen");
   }
   if (typeof src.truncated !== "boolean") return unknown("the record does not say whether calls were left out");
-  return { state: "complete", ...counts };
+  return { state: "complete", ...(signal ? { signal } : {}), ...counts };
 }
 
 function exitSignal(log) {
@@ -204,9 +313,12 @@ function recordRows(info) {
   const list = (v) => (v == null ? "unknown" : v.join(", ") || "none");
   const yesNo = (v) => (v == null ? "unknown" : v ? "yes" : "no");
   const c = info.completeness;
-  const completeness = c.state === "partial"
+  const completeness = c.state === "partial" && c.reason ? `partial (${c.reason})`
+    : c.state === "partial"
     ? `partial (truncated: ${c.truncated ? "yes" : "no"}, dropped: ${c.calls_dropped}, deferred: ${c.calls_deferred})`
-    : c.state === "unknown" ? `unknown (${c.reason})` : "complete (the writer says no recorded call was left out)";
+    : c.state === "unknown" ? `unknown (${c.reason})`
+      : c.signal ? `complete (the writer says no recorded call was left out; the hook finished its final write before ${c.signal})`
+        : "complete (the writer says no recorded call was left out)";
   const origin = info.origin === "demo"
     ? "demo (written by vantio demo, not real traffic)"
     : info.origin === "real"
@@ -229,7 +341,7 @@ export function loadRun(traceOrPrefix, dir = runsDir()) {
   if (!entries.length) return { error: "no_runs", message: "No Optics run logs in ~/.vantio/runs/. Run: vantio run <agent>" };
 
   if (!traceOrPrefix || traceOrPrefix === "latest") {
-    return { log: readRunLog(entries[0].path), path: entries[0].path };
+    return loaded(entries[0]);
   }
 
   // VAN-590: an exact trace id, or a prefix that matches one run. A fragment
@@ -245,7 +357,7 @@ export function loadRun(traceOrPrefix, dir = runsDir()) {
   }
   const exact = entries.find((e) => e.trace_id === traceOrPrefix)
     || entries.find((e) => bare(e.trace_id) === needle);
-  if (exact) return { log: readRunLog(exact.path), path: exact.path };
+  if (exact) return loaded(exact);
   const matches = entries.filter((e) => bare(e.trace_id).startsWith(needle));
   if (!matches.length) {
     return {
@@ -260,13 +372,13 @@ export function loadRun(traceOrPrefix, dir = runsDir()) {
       candidates: matches.slice(0, 8).map((m) => m.trace_id),
     };
   }
-  return { log: readRunLog(matches[0].path), path: matches[0].path };
+  return loaded(matches[0]);
 }
 
 export function proveMarkdown(log) {
-  const calls = Array.isArray(log.calls) ? log.calls : [];
+  const calls = runCalls(log);
   const counted = logCountedCalls(log);
-  const summary = log.summary || {};
+  const summary = runSummary(log);
   // For a log from before option A every call counts, so there is no note.
   const noHost = calls.length - counted.length;
   const totalCalls = summary.total_calls ?? counted.length;
@@ -281,9 +393,10 @@ export function proveMarkdown(log) {
 
   const rows = calls
     .map((c, i) => {
-      const act = (c.action || "OBSERVED").toUpperCase();
+      const act = String(c.action || "OBSERVED").toUpperCase();
       const mp = [c.method, c.path].filter(Boolean).join(" ") || "—";
-      return `| ${i + 1} | ${c.hostname || "—"} | ${c.provider || "—"} | ${mp} | ${c.status ?? "—"} | ${c.duration_ms ?? "—"} | ${act} | ${c.bytes ?? "—"} | ${c.ts || "—"} |`;
+      const cells = [c.hostname || "—", c.provider || "—", mp, c.status ?? "—", c.duration_ms ?? "—", act, c.bytes ?? "—", c.ts || "—"];
+      return `| ${i + 1} | ${cells.map(mdText).join(" | ")} |`;
     })
     .join("\n");
 
@@ -308,25 +421,25 @@ export function proveMarkdown(log) {
     "",
     `| Field | Value |`,
     `| --- | --- |`,
-    `| Trace ID | \`${log.trace_id || "—"}\` |`,
-    `| Machine | ${runMachine(log) || "—"} |`,
-    `| PID | ${log.pid ?? "—"} |`,
-    `| Node | ${log.node_version || "—"} |`,
-    `| Platform | ${log.platform || "—"} ${log.arch || ""} |`,
-    `| Started | ${log.started_at || "—"} |`,
+    `| Trace ID | ${mdCode(log.trace_id || "—")} |`,
+    `| Machine | ${mdText(runMachine(log) || "—")} |`,
+    `| PID | ${mdText(log.pid ?? "—")} |`,
+    `| Node | ${mdText(log.node_version || "—")} |`,
+    `| Platform | ${mdText(log.platform || "—")} ${mdText(log.arch || "")} |`,
+    `| Started | ${mdText(log.started_at || "—")} |`,
     `| Run state | ${runStateOf(log)} |`,
-    `| Duration | ${log.duration_ms != null ? `${log.duration_ms} ms` : "—"} |`,
-    `| CLI | ${log.cli_version || "—"} |`,
-    `| Schema | ${log.schema_version ?? 1} |`,
+    `| Duration | ${mdText(log.duration_ms != null ? `${log.duration_ms} ms` : "—")} |`,
+    `| CLI | ${mdText(log.cli_version || "—")} |`,
+    `| Schema | ${mdText(log.schema_version ?? 1)} |`,
     "",
     "## Summary",
     "",
-    `- Total calls: **${totalCalls}**`,
-    `- Total bytes: **${Number(totalBytes).toLocaleString()}**`,
-    `- Hosts: ${hosts.length ? hosts.map((h) => `\`${h}\``).join(", ") : "—"}`,
-    `- Providers: ${providers.length ? providers.map((p) => `\`${p}\``).join(", ") : "—"}`,
+    `- Total calls: **${mdText(totalCalls)}**`,
+    `- Total bytes: **${mdText(Number(totalBytes).toLocaleString())}**`,
+    `- Hosts: ${hosts.length ? hosts.map(mdCode).join(", ") : "—"}`,
+    `- Providers: ${providers.length ? providers.map(mdCode).join(", ") : "—"}`,
     // A record with no error count says nothing about errors: unknown, not 0.
-    `- Errors / non-OK: **${Number.isInteger(summary.errors) ? summary.errors : "unknown"}**`,
+    `- Errors / non-OK: **${mdText(Number.isInteger(summary.errors) ? summary.errors : "unknown")}**`,
     "- Cost: unknown (no token counts are recorded)",
     "",
     `## Calls (${calls.length})`,
@@ -360,27 +473,22 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
 
   for (const entry of listRunLogs(dir)) {
     if ((entry.mtime_ms || 0) < cutoff) continue;
-    let log;
-    try {
-      log = readRunLog(entry.path);
-    } catch {
-      continue;
-    }
-    const origin = runOrigin(log);
+    const read = readRunLog(entry.path);
+    if (!read || read.skipped) continue;
+    const origin = runOrigin(read.log);
     if (origin === "demo" && !options.includeDemo) {
       demoRunsSkipped += 1;
       continue;
     }
     if (origin === "unknown") unknownOriginRuns += 1;
-    const calls = Array.isArray(log.calls) ? log.calls : [];
-    const optionA = hasNoHostField(log);
-    for (const c of calls) {
-      if (!c || (!c.hostname && optionA)) {
+    const optionA = hasNoHostField(read.log);
+    for (const c of runCalls(read.log)) {
+      if (!c.hostname && optionA) {
         noHostCalls += 1;
         continue;
       }
       // A log from before option A: a call with no host is `unknown`, as before.
-      const host = c.hostname || "unknown";
+      const host = typeof c.hostname === "string" && c.hostname ? c.hostname : "unknown";
       const row = hostMap.get(host) || {
         hostname: host,
         calls: 0,
@@ -392,7 +500,7 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
         last_seen: null,
       };
       row.calls += 1;
-      row.bytes += c.bytes || 0;
+      row.bytes += Number.isFinite(c.bytes) ? c.bytes : 0;
       const act = String(c.action || "OBSERVED").toUpperCase();
       if (act.includes("BLOCK")) row.blocked += 1;
       else if (act.includes("REDACT")) row.redacted += 1;

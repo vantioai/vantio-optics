@@ -2,15 +2,15 @@
 
 **Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics does not block, redact, or cap spend on its own.
 
-Optics helps you see supported calls. Phantom Engine is in development (Roadmap). For [Enterprise](https://vantio.ai/enterprise), contact Vantio.
+Optics helps you see supported calls. Phantom Engine is in development (Roadmap). Enterprise is Roadmap.
 
-> **Optics** (Free) · **Phantom Engine** (in development, Roadmap) · **Enterprise** (Contact Vantio)
+> **Optics** (Free) · **Phantom Engine** (in development, Roadmap) · **Enterprise** (Roadmap)
 
 ```bash
 pip install 'vantio-agent-sdk==3.1.2'
 ```
 
-3.1.1 is the PyPI release checked on 2026-10-21. This directory's `pyproject.toml` is 3.1.2.
+3.1.2 is the PyPI release checked on 2026-11-19. This directory's `pyproject.toml` is 3.1.3.
 
 Prefixing `vantio run python` without this SDK does not intercept. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
@@ -48,7 +48,7 @@ Telemetry is unchanged: it stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEME
 
 ## 3.0.15 — telemetry wording
 
-Anonymous usage telemetry stays off unless you set `VANTIO_TELEMETRY=1`. The wire payload is unchanged from 3.0.14. Free Optics still needs no account and no API key.
+Anonymous usage telemetry stays off unless you set `VANTIO_TELEMETRY=1`. The wire payload, including the `hosts` field, is unchanged from 3.0.14. Free Optics still needs no account and no API key.
 
 ## 3.0.14 — packaging metadata only
 
@@ -200,7 +200,7 @@ The local Optics record stores:
 - Process ID and timestamp
 - A trace ID linking calls in the same `shield()` / `vantio run python` wrap
 
-That local record is not the telemetry ping. The ping's fields are listed in the telemetry section above.
+That local record is not the telemetry ping. The ping's fields, `hosts` included, are listed in the telemetry section above.
 
 Prompts, completions, and request content are never stored.
 
@@ -212,4 +212,4 @@ Core tracing requires only the Python standard library (`contextvars`, `asyncio`
 `hmac`, `re`). Cloud ingest and anonymous telemetry use `urllib.request` and `threading`.
 No aiohttp, no httpx, no requests.
 
-MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom](https://vantio.ai/phantom) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)
+MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom-engine](https://vantio.ai/phantom-engine) (Roadmap) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)
