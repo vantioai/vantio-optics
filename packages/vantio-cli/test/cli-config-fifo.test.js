@@ -545,7 +545,13 @@ const MIXED_NODE_LOG = {
   calls: [NO_HOST_CALL, KNOWN_HOST_CALL],
   summary: { total_calls: 1, total_bytes: 300, calls_without_host: 1, hosts: ["llm.example.test"] },
 };
+// VAN-600: a record reads SUCCESS only when it says it is complete (origin
+// and truncated are set). These fixtures are about the no-host line, so they
+// are complete records.
+const COMPLETE_RECORD = { origin: "real", truncated: false };
+
 const KNOWN_NODE_LOG = {
+  ...COMPLETE_RECORD,
   trace_id: "van394known",
   calls: [KNOWN_HOST_CALL],
   summary: { total_calls: 1, total_bytes: 300, calls_without_host: 0, hosts: ["llm.example.test"] },
@@ -756,7 +762,7 @@ test("a log from after option A, with the same calls: the readers count one call
 test("vantio tail -n 1 on a mixed run: the status is the run's, not the shown row's", { timeout: 40000 }, () => {
   const cli = cliWithLogs([MIXED_NODE_LOG, { trace_id: "van394tailonly2", calls: [NO_HOST_CALL], summary: { total_calls: 0, calls_without_host: 1, hosts: [] } }]);
   // The last row of MIXED_NODE_LOG is the known call; reverse it so the last row is the no-host call.
-  const reversed = cliWithLogs([{ ...MIXED_NODE_LOG, trace_id: "van394rev", calls: [KNOWN_HOST_CALL, NO_HOST_CALL] }]);
+  const reversed = cliWithLogs([{ ...MIXED_NODE_LOG, ...COMPLETE_RECORD, trace_id: "van394rev", calls: [KNOWN_HOST_CALL, NO_HOST_CALL] }]);
   const last = JSON.parse(reversed(["tail", "--run=van394rev", "--json", "-n", "1"]));
   assert.equal(last.shown, 1);
   assert.equal(last.total_calls, 1);

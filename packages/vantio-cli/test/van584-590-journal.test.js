@@ -103,7 +103,11 @@ function byWriter(events) {
     if (e.kind === "journal_gap") { gaps.push(e); continue; }
     const [, tag, i] = String(e.path || "").split("/");
     if (!out.has(tag)) out.set(tag, []);
-    out.get(tag).push(Number(i));
+    const list = out.get(tag);
+    // VAN-710: --follow exports a first call as its observation and then a
+    // new_destination alert for the same call. Count the call once.
+    if (e.kind === "new_destination" && list.length && list[list.length - 1] === Number(i)) continue;
+    list.push(Number(i));
   }
   return { out, gaps };
 }
@@ -136,13 +140,14 @@ test("4 Node + 4 Python writers x 500 calls, 4096-byte rotation, export --follow
     const files = [...readLines(join(home, "live.jsonl.1")), ...readLines(join(home, "live.jsonl"))];
     const tags = [0, 1, 2, 3].flatMap((k) => [`n${k}`, `p${k}`]);
     // The follower has everything once the files are quiet.
-    await until(() => readLines(follower.out).length >= 8 * 500, 60000, `the follower (${readLines(follower.out).length} lines)`);
+    // VAN-710: each writer's first call also exports one new_destination alert.
+    await until(() => readLines(follower.out).length >= 8 * 500 + 8, 60000, `the follower (${readLines(follower.out).length} lines)`);
     await sleep(500);
     await stopFollower(follower);
     const followed = byWriter(readLines(follower.out));
     assert.deepEqual(followed.gaps, [], "no line was dropped");
     for (const tag of tags) assert.deepEqual(followed.out.get(tag), range(500), `follower: ${tag} every call once, in order`);
-    assert.equal(readLines(follower.out).length, 8 * 500, "the follower sent no line twice");
+    assert.equal(readLines(follower.out).length, 8 * 500 + 8, "the follower sent no line twice (8 alerts)");
 
     // The kept files hold a suffix of each writer's calls, in order, no repeats.
     const kept = byWriter(files);
