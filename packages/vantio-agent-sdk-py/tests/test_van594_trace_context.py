@@ -8,9 +8,14 @@ a local OTLP collector is packages/vantio-cli/test/otlp-trace-context.test.js.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import re
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from vantio import _http_observe as obs
@@ -73,6 +78,59 @@ class TraceparentTests(unittest.TestCase):
         self.assertRegex(first["span_id"], HEX16)
         self.assertRegex(second["span_id"], HEX16)
         self.assertNotEqual(first["span_id"], second["span_id"])
+
+
+class SessionOtelTests(unittest.TestCase):
+    """VAN-594 + VAN-387: concurrent shield() sessions write their own record.
+
+    Each record carries its own root span. Under one TRACEPARENT they share the
+    trace id, never the root span id.
+    """
+
+    def _run(self, env: dict[str, str]) -> dict[str, dict]:
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+
+        async def agent(name: str) -> None:
+            token = obs.install(name)
+            try:
+                await asyncio.sleep(0.05)
+                obs._record("api.openai.com", "OBSERVED", "python_urllib")
+                await asyncio.sleep(0.05)
+            finally:
+                obs.uninstall(token)
+
+        async def main() -> None:
+            await asyncio.gather(agent("van594sessA"), agent("van594sessB"))
+
+        full = dict(env, VANTIO_HOME=home, VANTIO_TELEMETRY_DISABLED="1")
+        with mock.patch.dict(os.environ, full), mock.patch.object(obs, "_note_live"), \
+                mock.patch.object(obs, "_note_running"), mock.patch.object(obs._terminal, "live_line"):
+            asyncio.run(main())
+        self.assertEqual(obs._depth, 0)
+        return {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in Path(home, "runs").glob("*.json")}
+
+    def test_each_concurrent_session_has_its_own_root_span(self) -> None:
+        runs = self._run({"TRACEPARENT": f"00-{APP_TRACE}-{APP_PARENT}-01"})
+        self.assertEqual(sorted(runs), ["van594sessA", "van594sessB"])
+        a, b = runs["van594sessA"]["otel"], runs["van594sessB"]["otel"]
+        self.assertEqual([a["trace_id"], b["trace_id"]], [APP_TRACE, APP_TRACE])
+        self.assertEqual([a["parent_span_id"], b["parent_span_id"]], [APP_PARENT, APP_PARENT])
+        self.assertRegex(a["span_id"], HEX16)
+        self.assertRegex(b["span_id"], HEX16)
+        self.assertNotEqual(a["span_id"], b["span_id"])
+        for name in runs:
+            self.assertEqual(len(runs[name]["calls"]), 1)
+            self.assertRegex(runs[name]["calls"][0]["span_id"], HEX16)
+
+    def test_negative_without_traceparent_the_sessions_get_different_random_traces(self) -> None:
+        env = {k: v for k, v in os.environ.items() if k != "TRACEPARENT"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            runs = self._run({})
+        a, b = runs["van594sessA"]["otel"], runs["van594sessB"]["otel"]
+        self.assertNotEqual(a["trace_id"], b["trace_id"])
+        self.assertIsNone(a["parent_span_id"])
+        self.assertIsNone(b["parent_span_id"])
 
 
 if __name__ == "__main__":
