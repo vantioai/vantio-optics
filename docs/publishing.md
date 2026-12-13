@@ -1,6 +1,6 @@
 # Publishing Optics
 
-This repository does not publish when a pull request merges. `.github/workflows/publish.yml` is `workflow_dispatch` only, and its publish jobs are disabled with `if: false`. Do not dispatch that workflow.
+This repository does not publish when a pull request merges. `.github/workflows/publish.yml` is `workflow_dispatch` only, and its publish jobs (npm, PyPI and the MCP Registry) are disabled with `if: false`. Do not dispatch that workflow.
 
 ## Freeze while open-core publishes
 
@@ -73,14 +73,31 @@ Project: `vantio-agent-sdk`. Docs: https://docs.pypi.org/trusted-publishers/
 5. Do not republish 3.1.1. The next PyPI upload from this tree is a new version. The tree's current version is 3.2.0, proposed in VAN-729. The version number skips 3.1.3, because open-core holds a different sealed 3.1.3. Confirm that version is the one you mean before you delete `publishing-disabled`, remove it from `needs`, and remove `if: false` from `publish-pypi`. The upload sets `skip-existing: true`, so a file already on PyPI is skipped on a re-dispatch.
 6. Do not dispatch the workflow from this pull request. Do not create a tag as part of turning the publisher around.
 
+## Publish the MCP Registry entry from this repository
+
+Server name: `io.github.vantioai/vantio-optics`, described by `packages/vantio-optics-mcp/server.json` (schema `2025-12-11`). Today `vantioai/vantio-open-core` publishes it from `.github/workflows/mcp-registry-publish.yml`, and the registry shows 0.1.2. The VAN-729 open-core change removes that option, so after it merges only this repository can update the entry (VAN-730). Docs: https://modelcontextprotocol.io/registry/github-actions
+
+The `publish-mcp-registry` job in `publish.yml` logs in with GitHub OIDC (`mcp-publisher login github-oidc`). There is no token or secret to create. The registry accepts the `io.github.vantioai/` namespace from a workflow in a `vantioai` repository.
+
+Steps for Zach:
+
+1. On GitHub, create an Environment named `mcp-registry-publish` on `vantioai/vantio-optics` (Settings, then Environments, then New environment). The name must match the job's `environment:`. Put required reviewers on it if a person should approve the registry step. Add no secrets to it.
+2. Leave `publish-mcp-registry` disabled until `publish-npm` is enabled and has published `@vantio/optics-mcp` at the `server.json` version. The job `needs` `publish-npm`, so it runs only after that job succeeds. Its own wait step also checks that the exact version is on npm, and the registry rejects a version whose npm `package.json` has no matching `mcpName`.
+3. In the same reviewed change that enables `publish-npm`, remove `if: false` from `publish-mcp-registry` and remove `publishing-disabled` from its `needs`. Keep `lint-and-test-js`, `test-python` and `publish-npm` in `needs`.
+4. Dispatch `publish.yml` once. The job checks that `server.json` matches `package.json` (name, `mcpName`, version, identifier), downloads `mcp-publisher` at the pinned `MCP_PUBLISHER_VERSION` and verifies it with cosign, runs `mcp-publisher validate`, waits for the npm version, logs in with OIDC, and runs `mcp-publisher publish --skip-existing`. A version the registry already holds with the same `server.json` is skipped, so a re-dispatch after a partial failure succeeds. The same version with a different `server.json` fails; change the version instead.
+5. After the publish, check https://registry.modelcontextprotocol.io/v0/servers?search=io.github.vantioai/vantio-optics shows the new version. Then the open-core option can go (VAN-729).
+
+Bump `version` and `packages[0].version` in `server.json` with `packages/vantio-optics-mcp/package.json`. `packages/vantio-optics-mcp/test/server_json_registry.test.js` fails if they differ, if `server.json` does not match the registry schema, or if it has a key the registry would drop.
+
 ## What stays disabled until those steps are done
 
-`.github/workflows/publish.yml` has three parts:
+`.github/workflows/publish.yml` has these parts:
 
 - A `publishing-disabled` job that fails if someone dispatches the workflow.
 - `lint-and-test-js` and `test-python`: the `ci.yml` jobs, step for step, on the dispatched commit. `test/publish-workflow.test.js` fails if they differ from `ci.yml`.
 - `publish-npm` and `publish-pypi` jobs with `if: false`, so they do not run, do not request an OIDC token, and do not upload. Both need `publishing-disabled` and both test jobs.
+- `publish-mcp-registry` with `if: false`. It needs `publishing-disabled`, both test jobs and `publish-npm`, uses the `mcp-registry-publish` environment, and logs in with GitHub OIDC.
 
 The npm job's token check accepts an unset or empty `NODE_AUTH_TOKEN`, or the placeholder `XXXXX-XXXXX-XXXXX-XXXXX` that `actions/setup-node` exports when `registry-url` is set and no token is given. Any other value fails the job, so npm publishes through OIDC only.
 
-Enabling publishing means, in order: trusted publishers point at `vantioai/vantio-optics` and `publish.yml`, GitHub environments exist, the version is new, then a reviewed change deletes `publishing-disabled`, removes it from `needs`, and removes `if: false`. This pull request does not do that.
+Enabling publishing means, in order: trusted publishers point at `vantioai/vantio-optics` and `publish.yml`, the GitHub environments `npm-publish`, `pypi` and `mcp-registry-publish` exist, the version is new, then a reviewed change deletes `publishing-disabled`, removes it from `needs`, and removes `if: false`. This pull request does not do that.

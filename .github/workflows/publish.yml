@@ -1,7 +1,8 @@
 name: Publish
 
 # Manual only. Pull requests and pushes do not run this file.
-# Publish jobs are disabled with `if: false` and are not dispatched by this change.
+# Publish jobs (npm, PyPI, MCP Registry) are disabled with `if: false` and are
+# not dispatched by this change.
 # See docs/publishing.md before anyone removes those guards.
 
 on:
@@ -19,7 +20,7 @@ jobs:
         run: |
           echo "Publishing from vantioai/vantio-optics is disabled."
           echo "Trusted publishers still have to point at this repository and publish.yml."
-          echo "Read docs/publishing.md. This job does not upload to npm or PyPI."
+          echo "Read docs/publishing.md. This job does not upload to npm, PyPI or the MCP Registry."
           exit 1
 
   # The same job steps as ci.yml, on the dispatched commit (every job in a
@@ -180,6 +181,119 @@ jobs:
             echo "publish: $name@$version"
             npm publish --access public "./$dir"
           done
+
+  # The MCP Registry entry io.github.vantioai/vantio-optics (VAN-730). It runs
+  # only after publish-npm succeeded: the registry checks that the npm version
+  # exists and that its package.json mcpName names this server. Steps follow
+  # the registry's GitHub Actions guide for mcp-publisher v1.8.27: a pinned,
+  # cosign-verified binary and GitHub OIDC login (no token or secret).
+  publish-mcp-registry:
+    name: Publish io.github.vantioai/vantio-optics to the MCP Registry
+    if: false
+    needs: [publishing-disabled, lint-and-test-js, test-python, publish-npm]
+    runs-on: ubuntu-latest
+    environment: mcp-registry-publish
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.27
+    defaults:
+      run:
+        working-directory: packages/vantio-optics-mcp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Require the MCP Registry OIDC identity
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
+          test "$GITHUB_WORKFLOW_REF" = "vantioai/vantio-optics/.github/workflows/publish.yml@refs/heads/main"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Check server.json against package.json
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require("fs");
+          const server = JSON.parse(fs.readFileSync("server.json", "utf8"));
+          const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+          const packages = server.packages || [];
+          const ok = server.name === "io.github.vantioai/vantio-optics"
+            && server.name === pkg.mcpName
+            && server.version === pkg.version
+            && packages.length === 1
+            && packages[0].registryType === "npm"
+            && packages[0].identifier === pkg.name
+            && packages[0].version === pkg.version;
+          if (!ok) {
+            console.error("server.json does not match package.json (name, mcpName, version, identifier)");
+            process.exit(1);
+          }
+          console.log(`server.json: ${server.name}@${server.version} -> ${pkg.name}@${pkg.version}`);
+          NODE
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      - name: Validate server.json
+        run: '"$RUNNER_TEMP/mcp-publisher" validate'
+
+      - name: Wait for the npm version
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          # The lookup ignores any .npmrc and sends no token.
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          for delay in 0 10 20 40 60 90; do
+            sleep "$delay"
+            found=$(npm view "$name@$version" version --userconfig=/dev/null --registry=https://registry.npmjs.org/ --prefer-online 2>/dev/null || true)
+            if [ "$found" = "$version" ]; then
+              echo "found: $name@$version on npm"
+              exit 0
+            fi
+          done
+          echo "$name@$version is not on npm. publish-npm must publish it first." >&2
+          exit 1
+
+      - name: Authenticate to the MCP Registry (GitHub OIDC)
+        run: '"$RUNNER_TEMP/mcp-publisher" login github-oidc'
+
+      - name: Publish to the MCP Registry
+        run: |
+          set -euo pipefail
+          # --skip-existing accepts a version the registry already holds with
+          # identical server.json, so a re-dispatch after a partial failure
+          # succeeds. The same version with different content still fails.
+          # mcp-publisher retries while the registry waits for the npm version.
+          "$RUNNER_TEMP/mcp-publisher" publish --skip-existing
 
   publish-pypi:
     name: Publish vantio-agent-sdk to PyPI
