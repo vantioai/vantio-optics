@@ -3590,8 +3590,10 @@ function watchLiveJournal(onEvent) {
 async function stepFollowExport(state) {
   if (state.pending.length === 0) state.pending = state.buffer.drain(100);
   if (state.pending.length === 0) {
-    // At most what the buffer holds, so reading never overflows it.
-    const chunk = readLiveChunk(state.path, state.offset, state.ino, LIVE_BUFFER_MAX);
+    // At most what the buffer holds, so reading never overflows it. One line
+    // can export two events (VAN-710: a first call is its observation plus a
+    // new_destination alert), so read at most half the buffer in lines.
+    const chunk = readLiveChunk(state.path, state.offset, state.ino, Math.floor(LIVE_BUFFER_MAX / 2));
     state.offset = chunk.offset;
     state.ino = chunk.ino;
     if (state.reader) state.reader.save(state.ino, state.offset);
