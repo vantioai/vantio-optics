@@ -139,6 +139,21 @@ describe("fetchPolicy()", () => {
     assert.equal(policy.spend_cap_usd, 0);
   });
 
+  test("warning states what fetchPolicy does, with no enforcement claim (VAN-641)", async () => {
+    const original = console.warn;
+    const lines: string[] = [];
+    console.warn = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
+    try {
+      await fetchPolicy("vk_test_key", { ingestUrl: baseUrl });
+    } finally {
+      console.warn = original;
+    }
+    assert.deepEqual(lines, [
+      "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Optics does not stop the call.",
+    ]);
+    assert.doesNotMatch(lines.join("\n"), /Enforcement|Phantom Engine|blocked/i);
+  });
+
   test("fails open to DEFAULT_POLICY on a non-2xx response", async () => {
     responder = (_req, res) => res.writeHead(403).end();
     const policy = await fetchPolicy("vk_test_key", { ingestUrl: baseUrl });

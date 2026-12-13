@@ -59,7 +59,7 @@ vantio run python agent.py
 
 `vantio run python` without that package prints a warning and does not intercept. Python 3.10 or newer is required by the published package.
 
-`shield()` inside the process is the other entry point. On published 3.1.1, the usage ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. See [TELEMETRY.md](TELEMETRY.md).
+`shield()` inside the process is the other entry point. On published 3.1.1, the usage ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. When that ping is sent, its `hosts` field is empty, because it is sent before any call is observed. See [TELEMETRY.md](TELEMETRY.md).
 
 Under `vantio run python`, the CLI writes a run log when the program exits, including when no in-scope call was recorded. That record says 0 calls and prints `No supported calls were recorded.` on stderr. `shield()` on its own, outside `vantio run`, writes a log only once a call is recorded, so a silent process can leave no file.
 
