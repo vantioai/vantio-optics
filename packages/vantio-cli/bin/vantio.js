@@ -549,7 +549,7 @@ function runCommand(rest) {
       // VAN-600: one final line when the record is partial or unknown, in
       // prove's wording. A complete record prints nothing more.
       const line = finalLog ? completenessLine(describeRecord(finalLog, Date.now(), runStateOf).completeness) : null;
-      if (line) process.stderr.write(`[ ∅ VANTIO ] ${line}. Optics status: ${humanStatus("PARTIAL")}.\n`);
+      if (line) process.stderr.write(`[ ∅ VANTIO ] ${term(line)}. Optics status: ${humanStatus("PARTIAL")}.\n`);
       return;
     }
     const rollup = rollupCalls(counted);
@@ -783,8 +783,15 @@ function logoutCommand(args = []) {
 // ── shared formatting helpers ─────────────────────────────────────────────────────────────────────────
 
 // Pad a string to a fixed width, truncating with '…' if needed.
+// Text from a run file goes to a terminal with its control characters
+// replaced, so a field can't move the cursor, retitle the window or start a
+// new line (VAN-403).
+function term(value) {
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
+}
+
 function col(str, width) {
-  const s = String(str ?? "");
+  const s = term(str);
   if (s.length > width) return s.slice(0, width - 1) + "…";
   return s.padEnd(width);
 }
@@ -828,13 +835,15 @@ function countText(n) {
 // Markdown text: a line break becomes a space, and each mark that can start
 // inline markup, an HTML tag, or a table cell is escaped. Every backslash is
 // escaped too, so an escaped pipe can never be turned back into a cell edge.
+// Control characters are replaced first (VAN-403), so a line break or an
+// escape sequence from a run file reads "?" before the text is escaped.
 function mdText(s) {
-  return String(s ?? "").replace(/[\r\n]+/g, " ").replace(/[\\`*_[\]<>|~&!]/g, (ch) => `\\${ch}`);
+  return term(s).replace(/[\r\n]+/g, " ").replace(/[\\`*_[\]<>|~&!]/g, (ch) => `\\${ch}`);
 }
 
 // A code span only for text that needs no escaping; anything else is escaped text.
 function mdCode(s) {
-  const text = String(s ?? "").replace(/[\r\n]+/g, " ");
+  const text = term(s).replace(/[\r\n]+/g, " ");
   if (text && text.trim() === text && /^[^`|\\]*$/.test(text)) return `\`${text}\``;
   return mdText(text);
 }
@@ -1062,6 +1071,10 @@ function publicCall(call) {
   return publicCallView(call);
 }
 
+// Every value from the run file goes through mdText() or mdCode(), which
+// replace control characters before escaping, so a newline in a field cannot
+// start a new line or table row. Only the report's own line breaks remain
+// (VAN-403).
 function generateMarkdownReport(log) {
   const calls      = Array.isArray(log.calls) ? log.calls : [];
   const counted    = logCountedCalls(log);
@@ -1108,7 +1121,7 @@ ${recordRows}
 | Trace ID | ${mdCode(log.trace_id || "—")} |
 | Run started | ${mdCode(log.started_at || "—")} |
 | Generated | ${mdCode(log.generated_at || new Date().toISOString())} |
-${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration | ${mdCode(durationText(log, "unknown"))} |
+${runStateNote(log) ? `| Run state | ${term(runStateNote(log))} |\n` : ""}| Duration | ${mdCode(durationText(log, "unknown"))} |
 | Process ID | ${mdCode(log.pid || "—")} |
 | CLI version | ${mdCode(`@vantio/cli ${versionText(log)}`)} |
 
@@ -1122,7 +1135,7 @@ ${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration |
 | Total bytes | ${mdText(totalBytes == null ? "unknown" : (totalBytes > 0 ? countText(totalBytes) : "—"))} |
 | Unique hosts | ${hosts.length} |
 | Cost | unknown (no token counts are recorded) |
-| Optics status | ${summaryStatusText(log, rollup)} |
+| Optics status | ${term(summaryStatusText(log, rollup))} |
 | Application outcome | ${humanStatus(rollup.applicationStatus)} |
 
 Hosts: ${hosts.map((h) => mdCode(h)).join(", ") || "—"}
@@ -1238,7 +1251,7 @@ function findRunByPrefix(dir, prefix, cmd = "prove") {
   if (matches.length === 0) return { path: null, empty: true };
   if (matches.length > 1) {
     process.stderr.write(`vantio ${cmd}: '${prefix}' matches ${matches.length} runs. Use a longer prefix:\n`);
-    for (const f of matches) process.stderr.write(`  ${f.replace(/\.json$/, "")}\n`);
+    for (const f of matches) process.stderr.write(`  ${term(f.replace(/\.json$/, ""))}\n`);
     process.exit(1);
   }
   return { path: join(dir, matches[0]), empty: false };
@@ -1332,7 +1345,7 @@ function failNoRun(cmd, ids) {
 
 function failUnreadable(cmd, path, err) {
   const detail = err && err.message ? String(err.message).split("\n")[0] : "could not read the file";
-  process.stderr.write(`vantio ${cmd}: could not read ${path}: ${detail}\n`);
+  process.stderr.write(`vantio ${cmd}: could not read ${term(path)}: ${term(detail)}\n`);
   process.exit(1);
 }
 
@@ -1440,7 +1453,7 @@ async function proveCommand(args) {
       );
       return;
     }
-    process.stderr.write(`[ ∅ VANTIO ] Using most recent run log: ${runsDirLabel()}/${logPath.split(/[\\/]/).pop()}\n`);
+    process.stderr.write(`[ ∅ VANTIO ] Using most recent run log: ${runsDirLabel()}/${term(logPath.split(/[\\/]/).pop())}\n`);
   }
 
   const loaded = readJsonFile(logPath, { explicit: Boolean(values.from) });
@@ -1453,7 +1466,7 @@ async function proveCommand(args) {
   // A file picked from the runs folder must be a run log, as for tail,
   // search and diff (VAN-415). An explicit --from file is read as before.
   if (!values.from && log.vantio_run_log !== "1") {
-    process.stderr.write(`vantio prove: not a Vantio run log: ${logPath}\n`);
+    process.stderr.write(`vantio prove: not a Vantio run log: ${term(logPath)}\n`);
     process.exit(1);
   }
   // A run record that does not match its schema, or is newer than this
@@ -1498,7 +1511,8 @@ async function proveCommand(args) {
     const safeid = (log.trace_id || "unknown").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
     writeProof(`vantio-observation-${safeid}.html`);
   } else {
-    process.stdout.write(report);
+    // JSON escapes control characters itself. Markdown keeps only its own line breaks and tabs.
+    process.stdout.write(values.json ? report : report.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "?"));
   }
 }
 
@@ -1706,7 +1720,7 @@ function loadRunLog(path, cmd) {
   if (loaded.unreadable || loaded.corrupt) failUnreadable(cmd, path, loaded.error);
   const log = loaded.json;
   if (log?.vantio_run_log !== "1") {
-    process.stderr.write(`vantio ${cmd}: not a Vantio run log: ${path}\n`);
+    process.stderr.write(`vantio ${cmd}: not a Vantio run log: ${term(path)}\n`);
     process.exit(1);
   }
   const kind = classifyRunRecord(log);
@@ -1792,7 +1806,7 @@ function formatCallLine(call, traceId) {
   const route = [method, path].filter(Boolean).join(" ") || "—";
   const bytes = view.bytes != null ? Number(view.bytes).toLocaleString() : "—";
   const ts = view.ts || "—";
-  const tid = traceId ? String(traceId) : "—";
+  const tid = traceId ? term(traceId) : "—";
   return `${col(ts, CALL_COLS.ts)}  ${col(host, CALL_COLS.host)}  ${col(view.opticsLabel, CALL_COLS.optics)}  ` +
     `${col(view.applicationLabel, CALL_COLS.outcome)}  ${col(route, CALL_COLS.route)}  ${col(bytes, CALL_COLS.bytes)}  ${tid}`;
 }
@@ -1957,17 +1971,17 @@ function printTailCalls(log, lines, asJson, showAll) {
     return shown.length;
   }
   process.stdout.write(
-    `\nTail — trace ${log.trace_id || "—"} · showing ${slice.length} of ${calls.length} call(s)` +
+    `\nTail — trace ${term(log.trace_id || "—")} · showing ${slice.length} of ${calls.length} call(s)` +
     (noHost > 0 ? ` (${counted.length} counted, ${noHost} with no known host)` : "") + "\n\n"
   );
   if (slice.length === 0) {
     if (calls.length === 0) process.stdout.write(`${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}\n`);
-    process.stdout.write(`Next: vantio prove --run=${log.trace_id || ""}\n`);
+    process.stdout.write(`Next: vantio prove --run=${term(log.trace_id || "")}\n`);
     return 0;
   }
   printCallHeader();
   for (const c of slice) process.stdout.write(formatCallLine(c, log.trace_id) + "\n");
-  process.stdout.write(`\nNext: vantio prove --run=${log.trace_id || ""}\n`);
+  process.stdout.write(`\nNext: vantio prove --run=${term(log.trace_id || "")}\n`);
   return slice.length;
 }
 
@@ -2019,7 +2033,7 @@ async function tailCommand(args) {
     logPath = found.path;
     log = loadRunLog(logPath, "tail");
     if (!values.run) {
-      process.stderr.write(`[ ∅ VANTIO ] Tailing most recent run: ${log.trace_id || "local run"}\n`);
+      process.stderr.write(`[ ∅ VANTIO ] Tailing most recent run: ${term(log.trace_id || "local run")}\n`);
     }
     printTailCalls(log, n, values.json, values.all);
   }
@@ -2031,11 +2045,11 @@ async function tailCommand(args) {
   const stopLive = watchLiveJournal((event) => {
     if (!event || event.error) {
       const detail = event && event.error && event.error.message ? event.error.message.split("\n")[0] : "failed";
-      process.stderr.write(`vantio tail: could not read a live record: ${detail}\n`);
+      process.stderr.write(`vantio tail: could not read a live record: ${term(detail)}\n`);
       return;
     }
     if (isJournalGap(event)) {
-      process.stderr.write(`vantio tail: ${journalGapText(event)}\n`);
+      process.stderr.write(`vantio tail: ${term(journalGapText(event))}\n`);
       return;
     }
     if (event.flag !== "new_destination") return;
@@ -2189,8 +2203,8 @@ async function diffCommand(args) {
   }
 
   process.stdout.write("\nRun diff (Optics · observe only)\n\n");
-  process.stdout.write(`  A  ${a.trace_id || "—"}  ·  ${a.total_calls} call(s)  ·  ${bytesText(a.total_bytes)} bytes\n`);
-  process.stdout.write(`  B  ${b.trace_id || "—"}  ·  ${b.total_calls} call(s)  ·  ${bytesText(b.total_bytes)} bytes\n`);
+  process.stdout.write(`  A  ${term(a.trace_id || "—")}  ·  ${term(a.total_calls)} call(s)  ·  ${bytesText(a.total_bytes)} bytes\n`);
+  process.stdout.write(`  B  ${term(b.trace_id || "—")}  ·  ${term(b.total_calls)} call(s)  ·  ${bytesText(b.total_bytes)} bytes\n`);
   for (const [label, side] of [["A", a], ["B", b]]) {
     if (side.run_state !== "finished") {
       process.stdout.write(`  Note: run ${label} is ${side.run_state === "running" ? "still running" : "unfinished (no recent update)"}. Its totals are the last update.\n`);
@@ -2203,19 +2217,19 @@ async function diffCommand(args) {
 
   if (added.length) {
     process.stdout.write(`Hosts only in B (${added.length}):\n`);
-    for (const h of added) process.stdout.write(`  + ${h}  (${b.hosts[h].calls} call(s))\n`);
+    for (const h of added) process.stdout.write(`  + ${term(h)}  (${b.hosts[h].calls} call(s))\n`);
     process.stdout.write("\n");
   }
   if (removed.length) {
     process.stdout.write(`Hosts only in A (${removed.length}):\n`);
-    for (const h of removed) process.stdout.write(`  - ${h}  (${a.hosts[h].calls} call(s))\n`);
+    for (const h of removed) process.stdout.write(`  - ${term(h)}  (${a.hosts[h].calls} call(s))\n`);
     process.stdout.write("\n");
   }
   if (changed.length) {
     process.stdout.write(`Hosts changed (${changed.length}):\n`);
     for (const row of changed) {
       process.stdout.write(
-        `  ~ ${row.host}  calls ${row.calls_a}→${row.calls_b} (${row.delta_calls >= 0 ? "+" : ""}${row.delta_calls})` +
+        `  ~ ${term(row.host)}  calls ${row.calls_a}→${row.calls_b} (${row.delta_calls >= 0 ? "+" : ""}${row.delta_calls})` +
         `  bytes ${bytesText(row.bytes_a)}→${bytesText(row.bytes_b)}\n`
       );
     }

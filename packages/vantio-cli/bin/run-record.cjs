@@ -110,9 +110,14 @@ function isReadable(classified) {
   return classified.kind === "legacy" || classified.kind === "valid";
 }
 
-// One stderr line for a skipped record.
+// One stderr line for a skipped record. The file name and the reason can
+// hold text from the run file, so control characters are replaced (VAN-403).
+function termText(value) {
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
+}
+
 function skippedLine(cmd, path, classified) {
-  return `vantio ${cmd}: skipped ${path}: ${classified.reason}\n`;
+  return `vantio ${cmd}: skipped ${termText(path)}: ${termText(classified.reason)}\n`;
 }
 
 module.exports = {
