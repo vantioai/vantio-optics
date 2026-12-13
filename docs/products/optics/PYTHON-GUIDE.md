@@ -11,7 +11,7 @@ Registry check: 2026-11-19. The unpinned install is 3.1.2. This git tree is 3.1.
 | `schema_status` on the run file | `unstable-pre-1.0` in the 3.1.2 wheel | `unstable-pre-1.0` |
 | `vantio/_http_observe.py` | The 3.1.2 wheel | Differs from the 3.1.2 wheel. Do not describe 3.1.3 as the published package. |
 
-`vantio-agent-sdk==3.0.14` is an older release. Its telemetry and HTTP notes stay in [shield() on 3.0.14](#shield-on-3014). CLI `@vantio/cli@0.3.27` is the published reader. This tree's CLI is 0.3.27. Display rules are in [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
+`vantio-agent-sdk==3.0.14` is an older release. Its telemetry and HTTP notes stay in [shield() on 3.0.14](#shield-on-3014). CLI `@vantio/cli@0.3.27` is the published reader. This tree's CLI is 0.4.0, an unpublished candidate. Display rules are in [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
 ## Install the published SDK
 

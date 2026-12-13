@@ -60,7 +60,7 @@ function treeCites(text) {
   text.split("\n").forEach((line, index) => {
     for (const match of line.matchAll(TREE_CLAUSE)) {
       if (NOT_A_TREE_CITE.test(match[0])) continue;
-      for (const v of match[0].matchAll(/\b(3\.1\.\d+|0\.3\.\d+)\b/g)) {
+      for (const v of match[0].matchAll(/\b(3\.1\.\d+|0\.[34]\.\d+)\b/g)) {
         cites.push({ line: index + 1, version: v[1], family: v[1].startsWith("3.") ? "py" : "cli" });
       }
     }

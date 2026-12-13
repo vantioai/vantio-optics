@@ -31,7 +31,7 @@ Command `--json` output includes `schema` `vantio.optics.cli.v1` and `schema_sta
 
 | Manual version | Meaning |
 | --- | --- |
-| 1 | Public manual under `docs/products/optics/`. Registry check 2026-11-19 (see [VERSION-METADATA.json](VERSION-METADATA.json)): CLI 0.3.27 and PyPI Python 3.1.2. This tree is CLI 0.3.27 and Python 3.1.3. |
+| 1 | Public manual under `docs/products/optics/`. Registry check 2026-11-19 (see [VERSION-METADATA.json](VERSION-METADATA.json)): CLI 0.3.27 and PyPI Python 3.1.2. This tree is CLI 0.4.0 (unpublished candidate) and Python 3.1.3. |
 
 When a later manual version is cut, it should name the registry versions it was checked against. Keep published versions and source versions in separate columns.
 
