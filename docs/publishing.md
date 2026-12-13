@@ -12,12 +12,12 @@ The freeze ends when the first release after 0.3.27 and 3.1.2 is cut from this r
 
 Registry check on 2026-11-19:
 
-| Package | Registry | Latest | This tree |
-| --- | --- | --- | --- |
-| `@vantio/cli` | npm | 0.3.27 | 0.3.27 |
-| `@vantio/agent-sdk` | npm | 0.2.4 | 0.2.4 |
-| `@vantio/optics-mcp` | npm | 0.1.2 | 0.1.2 |
-| `vantio-agent-sdk` | PyPI | 3.1.2 | 3.1.2 |
+| Package | Registry | Latest | Tree on 2026-11-19 | Tree now (VAN-729, proposed, not published) |
+| --- | --- | --- | --- | --- |
+| `@vantio/cli` | npm | 0.3.27 | 0.3.27 | 0.4.0 |
+| `@vantio/agent-sdk` | npm | 0.2.4 | 0.2.4 | 0.3.0 |
+| `@vantio/optics-mcp` | npm | 0.1.2 | 0.1.2 | 0.2.0 |
+| `vantio-agent-sdk` | PyPI | 3.1.2 | 3.1.2 | 3.2.0 |
 
 npm and PyPI reject a second upload of a version that already exists. A later publish from this tree is a new version, not a copy of 0.3.24 or 3.1.1.
 
@@ -70,7 +70,7 @@ Project: `vantio-agent-sdk`. Docs: https://docs.pypi.org/trusted-publishers/
    - Environment name: `pypi`
 3. The workflow job must set `permissions: id-token: write`, `environment: pypi`, and use `pypa/gh-action-pypi-publish` with no password and no token. The disabled job in `publish.yml` is that shape.
 4. After a publish from this repository succeeds, remove the publisher that names `vantioai/vantio-open-core` and workflow `pypi-publish.yml`. Until you remove it, open-core can still match its own workflow.
-5. Do not republish 3.1.1. The next PyPI upload from this tree is a new version. The tree's current version is 3.1.3. Confirm that version is the one you mean before you delete `publishing-disabled`, remove `needs: publishing-disabled`, and remove `if: false` from `publish-pypi`.
+5. Do not republish 3.1.1. The next PyPI upload from this tree is a new version. The tree's current version is 3.2.0, proposed in VAN-729. The version number skips 3.1.3, because open-core holds a different sealed 3.1.3. Confirm that version is the one you mean before you delete `publishing-disabled`, remove `needs: publishing-disabled`, and remove `if: false` from `publish-pypi`.
 6. Do not dispatch the workflow from this pull request. Do not create a tag as part of turning the publisher around.
 
 ## What stays disabled until those steps are done

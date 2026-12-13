@@ -1,6 +1,6 @@
 {
   "name": "@vantio/agent-sdk",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "description": "Vantio Optics Node SDK — shield() to observe supported LLM calls. Metadata only; no prompts.",
   "license": "MIT",
   "author": "Vantio AI, Inc.",

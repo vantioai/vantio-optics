@@ -8,7 +8,7 @@ vantio --version
 python -c 'import vantio; print(vantio.__version__)'
 ```
 
-Expect CLI `0.3.27`. Expect Python `3.1.2` on an unpinned PyPI install. Python `3.1.3` means this git tree, not the published package.
+Expect CLI `0.3.27`. Expect Python `3.1.2` on an unpinned PyPI install. Python `3.2.0` means this git tree, not the published package.
 
 ## No run file
 

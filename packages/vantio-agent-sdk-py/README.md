@@ -10,7 +10,7 @@ Optics helps you see supported calls. Phantom Engine is in development (Roadmap)
 pip install 'vantio-agent-sdk==3.1.2'
 ```
 
-3.1.2 is the PyPI release checked on 2026-11-19. This directory's `pyproject.toml` is 3.1.3.
+3.1.2 is the PyPI release checked on 2026-11-19. This directory's `pyproject.toml` is 3.2.0, an unpublished release candidate.
 
 Prefixing `vantio run python` without this SDK does not intercept. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 

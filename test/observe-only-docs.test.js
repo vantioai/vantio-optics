@@ -54,7 +54,9 @@ function checkPhantomBlock(block) {
   return { ok: errors.length === 0, errors };
 }
 
-function checkPublishedPython(installation, telemetry) {
+const TREE_PY = /^version\s*=\s*"([^"]+)"/m.exec(read("packages/vantio-agent-sdk-py/pyproject.toml"))[1];
+
+function checkPublishedPython(installation, telemetry, treePy = TREE_PY) {
   const errors = [];
   if (!installation.includes("| Public version | `3.1.2` (current PyPI release) |")) {
     errors.push("INSTALLATION public version is not 3.1.2");
@@ -68,8 +70,8 @@ function checkPublishedPython(installation, telemetry) {
   if (!installation.includes("The printed version on a fresh PyPI install is `3.1.2`.")) {
     errors.push("INSTALLATION printed PyPI version is not 3.1.2");
   }
-  if (installation.includes("`3.1.3`") || telemetry.includes("`3.1.3`") || telemetry.includes("3.1.3")) {
-    errors.push("docs print unpublished 3.1.3");
+  if (installation.includes(`\`${treePy}\``) || telemetry.includes(treePy)) {
+    errors.push(`docs print unpublished ${treePy}`);
   }
   if (/matches this tree/i.test(installation) || /matches this tree/i.test(telemetry)) {
     errors.push("docs claim this tree matches a published wheel");
@@ -317,6 +319,13 @@ test("negative: a 3.1.1 current-release pin fails the published-version check", 
   const result = checkPublishedPython(installation, telemetry);
   assert.equal(result.ok, false);
   assert.match(result.errors.join("\n"), /stale 3\.1\.1|is not 3\.1\.2/);
+});
+
+test("negative: installation that prints the unpublished tree version fails", () => {
+  const installation = read("docs/products/optics/INSTALLATION.md") + `\nSource version \`${TREE_PY}\`.\n`;
+  const result = checkPublishedPython(installation, read("docs/products/optics/TELEMETRY.md"));
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), new RegExp(`docs print unpublished ${TREE_PY.replace(/\./g, "\\.")}`));
 });
 
 test("CLI README directory version matches packages/vantio-cli/package.json", () => {

@@ -72,7 +72,9 @@ test("pages do not say this tree is Python 3.1.2 or that PyPI serves 3.0.14", ()
     assert.doesNotMatch(read(page), STALE_TREE, page);
   }
   const py = JSON.parse(JSON.stringify(read("packages/vantio-agent-sdk-py/pyproject.toml")));
-  assert.match(py, /^version = "3\.1\.3"$/m, "this test assumes the source tree is 3.1.3");
+  const treePy = /^version = "([^"]+)"$/m.exec(py)?.[1];
+  assert.ok(treePy, "pyproject.toml has a version line");
+  assert.notEqual(treePy, "3.1.2", "this test assumes the source tree is not the published 3.1.2");
 });
 
 test("negative: the old tree sentence and the 3.0.14 troubleshooting line are caught", () => {

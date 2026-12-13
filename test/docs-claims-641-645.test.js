@@ -45,7 +45,23 @@ function treeVersions() {
   return {
     cli: JSON.parse(read("packages/vantio-cli/package.json")).version,
     py: /^version\s*=\s*"([^"]+)"/m.exec(read("packages/vantio-agent-sdk-py/pyproject.toml"))[1],
+    sdk: JSON.parse(read("packages/vantio-agent-sdk/package.json")).version,
+    mcp: JSON.parse(read("packages/vantio-optics-mcp/package.json")).version,
   };
+}
+
+// The package a version in a "this tree" clause belongs to: the last package
+// name before it on the line, else Python for 3.x and the CLI for 0.x.
+function familyOf(clauseBefore, version) {
+  const names = [...clauseBefore.matchAll(/@vantio\/(agent-sdk|optics-mcp|cli)|vantio-agent-sdk|\b(CLI|Python)\b/g)];
+  const last = names.at(-1);
+  if (last) {
+    if (last[1] === "agent-sdk") return "sdk";
+    if (last[1] === "optics-mcp") return "mcp";
+    if (last[1] === "cli" || last[2] === "CLI") return "cli";
+    return "py";
+  }
+  return version.startsWith("3.") ? "py" : "cli";
 }
 
 const TREE_CLAUSE =
@@ -60,8 +76,8 @@ function treeCites(text) {
   text.split("\n").forEach((line, index) => {
     for (const match of line.matchAll(TREE_CLAUSE)) {
       if (NOT_A_TREE_CITE.test(match[0])) continue;
-      for (const v of match[0].matchAll(/\b(3\.1\.\d+|0\.[34]\.\d+)\b/g)) {
-        cites.push({ line: index + 1, version: v[1], family: v[1].startsWith("3.") ? "py" : "cli" });
+      for (const v of match[0].matchAll(/\b(3\.\d+\.\d+|0\.\d+\.\d+)\b/g)) {
+        cites.push({ line: index + 1, version: v[1], family: familyOf(line.slice(0, match.index + v.index), v[1]) });
       }
     }
   });
@@ -106,6 +122,17 @@ test("VAN-645: VERSION-METADATA source_tree matches the package files", () => {
   const tree = treeVersions();
   assert.equal(meta.source_tree["@vantio/cli"], tree.cli);
   assert.equal(meta.source_tree["vantio-agent-sdk"], tree.py);
+  assert.equal(meta.source_tree["@vantio/agent-sdk"], tree.sdk);
+  assert.equal(meta.source_tree["@vantio/optics-mcp"], tree.mcp);
+});
+
+test("VAN-729: server.json and vantio.__version__ match the package files", () => {
+  const tree = treeVersions();
+  const server = JSON.parse(read("packages/vantio-optics-mcp/server.json"));
+  assert.equal(server.version, tree.mcp);
+  assert.deepEqual(server.packages.map((p) => p.version), [tree.mcp]);
+  const init = read("packages/vantio-agent-sdk-py/vantio/__init__.py");
+  assert.equal(/^__version__ = "([^"]+)"$/m.exec(init)?.[1], tree.py);
 });
 
 test("negative: a stale \"this tree\" cite is caught, and \"not a copy of\" is not", () => {
@@ -115,6 +142,17 @@ test("negative: a stale \"this tree\" cite is caught, and \"not a copy of\" is n
     "A later publish from this tree is a new version, not a copy of 0.3.24 or 3.1.1.",
   ].join("\n"));
   assert.deepEqual(cites.map((c) => `${c.line}:${c.family}:${c.version}`), ["1:py:3.1.2", "2:cli:0.3.26"]);
+});
+
+test("negative: a cite names the package it follows, so a stale SDK or MCP cite is caught", () => {
+  const cites = treeCites([
+    "This tree is CLI 0.4.0, @vantio/agent-sdk 0.2.4 and @vantio/optics-mcp 0.1.2.",
+    "This tree is Python 3.2.0.",
+  ].join("\n"));
+  assert.deepEqual(cites.map((c) => `${c.line}:${c.family}:${c.version}`),
+    ["1:cli:0.4.0", "1:sdk:0.2.4", "1:mcp:0.1.2", "2:py:3.2.0"]);
+  const tree = { cli: "0.4.0", py: "3.2.0", sdk: "0.3.0", mcp: "0.2.0" };
+  assert.deepEqual(cites.filter((c) => c.version !== tree[c.family]).map((c) => c.version), ["0.2.4", "0.1.2"]);
 });
 
 test("VAN-645: no doc says the CLI readers ignore VANTIO_HOME", () => {
