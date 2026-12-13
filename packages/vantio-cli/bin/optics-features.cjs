@@ -3329,8 +3329,12 @@ function createFollowBuffer(max) {
   };
 }
 
-function liveToExportEvent(event) {
+function liveToExportEvent(event, lineKey) {
   const trace = event.trace_id || `${event.program}\n${event.destination}`;
+  // Two calls to one destination in the same millisecond have the same time.
+  // The line's place in the journal (file id and byte offset) keeps their
+  // span ids apart; re-reading the same line gives the same id.
+  const where = lineKey ? `\n${lineKey}` : "";
   return {
     schema: EXPORT_SCHEMA,
     kind: event.kind === "new_destination" ? "new_destination" : "observation",
@@ -3345,7 +3349,7 @@ function liveToExportEvent(event) {
     authority: event.authority || "outside_authority",
     trace_id: event.trace_id || null,
     otel_trace_id: otelHex(trace, 32),
-    otel_span_id: otelHex(`${trace}\n${event.time || ""}\n${event.destination}`, 16),
+    otel_span_id: otelHex(`${trace}\n${event.time || ""}\n${event.destination}${where}`, 16),
     flag: event.flag || null,
     flag_label: event.flag_label || null,
     mediation: null,
@@ -3359,7 +3363,7 @@ function liveToExportEvent(event) {
 // call. A one-shot export sends such a call as a flagged observation plus a
 // new_destination event; --follow does the same, so every call has its span.
 function liveToExportEvents(event) {
-  const observation = liveToExportEvent(Object.assign({}, event, { kind: "observation" }));
+  const observation = liveToExportEvent(Object.assign({}, event, { kind: "observation" }), event && event.lineKey);
   if (event.kind !== "new_destination") return [observation];
   const trace = event.trace_id || `${event.program}\n${event.destination}`;
   const alert = Object.assign(liveToExportEvent(event), {
@@ -3409,7 +3413,7 @@ function readLiveChunk(path, offset, ino, maxEvents) {
           let at = offset;
           const end = Number(old.size);
           while (at < end && events.length < limit) {
-            const used = readLiveLines(ofd, at, end, events, limit);
+            const used = readLiveLines(ofd, at, end, events, limit, oldId);
             if (used === 0) break;
             at += used;
           }
@@ -3423,7 +3427,7 @@ function readLiveChunk(path, offset, ino, maxEvents) {
     if (size < start) start = 0;
     let at = start;
     while (at < size && events.length < limit) {
-      const used = readLiveLines(fd, at, size, events, limit);
+      const used = readLiveLines(fd, at, size, events, limit, id);
       if (used === 0) break;
       at += used;
     }
@@ -3438,7 +3442,7 @@ function readLiveChunk(path, offset, ino, maxEvents) {
 // Parses complete lines of fd[start, end), at most LIVE_READ_BYTES at a time
 // and until `events` holds `limit` items. Returns the bytes consumed: up to
 // and including the last newline byte used.
-function readLiveLines(fd, start, end, events, limit) {
+function readLiveLines(fd, start, end, events, limit, ino) {
   const length = Math.min(end - start, LIVE_READ_BYTES);
   const buf = Buffer.alloc(length);
   let got = 0;
@@ -3451,11 +3455,18 @@ function readLiveLines(fd, start, end, events, limit) {
   let newline = buf.indexOf(0x0a, 0);
   while (newline >= 0 && newline < got && events.length < (limit || Infinity)) {
     const line = buf.toString("utf8", consumed, newline).trim();
+    const lineStart = start + consumed;
     consumed = newline + 1;
     newline = buf.indexOf(0x0a, consumed);
     if (!line) continue;
     try {
-      events.push(maskLiveEvent(JSON.parse(line)));
+      const event = maskLiveEvent(JSON.parse(line));
+      // VAN-710: where the line is, for a distinct span id. Not enumerable,
+      // so it is never printed or exported.
+      if (event && typeof event === "object" && ino != null) {
+        Object.defineProperty(event, "lineKey", { value: `${ino}:${lineStart}`, enumerable: false });
+      }
+      events.push(event);
     } catch (err) {
       events.push({ error: err, raw: maskText(line.slice(0, 80)) });
     }
