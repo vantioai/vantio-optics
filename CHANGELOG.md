@@ -54,6 +54,14 @@ The package changelog in this tree records 3.1.1 as a publication of the 3.1.0 b
 
 As of 2026-11-19 the two versions below are also on the registries. The notes under them describe this tree.
 
+### Unreleased: status words and the key line say only what was checked (VAN-641, source only)
+
+Not released. Merging does not publish.
+
+- The line `vantio run` prints when a Node `http`, `https`, `http2`, `net` or WebSocket call starts now says `Optics status: Observed`. It said `Successful` before any response existed, including for calls that got HTTP 500.
+- `vantio discover --json` takes `application_status` from the recorded HTTP statuses: `APPLICATION_ERROR` for 400–599, `PARTIAL` when the calls differ. It said `SUCCESS` for any host with a call.
+- With `VANTIO_API_KEY` set, the CLI and the Python SDK print `VANTIO_API_KEY is set in this environment.` and nothing more.
+
 ### Unreleased: reports never read complete when Optics could not see the whole run (VAN-611, source only)
 
 - Completeness is `unknown`, with the reason, when the program was ended by a signal, the record's origin is unknown, or `/proc` sampling was the only source. Every report format and the MCP `optics_prove` add a Program exit row; `prove --json` adds `exit_code` and `exit_signal`.

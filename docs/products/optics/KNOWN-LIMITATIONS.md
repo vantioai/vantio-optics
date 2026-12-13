@@ -1,6 +1,6 @@
 # Known limitations
 
-This page lists what Optics does not do, and the gaps that are easy to over-read. Versions checked on 2026-11-19: published CLI 0.3.27 and published Python 3.1.2, the same as this source tree. Coverage, new-destination, and export commands are described below. Published npm CLI 0.3.24 does not include them.
+This page lists what Optics does not do, and the gaps that are easy to over-read. Versions checked on 2026-11-19: published CLI 0.3.27 and published Python 3.1.2. This source tree is CLI 0.3.27 and Python 3.1.3. Coverage, new-destination, and export commands are described below. Published npm CLI 0.3.24 does not include them.
 
 ## Absent on purpose in the current products
 
@@ -25,10 +25,20 @@ This page lists what Optics does not do, and the gaps that are easy to over-read
 
 Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved. They are not protected by Optics.
 
+## What a run does not see
+
+Optics is a local userspace wrap started by `vantio run`. It has no kernel component, no eBPF and no resident daemon. Optics does not stop the call.
+
+- `/proc` socket sampling runs every 20 ms. A connection that opens and closes between two samples is not in the record. A run whose only source is sampling has completeness `unknown`.
+- One process writes the run record: the first process that loads the hook. A child process that inherits the hook does not write its calls into that record. In a local check on this tree, an HTTP call made only by a Node child process was missing from the parent's record, and the record still said `complete`.
+- There is no file-open sensor. Optics does not record which files a program opens.
+- There is no DNS observation. Name lookups are not recorded.
+- There is no browser observation. Browsers stay outside the wrap.
+
 ## Record gaps
 
 - Node writes a file for zero calls. Python writes only when at least one call was stored. "No file" means different things.
-- CLI readers ignore `VANTIO_HOME`. Writers and the MCP reader honor it.
+- Writers, CLI readers and the MCP reader all honor `VANTIO_HOME`. A run written with one `VANTIO_HOME` is not found by a reader started with another.
 - Node provider labels are substring guesses. Published Python labels are `"other"`.
 - The same trace id overwrites one file. Prefix search can hit the wrong file.
 - A crash during the single write can leave a partial file. Write errors are swallowed.
@@ -58,4 +68,4 @@ Not covered by those tests as a product guarantee: SQLite, retention, cross-proc
 
 ## Unpublished source is not the product
 
-Reading `packages/vantio-agent-sdk-py` in this tree shows version 3.1.2. The PyPI project JSON on 2026-10-21 reported latest version 3.1.1. This manual did not upload a package. Behavior that exists only in 3.1.2 is source. It is not what `pip install vantio-agent-sdk` returns.
+Reading `packages/vantio-agent-sdk-py` in this tree shows version 3.1.3. The PyPI read on 2026-11-19 reported latest version 3.1.2. This manual did not upload a package. Behavior that exists only in 3.1.3 is source. It is not what `pip install vantio-agent-sdk` returns.
