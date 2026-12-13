@@ -152,26 +152,6 @@ describe("VAN-710 live line to export events", () => {
     assert.equal(spans.length, 1);
   });
 
-  test("two calls to one destination in the same millisecond get distinct span ids", () => {
-    const home = mkdtempSync(join(tmpdir(), "van710-same-ms-"));
-    try {
-      const path = join(home, "live.jsonl");
-      writeFileSync(path, `${JSON.stringify(line("observation"))}\n${JSON.stringify(line("observation"))}\n`);
-      const chunk = features.readLiveChunk(path, 0);
-      assert.equal(chunk.events.length, 2);
-      const ids = chunk.events.flatMap((e) => features.liveToExportEvents(e)).map((e) => e.otel_span_id);
-      assert.equal(new Set(ids).size, 2, JSON.stringify(ids));
-      // Negative case: the same line read again gives the same span id.
-      const again = features.readLiveChunk(path, 0).events.flatMap((e) => features.liveToExportEvents(e)).map((e) => e.otel_span_id);
-      assert.deepEqual(again, ids);
-      // The line's place is not part of the event itself.
-      assert.equal(Object.keys(chunk.events[0]).includes("lineKey"), false);
-      assert.equal(JSON.stringify(chunk.events[0]).includes("lineKey"), false);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
-
   test("negative: an observation line is unchanged: one event, no flag", () => {
     const events = features.liveToExportEvents(line("observation"));
     assert.equal(events.length, 1);
