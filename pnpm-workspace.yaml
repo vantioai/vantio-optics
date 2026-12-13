@@ -24,3 +24,8 @@ overrides:
   fast-uri@<3.1.9: ^3.1.9
   ip-address@<10.7.4: ^10.7.4
   qs@<6.16.1: ^6.16.1
+  # cross-spawn before 7.1.1 (GHSA-ghv9-86vm-4v8m critical, GHSA-m6qr-m48x-3xhh,
+  # GHSA-w3gc-668g-rf8f; all Windows command or argument injection) reaches
+  # @vantio/optics-mcp through @modelcontextprotocol/sdk (^7.0.5). 7.1.1 is
+  # the first version clear of all three.
+  cross-spawn@<7.1.1: ^7.1.1
