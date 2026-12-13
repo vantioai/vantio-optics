@@ -30,11 +30,19 @@ Confirm the client is in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md). Then confirm 
 
 Browser traffic, a second language runtime, and a subprocess that drops the wrapper will not appear. Say `NOT_OBSERVED`. Do not say the call was blocked.
 
-## Commands exit 1 on a bad file
+## A bad file is skipped
 
-`vantio search`, `vantio discover`, and `vantio prove --list` exit 1 when a `.json` file in the reader directory is unreadable or is not valid JSON. One corrupt file blocks those commands. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`. The MCP reader skips corrupt files. The same directory does not have one error policy.
+When a `.json` file in the runs folder cannot be read or is not valid JSON, for example a record cut short by a crash, the readers skip it and read the other runs. `vantio prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations`, and `export` print one stderr line per skipped file:
 
-Move the bad file aside, or fix the JSON, and retry. Optics does not rebuild an empty store for you.
+```
+vantio search: skipped /home/me/.vantio/runs/0xabc.json: could not read the file (Unexpected end of JSON input)
+```
+
+With `--json`, stdout stays the JSON document and `skipped_records` counts the file. A cut-short line in `mcp-observations.jsonl` is skipped and counted the same way. The MCP server skips the file, writes the same line, and counts it in `skipped_records`.
+
+The command exits 1 only when the bad file is a run you named: `prove --run`, `tail --run`, `search --run`, or either run of `diff`. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`.
+
+Move the bad file aside, or fix the JSON, to stop the line. Optics does not rebuild an empty store for you.
 
 `loadRunLog` also exits 1 when `vantio_run_log` is not `"1"`. Readers do not check `schema_version`.
 

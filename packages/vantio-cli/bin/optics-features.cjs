@@ -555,7 +555,12 @@ function listRunLogs(roots) {
       if (seen.has(path)) continue;
       seen.add(path);
       const loaded = readJsonObject(path, { nofollow: true });
-      if (loaded.error) return { error: `could not read ${path}: ${detailOf(loaded.error)}` };
+      if (loaded.error) {
+        // VAN-404: one unreadable or cut-short record is skipped with one
+        // line; the other records are still read.
+        skipped.push({ path, kind: unreadableKind(loaded.error) });
+        continue;
+      }
       const log = loaded.json;
       const kind = classifyRunRecord(log);
       if (kind.kind !== "other" && !isReadable(kind)) {
@@ -576,8 +581,14 @@ function normalizeMcpRecord(record) {
   return { ...record, decision: { ...record.decision, action: "WOULD_FLAG" } };
 }
 
+// VAN-404: the reason a record that could not be read is skipped.
+function unreadableKind(err) {
+  return { kind: "unreadable", reason: `could not read the file (${detailOf(err)})` };
+}
+
 function listMcpRecords(roots) {
   const records = [];
+  const skipped = [];
   const seen = new Set();
   for (const root of roots) {
     const path = join(root, "mcp-observations.jsonl");
@@ -597,12 +608,14 @@ function listMcpRecords(roots) {
       try {
         json = JSON.parse(lines[i]);
       } catch (err) {
-        return { error: `could not read ${path}:${i + 1}: ${detailOf(err)}` };
+        // A line cut short (VAN-404) is skipped; the other lines are read.
+        skipped.push({ path: `${path}:${i + 1}`, kind: { kind: "unreadable", reason: `could not read the line (${detailOf(err)})` } });
+        continue;
       }
       if (json && json.schema === "vantio.mcp_observation.v1") records.push(maskMcpRecord(normalizeMcpRecord(json)));
     }
   }
-  return { records };
+  return { records, skipped };
 }
 
 function observationFromCall(log, call, seq, localHost) {
@@ -1919,7 +1932,7 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFi
     allObservations: all.observations,
     undatedExcluded: collected.undatedExcluded,
     runRecords,
-    skippedRecords: logs.skipped,
+    skippedRecords: logs.skipped.concat(mcp.skipped || []),
     cutoff: window.cutoff,
     localHost,
     platform: osPlatform(),
@@ -1934,9 +1947,13 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFi
 
 // One stderr line per skipped run record. With --json the count is in the
 // output as skipped_records instead (VAN-593).
+// A record that could not be read is named on stderr even with --json
+// (VAN-404): stdout still carries only the JSON.
 function reportSkipped(cmd, bundle, asJson) {
-  if (asJson) return;
-  for (const item of bundle.skippedRecords || []) process.stderr.write(skippedLine(cmd, item.path, item.kind));
+  for (const item of bundle.skippedRecords || []) {
+    if (asJson && item.kind.kind !== "unreadable") continue;
+    process.stderr.write(skippedLine(cmd, item.path, item.kind));
+  }
 }
 
 // Plain-text output names the left-out demo runs on stderr, so stdout (for

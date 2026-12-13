@@ -115,8 +115,9 @@ describe("hostile run files", () => {
       for (const args of [["prove", "--list"], ["discover"], ["coverage"], ["search", "x"], ["tail"]]) {
         const result = await runCli(args, { HOME: home });
         assert.equal(result.signal, null, `${args.join(" ")} hung`);
-        assert.equal(result.code, 1, args.join(" "));
-        assert.match(result.stderr, /fifo\.json: is not a regular file/, args.join(" "));
+        // VAN-404: skipped with one line; the other runs are still read.
+        assert.equal(result.code, 0, `${args.join(" ")} ${result.stderr}`);
+        assert.match(result.stderr, /skipped .*fifo\.json: could not read the file \(is not a regular file\)/, args.join(" "));
       }
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -130,8 +131,9 @@ describe("hostile run files", () => {
       for (const args of [["prove", "--list"], ["discover"], ["coverage"]]) {
         const result = await runCli(args, { HOME: home });
         assert.equal(result.signal, null, `${args.join(" ")} did not finish`);
-        assert.equal(result.code, 1, `${args.join(" ")} ${result.stderr}`);
-        assert.match(result.stderr, /zero\.json: is a symbolic link/, args.join(" "));
+        // VAN-404: skipped with one line; the other runs are still read.
+        assert.equal(result.code, 0, `${args.join(" ")} ${result.stderr}`);
+        assert.match(result.stderr, /skipped .*zero\.json: could not read the file \(is a symbolic link\)/, args.join(" "));
       }
     } finally {
       rmSync(home, { recursive: true, force: true });

@@ -1119,17 +1119,23 @@ ${calls.length === 0 ? `\n${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}\n` : ""}${noHost 
 
 function listRuns(dir, asJson = false) {
   let entries = [];
+  let skippedRecords = 0;
   try {
     entries = readdirSync(dir)
       .filter((f) => f.endsWith(".json"))
       .map((f) => {
         try {
           const loaded = readJsonFile(join(dir, f));
-          if (loaded.unreadable || loaded.corrupt) failUnreadable("prove", join(dir, f), loaded.error);
+          if (loaded.unreadable || loaded.corrupt) {
+            skippedRecords++;
+            process.stderr.write(skippedLine("prove", join(dir, f), unreadableKind(loaded.error)));
+            return null;
+          }
           const log = loaded.json;
           const kind = classifyRunRecord(log);
           if (kind.kind === "other") return null;
           if (!isReadable(kind)) {
+            skippedRecords++;
             process.stderr.write(skippedLine("prove", join(dir, f), kind));
             return null;
           }
@@ -1154,7 +1160,7 @@ function listRuns(dir, asJson = false) {
       generated_at: log.generated_at || null,
       run_state: runStateName(log),
     }));
-    process.stdout.write(JSON.stringify(withSchema({ command: "prove", list: true, count: runs.length, runs }), null, 2) + "\n");
+    process.stdout.write(JSON.stringify(withSchema({ command: "prove", list: true, count: runs.length, skipped_records: skippedRecords, runs }), null, 2) + "\n");
     return;
   }
 
@@ -1304,6 +1310,14 @@ function failUnreadable(cmd, path, err) {
   process.exit(1);
 }
 
+// VAN-404: a run file that cannot be read or is not valid JSON (for example a
+// record cut short by a crash) is skipped with one stderr line, and the other
+// runs are still read. Only a run the user named stops the command.
+function unreadableKind(err) {
+  const detail = err && err.message ? String(err.message).split("\n")[0] : "unknown error";
+  return { kind: "unreadable", reason: `could not read the file (${detail})` };
+}
+
 // A record that does not match its schema, or is from a newer schema, is
 // skipped with one line through onSkip (VAN-593).
 function findMostRecentRun(dir, onSkip = null) {
@@ -1321,14 +1335,16 @@ function findMostRecentRun(dir, onSkip = null) {
       const log = loaded.json;
       // A JSON file that is not a run log is never the latest run (VAN-415).
       // prove --list, search, discover and coverage skip it too. A file that
-      // could not be read or parsed still falls through to its mtime.
-      if (!loaded.unreadable && !loaded.corrupt && log?.vantio_run_log !== "1") continue;
-      if (!loaded.unreadable && !loaded.corrupt) {
-        const kind = classifyRunRecord(log);
-        if (!isReadable(kind)) {
-          if (onSkip) onSkip(p, kind);
-          continue;
-        }
+      // could not be read or parsed is skipped with one line (VAN-404).
+      if (loaded.unreadable || loaded.corrupt) {
+        if (onSkip) onSkip(p, unreadableKind(loaded.error));
+        continue;
+      }
+      if (log?.vantio_run_log !== "1") continue;
+      const kind = classifyRunRecord(log);
+      if (!isReadable(kind)) {
+        if (onSkip) onSkip(p, kind);
+        continue;
       }
       if (log?.generated_at) t = new Date(log.generated_at).getTime();
       else if (log?.started_at) t = new Date(log.started_at).getTime();
@@ -1473,7 +1489,12 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       const s = lstatSync(filePath);
       if (s.mtimeMs < cutoff) continue;
       const loaded = readJsonFile(filePath);
-      if (loaded.unreadable || loaded.corrupt) failUnreadable("discover", filePath, loaded.error);
+      if (loaded.unreadable || loaded.corrupt) {
+        // VAN-404: one stderr line, even with --json; stdout stays the JSON.
+        skippedRecords++;
+        process.stderr.write(skippedLine("discover", filePath, unreadableKind(loaded.error)));
+        continue;
+      }
       const log = loaded.json;
       const kind = classifyRunRecord(log);
       if (kind.kind !== "other" && !isReadable(kind)) {
@@ -1657,7 +1678,10 @@ function listValidRunEntries(dir, sinceMs = null, onSkip = null) {
     const p = join(dir, f);
     try {
       const loaded = readJsonFile(p);
-      if (loaded.unreadable || loaded.corrupt) failUnreadable("search", p, loaded.error);
+      if (loaded.unreadable || loaded.corrupt) {
+        if (onSkip) onSkip(p, unreadableKind(loaded.error));
+        continue;
+      }
       const log = loaded.json;
       const kind = classifyRunRecord(log);
       if (kind.kind === "other") continue;
@@ -1761,7 +1785,8 @@ async function searchCommand(args) {
     const sinceMs = values.since ? parseSincePeriod(values.since) : null;
     entries = listValidRunEntries(dir, sinceMs, (p, kind) => {
       skippedRecords++;
-      if (!values.json) process.stderr.write(skippedLine("search", p, kind));
+      // VAN-404: an unreadable file is named on stderr even with --json.
+      if (!values.json || kind.kind === "unreadable") process.stderr.write(skippedLine("search", p, kind));
     });
   }
   // VAN-516 / VAN-611: the origin rule, as in discover. A run named by --run

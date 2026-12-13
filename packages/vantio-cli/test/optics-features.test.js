@@ -543,13 +543,14 @@ describe("vantio coverage, destinations, and export", () => {
     }
   });
 
-  test("bad records and allowlists fail the command", async () => {
+  test("a bad record is skipped with one line; a bad allowlist fails the command", async () => {
     const fresh = fixtureHome();
     try {
       writeFileSync(join(fresh, ".vantio", "runs", "broken.json"), "{");
       const broken = await runCli(["coverage"], { HOME: fresh });
-      assert.equal(broken.code, 1);
-      assert.match(broken.stderr, /vantio coverage: could not read /);
+      // VAN-404: the other records are still read.
+      assert.equal(broken.code, 0, broken.stderr);
+      assert.match(broken.stderr, /vantio coverage: skipped .*broken\.json: could not read the file/);
       const missing = await runCli(["coverage", "--allowlist=/no/such/allowlist.json"], { HOME: fresh });
       assert.equal(missing.code, 1);
       assert.match(missing.stderr, /allowlist file not found/);

@@ -62,6 +62,7 @@ As of 2026-11-19 the two versions below are also on the registries. The notes un
 - `vantio coverage` lists each process ID once per run.
 - Run record schema v3 minor 1 documents `origin`, `scope`, `truncated`, `calls_limit`, `calls_dropped`, `calls_deferred` and `journal_lines_dropped`.
 - Optics output has no prices. Phantom Engine wording is "in development (Roadmap)"; observation reports are not called proofs.
+- One run file that cannot be read or is not valid JSON (for example cut short by a crash) no longer stops `prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations` or `export`. Each skips it with one stderr line, counts it in `skipped_records` with `--json`, and reads the other runs; a cut-short line in `mcp-observations.jsonl` is skipped the same way, and the MCP server counts the file in `skipped_records` too. A run named with `--run` (or in `diff`) that cannot be read is still exit 1 (VAN-404).
 
 ### Path masking (VAN-592, source only)
 

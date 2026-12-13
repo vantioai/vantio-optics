@@ -63,13 +63,22 @@ export function runSummary(log) {
   return isRecord(log?.summary) ? log.summary : {};
 }
 
-// Read one run file. Returns null for anything that is not a readable run log,
-// and { skipped } for a run record that does not match its schema or is from a
-// newer schema (VAN-593).
+// Read one run file. Returns null for JSON that is not a run log, and
+// { skipped } for a run record that does not match its schema or is from a
+// newer schema (VAN-593), or for a file that cannot be read or is not valid
+// JSON, such as a record cut short (VAN-404).
 function readRunLog(path) {
+  let text;
+  let mtimeMs;
+  let log;
   try {
-    const { text, mtimeMs } = readRunFile(path);
-    const log = JSON.parse(text);
+    ({ text, mtimeMs } = readRunFile(path));
+    log = JSON.parse(text);
+  } catch (err) {
+    const detail = err && err.message ? String(err.message).split("\n")[0] : "unknown error";
+    return { skipped: { kind: "unreadable", reason: `could not read the file (${detail})` } };
+  }
+  try {
     if (!isRecord(log) || log.vantio_run_log !== "1") return null;
     const kind = classifyRunRecord(log);
     if (!isReadable(kind)) return { skipped: kind };
@@ -443,7 +452,7 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
   for (const entry of listRunLogs(dir)) {
     if ((entry.mtime_ms || 0) < cutoff) continue;
     const read = readRunLog(entry.path);
-    if (!read) continue;
+    if (!read || read.skipped) continue;
     const origin = runOrigin(read.log);
     if (origin === "demo" && !options.includeDemo) {
       demoRunsSkipped += 1;

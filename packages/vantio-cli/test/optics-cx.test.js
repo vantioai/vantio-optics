@@ -281,21 +281,26 @@ describe("empty results and usage errors", () => {
     }
   });
 
-  test("a corrupt run file is exit 1 without a stack", async () => {
+  test("a corrupt run file is skipped, and exit 1 only when named, without a stack", async () => {
     const home = mkdtempSync(join(tmpdir(), "vantio-corrupt-"));
     const dir = join(home, ".vantio", "runs");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "0xbroken.json"), "{");
     try {
+      // A run the user named (VAN-404).
       for (const args of [
         ["prove", "--run=0xbroken"],
-        ["search", "openai"],
-        ["tail"],
-        ["discover"],
         ["diff", "0xbroken", "0xbroken"],
       ]) {
         const result = await runCli(args, { HOME: home });
         assert.equal(result.code, 1, args.join(" "));
+        assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, STACK);
+      }
+      // Not named: skipped with one line (VAN-404).
+      for (const args of [["search", "openai"], ["tail"], ["discover"]]) {
+        const result = await runCli(args, { HOME: home });
+        assert.equal(result.code, 0, args.join(" "));
+        assert.match(result.stderr, /skipped .*0xbroken\.json: could not read the file/);
         assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, STACK);
       }
     } finally {
