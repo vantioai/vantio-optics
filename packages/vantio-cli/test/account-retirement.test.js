@@ -321,7 +321,7 @@ describe("local observe does not use the public cloud routes", () => {
       });
       assert.equal(code, 0);
       assert.doesNotMatch(stdout, /\/api\/v1\/config/);
-      assert.match(stderr, /Phantom Engine is in development \(Roadmap\)/);
+      assert.match(stderr, /VANTIO_API_KEY is set in this environment\.\n/); // VAN-641
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

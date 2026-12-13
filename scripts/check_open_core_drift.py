@@ -2,7 +2,7 @@
 """Fail when the package code here drifts from vantio-open-core main.
 
 During the freeze in docs/publishing.md, vantio-open-core still publishes
-@vantio/cli 0.3.26 and vantio-agent-sdk 3.1.2 from sealed bytes. The package
+@vantio/cli 0.3.27 and vantio-agent-sdk 3.1.2 from sealed bytes. The package
 code in this repository must stay byte-identical to open-core so the public
 home shows the code that ships. The owner execute bit must match too: npm and
 git take a file's mode from the checkout, so a bin that is 0755 on one side and

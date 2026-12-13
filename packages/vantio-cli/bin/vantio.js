@@ -1383,6 +1383,9 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
   let demoRunsSkipped = 0;
   let unknownOriginRuns = 0;
   const hostNeedle = hostFilter ? String(hostFilter).toLowerCase() : "";
+  // VAN-641: the calls behind the host rows, so the JSON rollup reads their
+  // HTTP status. A host whose calls got HTTP 500 is not SUCCESS.
+  const listedCalls = [];
   for (const f of files) {
     const filePath = join(runsDir(), f);
     try {
@@ -1424,6 +1427,7 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
         rec.bytes += call.bytes || 0;
         if (!rec.last_seen || ts > rec.last_seen) rec.last_seen = ts;
         hostMap.set(h, rec);
+        listedCalls.push(call);
       }
     } catch { /* skip corrupt files */ }
   }
@@ -1440,7 +1444,7 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       demo_runs_skipped: demoRunsSkipped,
       unknown_origin_runs: unknownOriginRuns,
       optics_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
-      application_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
+      application_status: hosts.length ? rollupCalls(listedCalls.map((call) => ({ status: displayCall(call).httpStatus }))).applicationStatus : "NOT_OBSERVED",
       // With --host the list is one host's rows, so this count is left out.
       ...(hostNeedle ? {} : { calls_without_host: noHostCalls }),
       hosts: hosts.map((h) => ({
