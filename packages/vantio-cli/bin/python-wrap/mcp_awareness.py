@@ -174,7 +174,7 @@ def _log(records: list) -> None:
                 reason = (record.get("decision") or {}).get("reason")
                 if reason in ("ignored_non_json", "empty"):
                     continue
-                line = json.dumps(_masked(record), separators=(",", ":")) + "\n"
+                line = json.dumps(_masked(_with_process(record)), separators=(",", ":")) + "\n"
                 if size >= _LOG_MAX:
                     return
                 handle.write(line)
@@ -183,17 +183,31 @@ def _log(records: list) -> None:
         return
 
 
-def _masked(record: dict) -> dict:
-    """Server and tool names pass the same mask as recorded paths (VAN-592)."""
-    try:
-        from vantio._mask import mask_text
-    except Exception:
-        return record
+_TRACE_ID_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-")
+
+
+def _with_process(record: dict) -> dict:
+    """VAN-642: `pid` is this process (the MCP client). `trace_id` is the
+    `vantio run` trace id, left out when unset or not a plain token."""
     out = dict(record)
-    for key in ("server_id", "tool_name"):
-        if isinstance(out.get(key), str):
-            out[key] = mask_text(out[key])
+    out["pid"] = os.getpid()
+    trace_id = os.environ.get("VANTIO_TRACE_ID") or ""
+    if 0 < len(trace_id) <= 128 and all(ch in _TRACE_ID_CHARS for ch in trace_id):
+        out["trace_id"] = trace_id
     return out
+
+
+def _masked(record: dict) -> dict:
+    """Server and tool names pass the same mask as recorded paths (VAN-592).
+    A `path` passes the stored-path rule (VAN-642). Without the mask module a
+    path is left out, never written raw."""
+    try:
+        from vantio._mask import mask_mcp_record
+    except Exception:
+        out = dict(record)
+        out.pop("path", None)
+        return out
+    return mask_mcp_record(record)
 
 
 def _server_id(command: str) -> str:

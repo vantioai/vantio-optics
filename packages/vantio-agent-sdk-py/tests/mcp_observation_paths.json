@@ -1,0 +1,174 @@
+{
+  "about": "VAN-642 MCP observation path cases, shared by packages/vantio-cli/test/mcp-observation-schema.test.js and packages/vantio-agent-sdk-py/tests/test_mcp_observation.py. The Python copy (tests/mcp_observation_paths.json) must stay byte-identical; the Node test checks that. An input given as a list is joined with no separator, so this file never holds a key prefix next to its body. `raw` is the secret-shaped segment that must not be in the masked record. `expected` null means the path is left out. Every key here is fake.",
+  "paths": [
+    {
+      "name": "key prefix segment",
+      "input": [
+        "/mcp/",
+        "sk",
+        "-",
+        "FAKEfake0123456789abcdef",
+        "/sse"
+      ],
+      "raw": [
+        "sk",
+        "-",
+        "FAKEfake0123456789abcdef"
+      ],
+      "expected": "/mcp/{secret}/sse"
+    },
+    {
+      "name": "github token segment",
+      "input": [
+        "/servers/",
+        "gh",
+        "p_",
+        "FAKEfake0123456789abcdefABCD",
+        "/mcp"
+      ],
+      "raw": [
+        "gh",
+        "p_",
+        "FAKEfake0123456789abcdefABCD"
+      ],
+      "expected": "/servers/{secret}/mcp"
+    },
+    {
+      "name": "json web token segment",
+      "input": [
+        "/mcp/",
+        "eyJ",
+        "hbGciOiJIUzI1NiJ9",
+        ".",
+        "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+        ".",
+        "FAKEsig0123456789"
+      ],
+      "raw": [
+        "eyJ",
+        "hbGciOiJIUzI1NiJ9"
+      ],
+      "expected": "/mcp/{secret}"
+    },
+    {
+      "name": "long random id segment",
+      "input": [
+        "/u/",
+        "Zq3XbP9LmN2kR7tY1wVu5sHd",
+        "/mcp"
+      ],
+      "raw": [
+        "Zq3XbP9LmN2kR7tY1wVu5sHd"
+      ],
+      "expected": "/u/{id}/mcp"
+    },
+    {
+      "name": "long hex segment",
+      "input": [
+        "/hooks/",
+        "0123456789abcdef0123456789abcdef",
+        "/mcp"
+      ],
+      "raw": [
+        "0123456789abcdef0123456789abcdef"
+      ],
+      "expected": "/hooks/{id}/mcp"
+    },
+    {
+      "name": "percent-encoded email segment",
+      "input": [
+        "/users/",
+        "jane.doe%40example.com",
+        "/mcp"
+      ],
+      "raw": [
+        "jane.doe"
+      ],
+      "expected": "/users/{email}/mcp"
+    },
+    {
+      "name": "query and fragment are dropped",
+      "input": [
+        "/mcp?api_key=",
+        "sk",
+        "-",
+        "FAKEfake0123456789abcdef",
+        "#",
+        "Zq3XbP9LmN2kR7tY1wVu5sHd"
+      ],
+      "raw": [
+        "FAKEfake0123456789abcdef"
+      ],
+      "expected": "/mcp"
+    },
+    {
+      "name": "negative: plain endpoint",
+      "input": [
+        "/mcp"
+      ],
+      "raw": [],
+      "expected": "/mcp"
+    },
+    {
+      "name": "negative: versioned endpoint",
+      "input": [
+        "/v1/mcp/stream"
+      ],
+      "raw": [],
+      "expected": "/v1/mcp/stream"
+    },
+    {
+      "name": "negative: uuid session segment",
+      "input": [
+        "/sessions/123e4567-e89b-12d3-a456-426614174000/mcp"
+      ],
+      "raw": [],
+      "expected": "/sessions/123e4567-e89b-12d3-a456-426614174000/mcp"
+    },
+    {
+      "name": "negative: short id segment",
+      "input": [
+        "/servers/42/mcp"
+      ],
+      "raw": [],
+      "expected": "/servers/42/mcp"
+    },
+    {
+      "name": "unsafe: no leading slash",
+      "input": [
+        "mcp/",
+        "sk",
+        "-",
+        "FAKEfake0123456789abcdef"
+      ],
+      "raw": [
+        "FAKEfake0123456789abcdef"
+      ],
+      "expected": null
+    },
+    {
+      "name": "unsafe: space in path",
+      "input": [
+        "/mcp/a b/",
+        "sk",
+        "-",
+        "FAKEfake0123456789abcdef"
+      ],
+      "raw": [
+        "FAKEfake0123456789abcdef"
+      ],
+      "expected": null
+    },
+    {
+      "name": "unsafe: over 512 characters",
+      "input": [
+        "/mcp/",
+        "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+      ],
+      "raw": [
+        "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+      ],
+      "expected": null
+    }
+  ]
+}

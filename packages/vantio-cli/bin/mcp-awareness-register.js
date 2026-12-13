@@ -97,7 +97,7 @@ function openLog() {
       if (!record || record.schema !== "vantio.mcp_observation.v1") return;
       const reason = record.decision && record.decision.reason;
       if (reason === "ignored_non_json" || reason === "empty") return;
-      const line = `${JSON.stringify(maskMcpRecord(record))}\n`;
+      const line = `${JSON.stringify(maskMcpRecord(withProcess(record)))}\n`;
       mkdirSync(root, { recursive: true });
       const size = existsSync(file) ? statSync(file).size : 0;
       if (size >= MAX_LOG) return;
@@ -106,6 +106,35 @@ function openLog() {
       // The log is not an availability dependency.
     }
   };
+}
+
+// VAN-642: optional fields on vantio.mcp_observation.v1. `pid` is this
+// process (the MCP client). `trace_id` is the `vantio run` trace id, so a
+// record joins its run record; it is left out when unset or not a plain token.
+const TRACE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function withProcess(record) {
+  const out = { ...record, pid: process.pid };
+  const traceId = process.env.VANTIO_TRACE_ID;
+  if (typeof traceId === "string" && TRACE_ID_RE.test(traceId)) out.trace_id = traceId;
+  return out;
+}
+
+// An HTTP record keeps the request URL path. maskMcpRecord drops the query
+// and fragment and masks a secret-looking segment before the line is written.
+function withPath(writeLog, input) {
+  const path = pathFromInput(input);
+  if (!path) return writeLog;
+  return (record) => writeLog(record && typeof record === "object" ? { ...record, path } : record);
+}
+
+function pathFromInput(input) {
+  try {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input && input.url;
+    return new URL(href).pathname || null;
+  } catch {
+    return null;
+  }
 }
 
 // Server and tool names pass the same mask as recorded paths (VAN-592).
@@ -131,6 +160,7 @@ function patchFetch(runtime, policy, writeLog) {
 }
 
 function observeRequest(runtime, policy, writeLog, input, body) {
+  writeLog = withPath(writeLog, input);
   try {
     const out = runtime.inspectExchange({
       policy,
@@ -146,6 +176,7 @@ function observeRequest(runtime, policy, writeLog, input, body) {
 }
 
 function observeResponse(runtime, policy, writeLog, input, response) {
+  writeLog = withPath(writeLog, input);
   try {
     if (!response || typeof response.clone !== "function" || !response.headers || typeof response.headers.get !== "function") return;
     const type = String(response.headers.get("content-type") || "");

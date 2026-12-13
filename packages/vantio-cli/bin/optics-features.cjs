@@ -597,13 +597,16 @@ function observationFromCall(log, call, seq, localHost) {
 
 function observationFromMcp(record, seq, localHost) {
   const tool = cleanToken(record && record.tool_name, 128);
+  // VAN-642: pid, trace_id and path are optional. A record from before has
+  // none of them and reads as it did.
+  const pid = record && Number.isInteger(record.pid) && record.pid > 0 ? record.pid : null;
   return {
     seq,
     kind: "mcp_tool",
     program: "mcp",
-    pid: null,
+    pid,
     ppid: null,
-    trace_id: null,
+    trace_id: cleanToken(record && record.trace_id, 128),
     started_at: null,
     system_hostname: localHost,
     host_recorded: false,
@@ -611,7 +614,7 @@ function observationFromMcp(record, seq, localHost) {
     destination: tool || "",
     display: tool ? `mcp ${tool}` : "mcp (tool name not retained)",
     method: cleanToken(record && record.method, 64),
-    path: null,
+    path: stripPath(record && record.path),
     bytes: null,
     http_status: null,
     // Every MCP record carries the time it was written (VAN-408).

@@ -43,6 +43,20 @@ test("src/optics-mask.cjs is the same file as the CLI copy and passes the shared
   }
 });
 
+// VAN-642: the copy masks an MCP observation path the same way as the CLI.
+const MCP_CASES = join(__dirname, "..", "..", "vantio-cli", "test", "fixtures", "mcp-observation-paths.json");
+
+test("the copy masks an MCP observation path and leaves out an unsafe one (shared VAN-642 cases)", () => {
+  const { maskMcpRecord } = require(LOCAL);
+  const doc = JSON.parse(readFileSync(MCP_CASES, "utf8"));
+  for (const c of doc.paths) {
+    const out = maskMcpRecord({ schema: "vantio.mcp_observation.v1", path: c.input.join("") });
+    if (c.expected === null) assert.equal("path" in out, false, c.name);
+    else assert.equal(out.path, c.expected, c.name);
+    if (c.raw.length) assert.equal(JSON.stringify(out).includes(c.raw.join("")), false, c.name);
+  }
+});
+
 test("an old unmasked run record is masked in every MCP tool response; a normal path is unchanged", async () => {
   const home = mkdtempSync(join(tmpdir(), "vantio-optics-mcp-mask-"));
   mkdirSync(join(home, "runs"));
