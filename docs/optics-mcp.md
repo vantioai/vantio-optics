@@ -19,7 +19,7 @@ A **read-only** MCP server so editors can:
 - Not Phantom Engine protection for Linux systems — no kernel-level tools
 - Not a content store — blind by design
 
-Agents that outgrow observe call `optics_upgrade_path` and move to Phantom Engine or Enterprise.
+`optics_upgrade_path` names Phantom Engine and Enterprise. Both are Roadmap and not available to customers today.
 
 ## Quick start
 

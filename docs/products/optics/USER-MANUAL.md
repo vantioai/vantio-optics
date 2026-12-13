@@ -4,7 +4,7 @@ Manual version 1. Product name: **Vantio Optics**.
 
 Optics is free, local-first observability for supported AI traffic. It records that a wrapped process called a destination, when, and how large the exchange was. Prompts and completions are absent from the record.
 
-Optics observes. Phantom Engine is the separate product that enforces. This manual stops at Optics.
+Optics observes. Phantom Engine is a separate Roadmap product and is not available to customers today. This manual stops at Optics.
 
 The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`. This source tree is CLI 0.3.27 and Python 3.1.3. See [VERSION-METADATA.json](VERSION-METADATA.json).
 
