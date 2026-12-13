@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
- * Claims check on what ships (VAN-582, VAN-601, VAN-611, VAN-641).
+ * Claims check on what ships (VAN-582, VAN-601, VAN-611, VAN-641, VAN-583).
  *
  * Reads the packed artifacts and fails on wording Optics must not ship:
  * prices, a present-tense claim that Optics or Phantom Engine enforces,
  * blocks or protects, "proof" for an observation report, "every AI", the
  * retired loop name, a claim that Optics stops a call, the rejected names
- * from VAN-641, and (in prose) --mcp-enforce, MCP block modes and telemetry
- * sentences that leave out the `hosts` field.
+ * from VAN-641, and (in prose) --mcp-enforce, MCP block modes, telemetry
+ * sentences that leave out the `hosts` field (VAN-641), and SDK copy that
+ * says a policy is served or fetched from a control plane, or that text is
+ * redacted or scrubbed (VAN-583): the shipped SDKs do neither.
  *
  *   node scripts/check_packed_claims.mjs <file.tgz|file.whl|file.tar.gz|dir> ...
  *   node scripts/check_packed_claims.mjs            # packs this tree first
@@ -70,6 +72,23 @@ export function telemetryLineMissingHosts(line) {
     /(?<!open)telemetry(?!-id)|usage ping|\bthe ping\b|wire payload/i.test(sentence) &&
     /\b(?:payload|(?:ping's|telemetry|its|the) fields|contains|carries|never sent|not sent|transmits?)\b/i.test(sentence));
 }
+
+/**
+ * VAN-583: prose only (README, .md, .txt, METADATA, PKG-INFO). The SDK code
+ * keeps fetchPolicy/redactPII as warning placeholders, so code is not read.
+ */
+export const README_PATTERNS = [
+  [
+    "policy-served",
+    /(?:enforcement|governance) policy (?:is )?(?:served|managed|provided|fetched)|served by (?:the )?Phantom Engine|\bfetch and enforce\b|cloud-managed policy|tenant's governance policy|\b(?:GETs?|Fetch(?:es)?|Loads?)\b[^.\n]*\/api\/v1\/config/i,
+  ],
+  [
+    "redaction-claim",
+    /\[VANTIO_REDACTED:|\bPII scrub|\bscrub(?:s|bing|bed)? PII|PII scrubbed|\bstrip(?:s|ping)? PII|blocked by policy|never blocked\/redacted/i,
+  ],
+];
+
+const README_FILE = /\.(?:md|txt)$|(?:^|\/)(?:METADATA|PKG-INFO|README)$/;
 
 /** Text kept on purpose, cut from the line before the patterns run. */
 export const ALLOW = [
@@ -161,6 +180,11 @@ export function checkPackedClaims(inputs, options = {}) {
             }
             if (use("telemetry-hosts") && telemetryLineMissingHosts(line)) {
               hits.push(`${label}:${rel}:${index + 1}: telemetry-hosts`);
+            }
+          }
+          if (README_FILE.test(rel)) {
+            for (const [name, pattern] of README_PATTERNS) {
+              if (pattern.test(line)) hits.push(`${label}:${rel}:${index + 1}: ${name}`);
             }
           }
         });

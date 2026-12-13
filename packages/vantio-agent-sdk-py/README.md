@@ -106,73 +106,39 @@ get_current_trace_id()  # None — outside shield() frame
 
 ---
 
-## fetch_policy() — policy retrieval
+## fetch_policy() and redact_pii(): placeholders, no policy and no redaction
 
-Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.
+These two functions stay importable so existing code keeps working. In this package they do nothing to your traffic:
 
-Fetches your tenant's governance policy from `GET /api/v1/config`. Fails open — if the
-control plane is unreachable, a permissive default policy is returned so your agent never
-stalls waiting for governance.
+- `fetch_policy(api_key)` makes no network call and does not send the key. It writes one line to stderr and returns `VantioPolicy()`, whose fields are the defaults below.
+- `redact_pii(text, pii_types=None)` does not change the text. It writes one line to stderr and returns `RedactionResult(text=text, redactions=[])`, with `text` unchanged.
 
 ```python
 from vantio import fetch_policy, redact_pii
-import os
 
-policy = fetch_policy(os.environ["VANTIO_API_KEY"])
+policy = fetch_policy("unused")
+# policy.enforce is False, policy.pii_redact is False (no network call)
 
-# Check enforcement flags
-if policy.enforce:
-    if "api.openai.com" in policy.blocked_hosts:
-        raise RuntimeError("OpenAI is blocked by policy")
-
-# Use with redact_pii for SDK-side PII scrubbing
-if policy.pii_redact:
-    result = redact_pii(user_input, policy.pii_types)
-    prompt = result.text   # PII scrubbed before the LLM call
+result = redact_pii("Contact bob@example.com")
+# result.text == "Contact bob@example.com", result.redactions == []
 ```
 
-`VantioPolicy` fields:
+`VantioPolicy` is a plain data class with these defaults. Optics does not read it and does not act on it.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `enforce` | `bool` | Master switch — when `False`, calls are observed but never blocked/redacted |
-| `pii_redact` | `bool` | Whether to redact PII from requests |
-| `pii_types` | `list[str]` | PII categories to redact (`"ssn"`, `"email"`, `"credit_card"`, `"phone"`) |
-| `allowed_hosts` | `list[str]` | Allow-list of LLM hosts; empty = all known hosts allowed |
-| `blocked_hosts` | `list[str]` | Deny-list of LLM hosts |
-| `max_request_bytes` | `int` | Hard cap on outbound request size; `0` = no limit |
-| `spend_cap_usd` | `float` | Soft USD spend cap; `0` = no cap |
+| Field | Type | Default |
+|-------|------|---------|
+| `enforce` | `bool` | `False` |
+| `pii_redact` | `bool` | `False` |
+| `pii_types` | `list[str]` | `["ssn", "email", "credit_card", "phone"]` |
+| `allowed_hosts` | `list[str]` | `[]` |
+| `blocked_hosts` | `list[str]` | `[]` |
+| `max_request_bytes` | `int` | `0` |
+| `spend_cap_usd` | `float` | `0.0` |
+| `dry_run` | `bool` | `False` |
 
----
+`RedactionResult` has `text` (the input, unchanged) and `redactions` (always empty).
 
-## redact_pii() — local PII scrubbing
-
-Pure, side-effect-free local PII redaction using the same patterns as the CLI interceptor
-and `@vantio/agent-sdk`. No content leaves the process.
-
-```python
-from vantio import redact_pii
-
-result = redact_pii("Contact bob@example.com or call 555-123-4567")
-# result.text       → "Contact [VANTIO_REDACTED:EMAIL] or call [VANTIO_REDACTED:PHONE]"
-# result.redactions → ["email", "phone"]
-```
-
-Pass a custom `pii_types` list to control which categories are scanned (values are
-case-insensitive):
-
-```python
-result = redact_pii(text, pii_types=["email", "ssn"])
-```
-
-Built-in categories: `ssn`, `email`, `credit_card`, `phone`.
-
-`RedactionResult` fields:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `text` | `str` | Input string with PII replaced by `[VANTIO_REDACTED:LABEL]` tokens |
-| `redactions` | `list[str]` | Category name per matched span (one entry per replacement) |
+Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is in development. They are not built, and nothing in this package depends on them.
 
 ---
 
@@ -186,8 +152,7 @@ async with shield():
     await report_anomaly(
         target_host="api.openai.com",
         bytes_severed=14382,
-        # Valid values: "OBSERVED" | "ALLOWED" | "REDACTED" | "BLOCKED_HOST" | "BLOCKED_SIZE" | "BLOCKED_SPEND"
-        action_taken="BLOCKED_HOST",
+        action_taken="OBSERVED",
     )
 ```
 

@@ -61,6 +61,9 @@ const {
   describeRecord,
   runOrigin,
   scopeLabel,
+  completenessLine,
+  reportCompleteness,
+  summaryOpticsStatus,
 } = require("./optics-origin.cjs");
 const { runtimeOfName, scriptRuntime } = require("./run-shebang.cjs");
 
@@ -543,6 +546,10 @@ function runCommand(rest) {
     const counted = finalLog ? logCountedCalls(finalLog) : [];
     if (!values.json) {
       if (finalLog && counted.length === 0) process.stderr.write(`[ ∅ VANTIO ] ${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}\n`);
+      // VAN-600: one final line when the record is partial or unknown, in
+      // prove's wording. A complete record prints nothing more.
+      const line = finalLog ? completenessLine(describeRecord(finalLog, Date.now(), runStateOf).completeness) : null;
+      if (line) process.stderr.write(`[ ∅ VANTIO ] ${line}. Optics status: ${humanStatus("PARTIAL")}.\n`);
       return;
     }
     const rollup = rollupCalls(counted);
@@ -971,7 +978,7 @@ ${recordRows}
       <div class="metric"><div class="metric-value">${escHtml(totalBytes == null ? "unknown" : (totalBytes > 0 ? formatBytes(Number(totalBytes)) : "—"))}</div><div class="metric-label">Total bytes</div></div>
       <div class="metric"><div class="metric-value">${escHtml(hosts.length)}</div><div class="metric-label">Unique hosts</div></div>
       <div class="metric"><div class="metric-value">unknown</div><div class="metric-label">Cost (no token counts recorded)</div></div>
-      <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.opticsStatus))}</div><div class="metric-label">Optics status</div></div>
+      <div class="metric"><div class="metric-value">${escHtml(humanStatus(summaryOpticsStatus(rollup.opticsStatus, reportCompleteness(log, Date.now(), runStateOf))))}</div><div class="metric-label">Optics status</div></div>
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.applicationStatus))}</div><div class="metric-label">Application outcome</div></div>
     </div>
 
@@ -998,11 +1005,22 @@ ${rows}
 </html>`;
 }
 
+// VAN-600: the prove Summary row. A record that is not complete reads
+// Partial with prove's completeness wording, never Successful.
+function summaryStatusText(log, rollup) {
+  const completeness = reportCompleteness(log, Date.now(), runStateOf);
+  const status = summaryOpticsStatus(rollup.opticsStatus, completeness);
+  const line = status === rollup.opticsStatus ? null : completenessLine(completeness);
+  return line ? `${humanStatus(status)}: ${line.replace(/^Completeness: /, "completeness ")}` : humanStatus(status);
+}
+
 function proofJson(log) {
   const calls = Array.isArray(log.calls) ? log.calls : [];
   const counted = logCountedCalls(log);
   const rollup = rollupCalls(counted);
   const record = describeRecord(log, Date.now(), runStateOf);
+  // VAN-600: PARTIAL, not SUCCESS, when the record is not complete.
+  const opticsStatus = summaryOpticsStatus(rollup.opticsStatus, record.completeness);
   return withSchema({
     command: "prove",
     title: record.title,
@@ -1023,7 +1041,7 @@ function proofJson(log) {
     duration_ms: log.duration_ms ?? null,
     run_state: runStateName(log),
     cli_version: log.cli_version || null,
-    optics_status: rollup.opticsStatus,
+    optics_status: opticsStatus,
     application_status: rollup.applicationStatus,
     summary: {
       total_calls: log.summary?.total_calls ?? counted.length,
@@ -1032,7 +1050,7 @@ function proofJson(log) {
       ...(hasNoHostField(log) ? { calls_without_host: calls.length - counted.length } : {}),
       // No token counts are recorded, so the cost is unknown (VAN-583).
       est_spend_usd: null,
-      optics_status: rollup.opticsStatus,
+      optics_status: opticsStatus,
       application_status: rollup.applicationStatus,
       ...(counted.length === 0 ? { note: ZERO_CALLS_TEXT } : {}),
     },
@@ -1104,7 +1122,7 @@ ${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration |
 | Total bytes | ${mdText(totalBytes == null ? "unknown" : (totalBytes > 0 ? countText(totalBytes) : "—"))} |
 | Unique hosts | ${hosts.length} |
 | Cost | unknown (no token counts are recorded) |
-| Optics status | ${humanStatus(rollup.opticsStatus)} |
+| Optics status | ${summaryStatusText(log, rollup)} |
 | Application outcome | ${humanStatus(rollup.applicationStatus)} |
 
 Hosts: ${hosts.map((h) => mdCode(h)).join(", ") || "—"}
@@ -1506,6 +1524,11 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
   // unless asked; runs of unknown origin are kept and counted apart.
   let demoRunsSkipped = 0;
   let unknownOriginRuns = 0;
+  // VAN-600: runs whose record is not complete (prove's rule), and how many
+  // of those ended by a signal. Their calls are listed, but not as SUCCESS.
+  let partialRuns = 0;
+  let unknownCompletenessRuns = 0;
+  let signalEndedRuns = 0;
   const hostNeedle = hostFilter ? String(hostFilter).toLowerCase() : "";
   // VAN-641: the calls behind the host rows, so the JSON rollup reads their
   // HTTP status. A host whose calls got HTTP 500 is not SUCCESS.
@@ -1542,6 +1565,10 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       const state = runStateName(log);
       if (state === "running") runningRuns++;
       else if (state === "unfinished") unfinishedRuns++;
+      const completeness = reportCompleteness(log, Date.now(), runStateOf);
+      if (completeness.state === "partial") partialRuns++;
+      else if (completeness.state === "unknown") unknownCompletenessRuns++;
+      if (completeness.state !== "complete" && typeof log.exit_signal === "string" && log.exit_signal) signalEndedRuns++;
       const ts = log.generated_at ? new Date(log.generated_at).getTime() : 0;
       // A log from before option A is read as main read it: a call with no
       // host is a row named `unknown`, and there is no no-host count.
@@ -1574,7 +1601,10 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       skipped_records: skippedRecords,
       demo_runs_skipped: demoRunsSkipped,
       unknown_origin_runs: unknownOriginRuns,
-      optics_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
+      partial_runs: partialRuns,
+      completeness_unknown_runs: unknownCompletenessRuns,
+      signal_ended_runs: signalEndedRuns,
+      optics_status: !hosts.length ? "NOT_OBSERVED" : partialRuns + unknownCompletenessRuns ? "PARTIAL" : "SUCCESS",
       application_status: hosts.length ? rollupCalls(listedCalls.map((call) => ({ status: displayCall(call).httpStatus }))).applicationStatus : "NOT_OBSERVED",
       // With --host the list is one host's rows, so this count is left out.
       ...(hostNeedle ? {} : { calls_without_host: noHostCalls }),
@@ -1600,6 +1630,9 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
   if (runningRuns) process.stdout.write(`  ${runningRuns} run(s) still running. Their calls so far are included.\n`);
   if (unfinishedRuns) {
     process.stdout.write(`  ${unfinishedRuns} run(s) unfinished: no update for a while, so the program may have crashed or been killed. Their last update is included.\n`);
+  }
+  if (partialRuns + unknownCompletenessRuns) {
+    process.stdout.write(`  ${partialRuns + unknownCompletenessRuns} run(s) with completeness partial (${partialRuns}) or unknown (${unknownCompletenessRuns}), ${signalEndedRuns} ended by a signal. Their recorded calls are included; calls made after a hook's last write are not in the record. Optics status: ${humanStatus("PARTIAL")}.\n`);
   }
 
   if (hosts.length === 0) {
