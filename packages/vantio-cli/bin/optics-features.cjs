@@ -19,17 +19,17 @@ const {
   statSync,
   writeFileSync,
 } = require("node:fs");
-const { dirname, join } = require("node:path");
+const { basename, dirname, join } = require("node:path");
 const { request: httpRequest } = require("node:http");
 const { request: httpsRequest } = require("node:https");
 const dgram = require("node:dgram");
 const net = require("node:net");
 const { parseArgs } = require("node:util");
 
-const { SCHEMA_STATUS, normalizeHttpStatus, withSchema } = require("./optics-cx.cjs");
+const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, withSchema } = require("./optics-cx.cjs");
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
 const { discoverUncovered } = require("./optics-proc.cjs");
-const { deliverOtlpGrpc } = require("./optics-otlp-grpc.cjs");
+const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
 
 const COVERAGE_SCHEMA = "vantio.optics.coverage.v1";
 const ALLOWLIST_SCHEMA = "vantio.optics.allowlist.v1";
@@ -521,6 +521,10 @@ function observationFromCall(log, call, seq, localHost) {
     runtime: cleanToken(log.runtime, 32) || (log.node_version ? "node" : null),
     destination: destination || "unknown",
     display: destination || "unknown",
+    // VAN-394: a call with no known host is listed as a connection, but it
+    // gets no destination row and is left out of the connection count. A log
+    // from before option A is read as main read it: the call is `unknown`.
+    no_host: !destination && hasNoHostField(log),
     method: cleanToken(call && call.method, 16),
     path: stripPath(call && call.path),
     bytes: callBytes(call),
@@ -550,7 +554,8 @@ function observationFromMcp(record, seq, localHost) {
     path: null,
     bytes: null,
     http_status: null,
-    time: null,
+    // Every MCP record carries the time it was written (VAN-408).
+    time: cleanToken(record && record.at, 64),
     mediation: null,
     provider: null,
     tool_name_retained: Boolean(tool),
@@ -648,7 +653,7 @@ function collectObservations(logs, mcpRecords, localHost, cutoff) {
     const observation = observationFromMcp(record, seq, localHost);
     seq += 1;
     if (!inWindow(observation.time, cutoff)) {
-      undatedExcluded += 1;
+      if (!observation.time) undatedExcluded += 1;
       continue;
     }
     observations.push(observation);
@@ -700,6 +705,7 @@ function buildCoverage(input) {
 
   const pathBuckets = new Map();
   const connections = [];
+  let noHostCalls = 0;
   for (const observation of observations) {
     const bucket = systemBucket(observation.system_hostname, observation.host_recorded);
     if (observation.kind === "process") {
@@ -730,6 +736,9 @@ function buildCoverage(input) {
       authority,
       mediation: observation.mediation,
       system_hostname: bucket.hostname,
+      // Only set on a call with no known host. Such an entry is not in
+      // counts.connections.
+      no_host: observation.no_host ? true : undefined,
       tool_name_retained: observation.kind === "mcp_tool" ? observation.tool_name_retained : undefined,
     };
     connections.push(connection);
@@ -747,29 +756,33 @@ function buildCoverage(input) {
         source: "run_log",
       });
     }
-    const pathKey = `${bucket.hostname}\n${observation.kind}\n${observation.display}`;
-    if (!pathBuckets.has(pathKey)) {
-      pathBuckets.set(pathKey, {
-        system_hostname: bucket.hostname,
-        destination: observation.display,
-        kind: observation.kind,
-        authority,
-        programs: [],
-        calls: 0,
-        bytes: 0,
-        first_time: observation.time,
-        bytes_known: false,
-        source: "record",
-      });
+    if (observation.no_host) {
+      noHostCalls += 1;
+    } else {
+      const pathKey = `${bucket.hostname}\n${observation.kind}\n${observation.display}`;
+      if (!pathBuckets.has(pathKey)) {
+        pathBuckets.set(pathKey, {
+          system_hostname: bucket.hostname,
+          destination: observation.display,
+          kind: observation.kind,
+          authority,
+          programs: [],
+          calls: 0,
+          bytes: 0,
+          first_time: observation.time,
+          bytes_known: false,
+          source: "record",
+        });
+      }
+      const path = pathBuckets.get(pathKey);
+      path.calls += 1;
+      if (observation.bytes != null) {
+        path.bytes += observation.bytes;
+        path.bytes_known = true;
+      }
+      if (observation.program && !path.programs.includes(observation.program)) path.programs.push(observation.program);
+      if (observation.time && (!path.first_time || observation.time < path.first_time)) path.first_time = observation.time;
     }
-    const path = pathBuckets.get(pathKey);
-    path.calls += 1;
-    if (observation.bytes != null) {
-      path.bytes += observation.bytes;
-      path.bytes_known = true;
-    }
-    if (observation.program && !path.programs.includes(observation.program)) path.programs.push(observation.program);
-    if (observation.time && (!path.first_time || observation.time < path.first_time)) path.first_time = observation.time;
 
     const child = spawnProgram(observation.mediation);
     if (child) {
@@ -889,9 +902,11 @@ function buildCoverage(input) {
     not_covered: NOT_COVERED.map((row) => ({ id: row.id, summary: row.summary })).concat(input.procNote ? [input.procNote] : []),
     proc: input.proc || { readable: false },
     undated_excluded: input.undatedExcluded || 0,
+    run_records: input.runRecords || { running: 0, unfinished: 0 },
     counts: {
       processes: processes.length,
-      connections: connections.length,
+      connections: connections.length - noHostCalls,
+      calls_without_host: noHostCalls,
       under_authority: systemList.reduce((sum, bucket) => sum + bucket.under_authority.length, 0),
       outside_authority: systemList.reduce((sum, bucket) => sum + bucket.outside_authority.length, 0),
     },
@@ -956,9 +971,17 @@ function formatCoverageText(coverage) {
   lines.push("Not covered");
   for (const row of coverage.not_covered) lines.push(`  ${row.summary}`);
   if (coverage.undated_excluded) lines.push(`Undated records outside this window: ${coverage.undated_excluded}`);
+  const records = coverage.run_records || {};
+  if (records.running) lines.push(`Run records still running: ${records.running}. Their calls so far are included.`);
+  if (records.unfinished) {
+    lines.push(`Run records unfinished: ${records.unfinished}. No recent update, so the program may have crashed or been killed. The last update is included.`);
+  }
   lines.push("");
   lines.push(`Processes seen: ${coverage.counts.processes}`);
   lines.push(`Connections seen: ${coverage.counts.connections}`);
+  if (coverage.counts.calls_without_host > 0) {
+    lines.push(`Calls with no known host: ${coverage.counts.calls_without_host} (not counted above)`);
+  }
   lines.push("");
   return `${lines.join("\n")}\n`;
 }
@@ -1077,6 +1100,78 @@ function writeJsonAtomic(path, value) {
   renameSync(tmp, path);
 }
 
+// ── running run records ──────────────────────────────────────────────────────
+// A long-lived program keeps a run record on disk while it runs. The record
+// carries run_state "running". The final record at exit has no run_state.
+// A reader that finds "running" checks generated_at against update_interval_ms.
+const RUN_RECORD_INTERVAL_DEFAULT_MS = 5000;
+const RUN_RECORD_INTERVAL_MIN_MS = 1000;
+const RUN_RECORD_INTERVAL_MAX_MS = 3600000;
+const RUN_RECORD_GRACE_MIN_MS = 15000;
+let runTmpSeq = 0;
+
+// VANTIO_RUN_RECORD_INTERVAL_MS: milliseconds between updates of the running
+// record. Values below 1000 are raised to 1000. "0" or "off" turns the
+// running record off. Anything unreadable falls back to the default.
+function runRecordIntervalMs(rawValue) {
+  const raw = rawValue === undefined ? process.env.VANTIO_RUN_RECORD_INTERVAL_MS : rawValue;
+  if (raw == null || String(raw).trim() === "") return RUN_RECORD_INTERVAL_DEFAULT_MS;
+  const text = String(raw).trim().toLowerCase();
+  if (text === "off" || text === "0") return 0;
+  if (!/^[0-9]+$/.test(text)) return RUN_RECORD_INTERVAL_DEFAULT_MS;
+  const value = Number(text);
+  return Math.min(RUN_RECORD_INTERVAL_MAX_MS, Math.max(RUN_RECORD_INTERVAL_MIN_MS, value));
+}
+
+// "finished": no run_state marker (or the word "finished"). "running": marked
+// and updated recently. "unfinished": marked, but no update for 3 intervals (at
+// least 15 seconds). The program may have crashed or been killed. The last
+// update is kept. Any other run_state value is read like "running": a marker
+// this reader does not know is never taken as finished.
+function runStateOf(log, nowMs) {
+  if (!log || typeof log !== "object" || log.run_state == null || log.run_state === "finished") {
+    return { state: "finished", age_ms: null };
+  }
+  const interval = Number(log.update_interval_ms) > 0 ? Number(log.update_interval_ms) : RUN_RECORD_INTERVAL_DEFAULT_MS;
+  const grace = Math.max(RUN_RECORD_GRACE_MIN_MS, interval * 3);
+  const stamp = Date.parse(log.generated_at);
+  if (Number.isNaN(stamp)) return { state: "unfinished", age_ms: null };
+  const age = Math.max(0, (nowMs == null ? Date.now() : nowMs) - stamp);
+  return { state: age <= grace ? "running" : "unfinished", age_ms: age };
+}
+
+function describeRunState(info) {
+  if (!info || info.state === "finished") return "";
+  if (info.state === "running") return "still running";
+  const age = info.age_ms == null ? "an unknown time" : `${Math.round(info.age_ms / 1000)}s`;
+  return `unfinished, no update for ${age}; the program may have crashed or been killed`;
+}
+
+// Temp file, then rename. A reader sees the old file or the new file, never
+// half of one. By default the temp file sits next to the target and its name
+// does not end in .json. With { finalRecord: true } the temp file is
+// runs/.tmp/<pid>-<n>-<name>.json: a path inside the runs directory that ends
+// in .json, so a hook on fs.writeFileSync that watches run records still sees
+// the write. Readers list runs/ without descending into .tmp.
+function writeRunFileAtomic(path, value, options) {
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  runTmpSeq += 1;
+  let tmp = `${path}.${process.pid}.${runTmpSeq}.tmp`;
+  if (options && options.finalRecord) {
+    const holder = join(dir, ".tmp");
+    mkdirSync(holder, { recursive: true, mode: 0o700 });
+    tmp = join(holder, `${process.pid}-${runTmpSeq}-${basename(path)}`);
+  }
+  try {
+    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* temp already gone */ }
+    throw err;
+  }
+}
+
 function otelHex(seed, width) {
   const hex = createHash("sha256").update(String(seed)).digest("hex").slice(0, width);
   return /^0+$/.test(hex) ? `1${"0".repeat(width - 1)}` : hex;
@@ -1114,6 +1209,8 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     bytes: observation.bytes,
     http_status: observation.http_status,
     optics_status: "OBSERVED",
+    // VAN-394: set only on a call with no known host, as in coverage --json.
+    no_host: observation.no_host ? true : undefined,
     authority,
     trace_id: observation.trace_id,
     otel_trace_id: otelHex(observation.trace_id || `${observation.program}\n${observation.seq}`, 32),
@@ -1190,8 +1287,10 @@ function resourceAttributes(resource) {
 }
 
 function eventAttributes(event) {
-  return attributesOf([
-    ["server.address", event.destination],
+  // VAN-394: a call with no known host has no `server.address`. It is marked
+  // `vantio.no_host`, and it is left out of the byte metric (see otlpPayloads).
+  const attributes = attributesOf([
+    ["server.address", event.no_host ? null : event.destination],
     ["vantio.program", event.program],
     ["vantio.trace_id", event.trace_id],
     ["vantio.authority", event.authority],
@@ -1203,6 +1302,8 @@ function eventAttributes(event) {
     ["gen_ai.provider.name", event.provider],
     ["vantio.mediation", event.mediation],
   ]);
+  if (event.no_host) attributes.push({ key: "vantio.no_host", value: { boolValue: true } });
+  return attributes;
 }
 
 function otlpPayloads(events, resource) {
@@ -1212,7 +1313,7 @@ function otlpPayloads(events, resource) {
     return {
       traceId: event.otel_trace_id,
       spanId: event.otel_span_id,
-      name: `${event.method || "connect"} ${event.destination}`.slice(0, 128),
+      name: (event.no_host ? `${event.method || "connect"} (no host)` : `${event.method || "connect"} ${event.destination}`).slice(0, 128),
       kind: 3,
       startTimeUnixNano: start,
       endTimeUnixNano: start,
@@ -1224,7 +1325,7 @@ function otlpPayloads(events, resource) {
   });
   const totals = new Map();
   for (const event of observations) {
-    if (event.bytes == null) continue;
+    if (event.bytes == null || event.no_host) continue;
     const key = `${event.destination}\n${event.program}`;
     const row = totals.get(key) || {
       destination: event.destination,
@@ -1304,6 +1405,7 @@ function publicExportEvent(event) {
     mediation: event.mediation,
     pid: event.pid,
     system_hostname: event.system_hostname,
+    no_host: event.no_host ? true : undefined,
   };
 }
 
@@ -1550,6 +1652,24 @@ async function deliverExport(events, options) {
   return sinks;
 }
 
+// Every destination is checked before anything is read or sent. A URL that
+// is refused never becomes valid, so --follow must not retry it, and a
+// one-shot export must not send to one destination and then refuse the next
+// (VAN-409). deliverExport() still checks each one again before it sends.
+function checkExportSinks(sinks) {
+  if (sinks.otlp) assertExportUrl(sinks.otlp, "otlp");
+  if (sinks.webhook) assertExportUrl(sinks.webhook, "webhook");
+  if (sinks.otlpGrpc) {
+    try {
+      grpcOrigin(sinks.otlpGrpc);
+    } catch (err) {
+      if (err instanceof TypeError) throw new Error("otlp grpc URL is not valid");
+      throw err;
+    }
+  }
+  if (sinks.syslog) parseSyslogTarget(sinks.syslog);
+}
+
 function alertsInWindow(alerts, cutoff) {
   if (cutoff == null) return alerts;
   return alerts.filter((alert) => inWindow(alert.first_connection, cutoff));
@@ -1566,6 +1686,12 @@ function loadBundle(since, explicitAllowlist, now) {
   const mcp = listMcpRecords(roots);
   if (mcp.error) return { error: mcp.error };
   const localHost = osHostname();
+  const runRecords = { running: 0, unfinished: 0 };
+  for (const log of logs.logs) {
+    const state = runStateOf(log, now).state;
+    if (state === "running") runRecords.running += 1;
+    else if (state === "unfinished") runRecords.unfinished += 1;
+  }
   const all = collectObservations(logs.logs, mcp.records, localHost, null);
   const collected = window.cutoff == null
     ? all
@@ -1576,6 +1702,7 @@ function loadBundle(since, explicitAllowlist, now) {
     observations: collected.observations,
     allObservations: all.observations,
     undatedExcluded: collected.undatedExcluded,
+    runRecords,
     cutoff: window.cutoff,
     localHost,
     platform: osPlatform(),
@@ -1611,6 +1738,7 @@ function coverageCommand(args) {
     machineId: bundle.machineId,
     since: bundle.since,
     undatedExcluded: bundle.undatedExcluded,
+    runRecords: bundle.runRecords,
     procGaps: proc.processes,
     proc: { readable: proc.readable },
     procNote: proc.readable ? null : { id: "proc_unreadable", summary: proc.reason },
@@ -1724,6 +1852,11 @@ async function exportCommand(args) {
   }
   if (values.jsonl === "-" && values.syslog === "-") {
     fail("export", "--jsonl=- and --syslog=- both write to stdout");
+  }
+  try {
+    checkExportSinks(sinks);
+  } catch (err) {
+    fail("export", detailOf(err));
   }
   if (values.follow) {
     await runFollowExport(sinks);
@@ -1885,13 +2018,31 @@ function recordWrappedRun(input) {
     generated_at: stamp,
     calls,
     processes,
+    // The same counting rule as the runtime that wrote the file (VAN-394): a
+    // call with no known host is left out of the count and counted apart.
     summary: Object.assign({}, existing && existing.summary, {
-      total_calls: calls.length,
+      total_calls: countedCalls(calls).length,
+      calls_without_host: calls.length - countedCalls(calls).length,
       hosts,
     }),
     socket_observation: "read_only_proc",
   });
-  writeJsonAtomic(path, log);
+  const wasRunning = Boolean(existing && existing.run_state === "running");
+  if (input.running) {
+    log.run_state = "running";
+    log.update_interval_ms = Number.isInteger(input.updateIntervalMs) ? input.updateIntervalMs : RUN_RECORD_INTERVAL_DEFAULT_MS;
+  } else {
+    // The program is over. This record replaces a running one if there was one.
+    delete log.run_state;
+    delete log.update_interval_ms;
+    const started = Date.parse(log.started_at);
+    if (wasRunning && !Number.isNaN(started)) log.duration_ms = Math.max(0, Date.parse(stamp) - started);
+    if (Object.prototype.hasOwnProperty.call(input, "exitCode") || input.signal) {
+      log.exit_code = Number.isInteger(input.exitCode) ? input.exitCode : null;
+      log.exit_signal = input.signal || null;
+    }
+  }
+  writeRunFileAtomic(path, log);
   return { path, log };
 }
 
@@ -1947,6 +2098,48 @@ function liveJournalPath() {
   return join(primaryHome(), "live.jsonl");
 }
 
+// The lock is held only while seen-destinations.json is rewritten, which takes
+// milliseconds. A lock older than this was left by a process that died while
+// holding it (SIGKILL, OOM), and is taken over (VAN-386).
+const SEEN_LOCK_STALE_MS = 10000;
+
+function pauseSync(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    /* no Atomics: fall back to retrying at once */
+  }
+}
+
+function takeStaleLock(lock) {
+  let mtime;
+  try {
+    mtime = statSync(lock).mtimeMs;
+  } catch {
+    return true; // gone already: try mkdir again
+  }
+  if (Date.now() - mtime <= SEEN_LOCK_STALE_MS) return false;
+  // Move it aside first, so two processes cannot both delete and recreate it.
+  const aside = `${lock}.stale-${process.pid}-${Date.now()}`;
+  try {
+    renameSync(lock, aside);
+  } catch {
+    return true; // another process moved it first
+  }
+  try {
+    // Between our stat and our rename, another process may have taken over
+    // and made a fresh lock. If what we moved is fresh, put it back.
+    if (Date.now() - statSync(aside).mtimeMs <= SEEN_LOCK_STALE_MS) {
+      try { renameSync(aside, lock); } catch { /* it re-created one; ours is extra */ }
+      return false;
+    }
+  } catch {
+    return true;
+  }
+  try { rmSync(aside, { recursive: true, force: true }); } catch { /* best effort */ }
+  return true;
+}
+
 function withSeenLock(fn) {
   const lock = join(primaryHome(), "seen.lock");
   mkdirSync(primaryHome(), { recursive: true, mode: 0o700 });
@@ -1957,7 +2150,9 @@ function withSeenLock(fn) {
       break;
     } catch (err) {
       if (!err || err.code !== "EEXIST") throw err;
+      if (takeStaleLock(lock)) continue;
       if (Date.now() - started > 2000) throw new Error("seen destination file is busy");
+      pauseSync(5);
     }
   }
   try {
@@ -2292,6 +2487,7 @@ module.exports = {
   assertExportUrl,
   buildCoverage,
   buildExportBundle,
+  checkExportSinks,
   collectObservations,
   coverageCommand,
   deliverExport,
@@ -2316,7 +2512,12 @@ module.exports = {
   publicExportEvent,
   procGapsForCoverage,
   recordWrappedRun,
+  RUN_RECORD_INTERVAL_DEFAULT_MS,
+  describeRunState,
+  runRecordIntervalMs,
+  runStateOf,
   stepFollowExport,
+  writeRunFileAtomic,
   validateWebhookToken,
   watchLiveJournal,
 };
