@@ -3355,6 +3355,19 @@ function liveToExportEvent(event) {
   };
 }
 
+// VAN-710: the live line for the first call to a new destination is also that
+// call. A one-shot export sends such a call as a flagged observation plus a
+// new_destination event; --follow does the same, so every call has its span.
+function liveToExportEvents(event) {
+  const observation = liveToExportEvent(Object.assign({}, event, { kind: "observation" }));
+  if (event.kind !== "new_destination") return [observation];
+  const trace = event.trace_id || `${event.program}\n${event.destination}`;
+  const alert = Object.assign(liveToExportEvent(event), {
+    otel_span_id: otelHex(`${trace}\nnew_destination\n${event.destination}`, 16),
+  });
+  return [observation, alert];
+}
+
 // Reads the complete lines after `offset` (a byte offset) and returns the new
 // byte offset. The file is split on the newline byte, not on decoded text, so
 // a line with non-ASCII text moves the offset by its UTF-8 length (VAN-590).
@@ -3577,8 +3590,10 @@ function watchLiveJournal(onEvent) {
 async function stepFollowExport(state) {
   if (state.pending.length === 0) state.pending = state.buffer.drain(100);
   if (state.pending.length === 0) {
-    // At most what the buffer holds, so reading never overflows it.
-    const chunk = readLiveChunk(state.path, state.offset, state.ino, LIVE_BUFFER_MAX);
+    // At most what the buffer holds, so reading never overflows it. One line
+    // can export two events (VAN-710: a first call is its observation plus a
+    // new_destination alert), so read at most half the buffer in lines.
+    const chunk = readLiveChunk(state.path, state.offset, state.ino, Math.floor(LIVE_BUFFER_MAX / 2));
     state.offset = chunk.offset;
     state.ino = chunk.ino;
     if (state.reader) state.reader.save(state.ino, state.offset);
@@ -3599,7 +3614,7 @@ async function stepFollowExport(state) {
         const filter = state.originFilter || {};
         if (origin === "demo" && !filter.includeDemo) { state.skippedDemo = (state.skippedDemo || 0) + 1; continue; }
         if (origin === "unknown" && !filter.includeUnknown) { state.skippedUnknown = (state.skippedUnknown || 0) + 1; continue; }
-        state.dropped = state.buffer.push(liveToExportEvent(event));
+        for (const exported of liveToExportEvents(event)) state.dropped = state.buffer.push(exported);
       }
     }
     state.pending = state.buffer.drain(100);
@@ -3732,6 +3747,7 @@ module.exports = {
   isDemoRun,
   isJournalGap,
   journalGapText,
+  liveToExportEvents,
   flushLiveJournal,
   flushLiveAtExit,
   liveJournalMaxBytes,
