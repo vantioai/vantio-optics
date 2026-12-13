@@ -119,6 +119,14 @@ _orig_aiohttp_request: Any = None
 _orig_socket_connect: Any = None
 _orig_socket_connect_ex: Any = None
 _orig_create_connection: Any = None
+_orig_getaddrinfo: Any = None
+# Addresses DNS gave this process for in-scope hosts, as "ip|port" per host.
+# `vantio run` reads sockets from /proc and sees only the IP. With these it can
+# tell the socket of a call that is already recorded by name (VAN-407).
+_remote_addresses: dict[str, set[str]] = {}
+_remote_addresses_lock = threading.Lock()
+_REMOTE_ADDRESSES_PER_HOST = 64
+_REMOTE_ADDRESS_HOSTS = 256
 _orig_ssl_connect: Any = None
 _orig_http_request: Any = None
 _orig_http_getresponse: Any = None
@@ -130,18 +138,29 @@ _orig_os_system: Any = None
 _orig_asyncio_exec: Any = None
 _orig_asyncio_shell: Any = None
 _calls: list[dict[str, Any]] = []
-# VAN-590: _calls and the run record hold at most _run_max_calls calls. A call
-# past the limit is not kept: it is counted in _overflow so the summary totals
-# stay right. VANTIO_RUN_RECORD_MAX_CALLS sets the limit, same rule as the CLI.
+# VAN-590: _calls, each session's calls and the run record hold at most
+# _run_max_calls calls. A call past the limit is not kept: it is counted in an
+# overflow tally so the summary totals stay right. VANTIO_RUN_RECORD_MAX_CALLS
+# sets the limit, same rule as the CLI.
 _RUN_MAX_CALLS_DEFAULT = 100_000
 _run_max_calls = _RUN_MAX_CALLS_DEFAULT
-_overflow: dict[str, Any] = {"calls": 0, "no_host": 0, "hosts": set()}
+
+
+def _new_overflow() -> dict[str, Any]:
+    return {"calls": 0, "no_host": 0, "hosts": set()}
+
+
+_overflow: dict[str, Any] = _new_overflow()
 # Bumped on every change to a recorded call. The periodic write is skipped when
 # it has not moved since the last write.
 _generation = 0
 _written_generation = -1
 _started_ms = 0.0
 _trace_id = ""
+# One session per trace id passed to install(). Concurrent shield() calls each
+# keep their own calls and write their own run log (VAN-387).
+_sessions: dict[str, dict[str, Any]] = {}
+_active_trace: ContextVar[Optional[str]] = ContextVar("vantio_active_trace", default=None)
 # Host lists stay empty. Optics does not load a cloud policy.
 _policy: dict[str, Any] = {
     "allowed_hosts": [],
@@ -176,8 +195,13 @@ def _http_orig(fn: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 async def _http_orig_async(fn: Any, *args: Any, **kwargs: Any) -> Any:
-    with _http_handled():
+    # Only the task's own context is marked. The thread-local depth would stay
+    # raised across the await and hide other tasks' calls (VAN-387).
+    token = _http_owns_connect.set(True)
+    try:
         return await fn(*args, **kwargs)
+    finally:
+        _http_owns_connect.reset(token)
 
 
 def _extra_hosts() -> set[str]:
@@ -350,6 +374,18 @@ def _host_port_from_url(url: Any) -> tuple[str, Optional[str], str]:
         return "", None, "/"
 
 
+def _session_for_call() -> Optional[dict[str, Any]]:
+    """The session a new call belongs to: the caller's shield(), else the first one."""
+    trace = _active_trace.get()
+    if trace is not None and trace in _sessions:
+        return _sessions[trace]
+    if _trace_id in _sessions:
+        return _sessions[_trace_id]
+    if _sessions:
+        return next(reversed(_sessions.values()))
+    return None
+
+
 def _run_record_max_calls(value: Optional[str] = None) -> int:
     """The most calls one run record lists, from VANTIO_RUN_RECORD_MAX_CALLS.
 
@@ -365,20 +401,28 @@ def _run_record_max_calls(value: Optional[str] = None) -> int:
     return number if number >= 1 else _RUN_MAX_CALLS_DEFAULT
 
 
+def _append_bounded(calls: list[dict[str, Any]], overflow: dict[str, Any], rec: dict[str, Any]) -> None:
+    """Keep rec in calls, or count it in overflow once calls is full (VAN-590)."""
+    if len(calls) < _run_max_calls:
+        calls.append(rec)
+        return
+    overflow["calls"] += 1
+    host = rec.get("hostname")
+    if host:
+        overflow["hosts"].add(host)
+    else:
+        overflow["no_host"] += 1
+
+
 def _append(rec: dict[str, Any]) -> None:
     global _generation
     with _lock:
-        if len(_calls) < _run_max_calls:
-            _calls.append(rec)
-        else:
-            _overflow["calls"] += 1
-            host = rec.get("hostname")
-            if host:
-                _overflow["hosts"].add(host)
-            else:
-                _overflow["no_host"] += 1
+        _append_bounded(_calls, _overflow, rec)
+        session = _session_for_call()
+        if session is not None:
+            _append_bounded(session["calls"], session.setdefault("overflow", _new_overflow()), rec)
         _generation += 1
-    _note_live(rec)
+    _note_live(rec, session["trace_id"] if session is not None else None)
     _terminal.live_line(rec)
     _note_running(rec)
 
@@ -494,6 +538,15 @@ def _take_stale_seen_lock(lock: str) -> bool:
     return True
 
 
+def _vantio_home() -> str:
+    """Directory for run logs. A blank VANTIO_HOME is unset, same as the CLI."""
+    raw = os.environ.get("VANTIO_HOME") or ""
+    home = raw.strip()
+    if home:
+        return home
+    return os.path.join(os.path.expanduser("~"), ".vantio")
+
+
 def _release_lock(lock: str) -> None:
     try:
         os.unlink(os.path.join(lock, "owner"))
@@ -512,8 +565,8 @@ def _release_lock(lock: str) -> None:
 # event loop) never sleeps on the lock.
 _live_lock = threading.Lock()
 _live_known: set[tuple[str, str, str, str]] = set()
-# (key, record, home, program, host, queued at monotonic)
-_live_pending: list[tuple[tuple[str, str, str, str], dict[str, Any], str, str, str, float]] = []
+# (key, record, home, program, host, queued at monotonic, trace id)
+_live_pending: list[tuple[tuple[str, str, str, str], dict[str, Any], str, str, str, float, Optional[str]]] = []
 _live_pending_keys: set[tuple[str, str, str, str]] = set()
 # Keys a drain has taken off the queue and not finished. A call to one of them
 # goes to the queue too, so it cannot pass the drained lines (call order).
@@ -527,13 +580,6 @@ _live_drain_lock = threading.Lock()
 # after _SEEN_LOCK_STALE_S, so this is longer than that).
 _LIVE_WORKER_BUDGET_S = _SEEN_LOCK_STALE_S + 5.0
 _LIVE_EXIT_BUDGET_S = 0.5
-
-
-def _live_home() -> str:
-    """Surrounding whitespace is trimmed and a blank VANTIO_HOME is unset, the
-    same rule as the CLI's primaryHome() and open-core's _vantio_home()."""
-    home = (os.environ.get("VANTIO_HOME") or "").strip()
-    return home or os.path.join(os.path.expanduser("~"), ".vantio")
 
 
 def _try_seen_lock(lock: str) -> bool:
@@ -558,7 +604,7 @@ def _try_seen_lock(lock: str) -> bool:
     return False
 
 
-def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool) -> dict[str, Any]:
+def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool, trace_id: Optional[str]) -> dict[str, Any]:
     return {
         "schema": "vantio.optics.live.v1",
         "kind": "new_destination" if fresh else "observation",
@@ -568,7 +614,7 @@ def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool) -> di
         "time": rec.get("ts"),
         "program": program,
         "destination": host,
-        "trace_id": _trace_id or None,
+        "trace_id": trace_id or _trace_id or None,
         # VAN-600: a live line says where it came from, as the Node writer does.
         "origin": "real",
         "method": rec.get("method"),
@@ -865,7 +911,10 @@ def _report_journal_drops() -> None:
         pass
 
 
-def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], home: str, program: str, host: str, flush: bool = True) -> None:
+def _record_first_sighting(
+    key: tuple[str, str, str, str], rec: dict[str, Any], home: str, program: str, host: str, trace_id: Optional[str],
+    flush: bool = True,
+) -> None:
     """Caller holds the seen lock of `home`."""
     allow_path = os.path.join(home, "allowlist.json")
     allowlist: dict[str, Any] = {}
@@ -895,7 +944,7 @@ def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], 
             "destination": host,
             "display": host,
             "first_ts": rec.get("ts"),
-            "trace_id": _trace_id or None,
+            "trace_id": trace_id or _trace_id or None,
             "alerted": fresh,
         })
         # Own temp name (pid plus random), so writers never rename each
@@ -915,7 +964,7 @@ def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], 
             raise
     with _live_lock:
         _live_known.add(key)
-    event = _live_event(rec, program, host, fresh)
+    event = _live_event(rec, program, host, fresh, trace_id)
     if flush:
         _append_journal(home, event)
     else:
@@ -929,7 +978,7 @@ def _record_first_sighting(key: tuple[str, str, str, str], rec: dict[str, Any], 
         )
 
 
-def _take_live_pending(home: str, draining: bool = False) -> list[tuple[tuple[str, str, str, str], dict[str, Any], str, str, str, float]]:
+def _take_live_pending(home: str, draining: bool = False) -> list[tuple[tuple[str, str, str, str], dict[str, Any], str, str, str, float, Optional[str]]]:
     global _live_pending, _live_pending_keys
     with _live_lock:
         items = [item for item in _live_pending if item[2] == home]
@@ -970,15 +1019,15 @@ def _drain_live_round_locked(budget_s: float) -> bool:
         taken = []
         try:
             taken = _take_live_pending(home, draining=True)
-            for key, rec, item_home, program, host, _queued in taken:
+            for key, rec, item_home, program, host, _queued, item_trace in taken:
                 try:
                     with _live_lock:
                         known = key in _live_known
                     if known:
                         # Recorded earlier in this drain: no second seen-file read or write.
-                        _buffer_journal(item_home, _live_event(rec, program, host, False))
+                        _buffer_journal(item_home, _live_event(rec, program, host, False, item_trace))
                         continue
-                    _record_first_sighting(key, rec, item_home, program, host, flush=False)
+                    _record_first_sighting(key, rec, item_home, program, host, item_trace, flush=False)
                 except Exception as exc:
                     _journal_dropped["sighting_failed"] += 1
                     sys.stderr.write(f"[ ∅ VANTIO ] could not record the live destination: {exc}\n")
@@ -1024,7 +1073,7 @@ def _flush_live_at_exit() -> None:
     # Anything still waiting at exit gets a short, final wait for the lock.
     with _live_lock:
         for index, item in enumerate(_live_pending):
-            _live_pending[index] = item[:5] + (time.monotonic(),)
+            _live_pending[index] = item[:5] + (time.monotonic(),) + item[6:]
     _drain_live_pending(_LIVE_EXIT_BUDGET_S)
     with _journal_write_lock:
         if not _flush_journal_locked(_JOURNAL_EXIT_BUDGET_S):
@@ -1080,13 +1129,13 @@ def _live_journal_max_bytes(value: Optional[str] = None) -> int:
     return max(_LIVE_JOURNAL_MAX_BYTES_MIN, int(raw))
 
 
-def _note_live(rec: dict[str, Any]) -> None:
+def _note_live(rec: dict[str, Any], trace_id: Optional[str] = None) -> None:
     """Record the destination while the call is happening. Does not stop the call."""
     try:
         host = str(rec.get("hostname") or "").strip().lower()
         if not host or "/" in host or " " in host:
             return
-        home = _live_home()
+        home = _vantio_home()
         program = _program_label()
         key = (home, "connection", program, host)
         with _live_lock:
@@ -1094,13 +1143,13 @@ def _note_live(rec: dict[str, Any]) -> None:
             waiting = any(item[2] == home for item in _live_pending)
         if known:
             # Seen by this process already: no seen lock, no seen-file write.
-            _buffer_journal(home, _live_event(rec, program, host, False))
+            _buffer_journal(home, _live_event(rec, program, host, False, trace_id))
             return
         os.makedirs(home, mode=0o700, exist_ok=True)
         lock = os.path.join(home, "seen.lock")
         if not waiting and _try_seen_lock(lock):
             try:
-                _record_first_sighting(key, rec, home, program, host)
+                _record_first_sighting(key, rec, home, program, host, trace_id)
             finally:
                 _release_lock(lock)
             return
@@ -1108,7 +1157,7 @@ def _note_live(rec: dict[str, Any]) -> None:
         # to keep their order): hand it to the background thread. Never sleep here.
         with _live_lock:
             _live_deferred[0] += 1
-            _live_pending.append((key, dict(rec), home, program, host, time.monotonic()))
+            _live_pending.append((key, dict(rec), home, program, host, time.monotonic(), trace_id))
             _live_pending_keys.add(key)
         _ensure_live_worker()
     except Exception as exc:
@@ -1307,7 +1356,9 @@ def _record(
     for key in ("error", "error_class"):
         if key in rec:
             rec[key] = mask_text(rec[key])
-    optics = "SUCCESS"
+    # A call with no known host never gets the success word (VAN-394). It gets
+    # the token the run summary uses for a run with nothing counted.
+    optics = "SUCCESS" if hostname else "NOT_OBSERVED"
     application = _application_status(rec.get("status"))
     rec["opticsStatus"] = optics
     rec["applicationStatus"] = application
@@ -1880,8 +1931,49 @@ def _observe_create_connection(address: Any, *args: Any, **kwargs: Any) -> Any:
     return result
 
 
+def _observe_getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+    result = _orig_getaddrinfo(host, port, *args, **kwargs)
+    try:
+        name = host.decode("ascii", "replace") if isinstance(host, (bytes, bytearray)) else str(host or "")
+        name = name.strip().lower().rstrip(".")
+        if name and _in_scope(name, None if port is None else str(port)):
+            with _remote_addresses_lock:
+                seen = _remote_addresses.get(name)
+                if seen is None and len(_remote_addresses) < _REMOTE_ADDRESS_HOSTS:
+                    seen = _remote_addresses.setdefault(name, set())
+                for item in result if seen is not None else ():
+                    sockaddr = item[4] if len(item) > 4 else None
+                    if len(seen) >= _REMOTE_ADDRESSES_PER_HOST:
+                        break
+                    if isinstance(sockaddr, tuple) and len(sockaddr) >= 2 and isinstance(sockaddr[0], str):
+                        seen.add(f"{sockaddr[0].split('%', 1)[0]}|{int(sockaddr[1])}")
+    except Exception:
+        pass
+    return result
+
+
+def _remote_addresses_for(hostname: Any) -> list[dict[str, Any]]:
+    name = str(hostname or "").strip().lower().rstrip(".")
+    with _remote_addresses_lock:
+        seen = sorted(_remote_addresses.get(name) or ())
+    out: list[dict[str, Any]] = []
+    for item in seen:
+        address, _, port = item.rpartition("|")
+        out.append({"address": address, "port": int(port)})
+    return out
+
+
+def _annotate_remote_addresses(calls: list[dict[str, Any]]) -> None:
+    for call in calls:
+        if not isinstance(call, dict) or "remote_addresses" in call:
+            continue
+        found = _remote_addresses_for(call.get("hostname"))
+        if found:
+            call["remote_addresses"] = found
+
+
 def _install_socket() -> None:
-    global _orig_socket_connect, _orig_socket_connect_ex, _orig_create_connection, _orig_ssl_connect
+    global _orig_socket_connect, _orig_socket_connect_ex, _orig_create_connection, _orig_ssl_connect, _orig_getaddrinfo
     if _orig_socket_connect is not None:
         return
     _orig_socket_connect = socket.socket.connect
@@ -1894,6 +1986,9 @@ def _install_socket() -> None:
             ssl_own = None
     except Exception:
         ssl_own = None
+    if _orig_getaddrinfo is None:
+        _orig_getaddrinfo = socket.getaddrinfo
+        socket.getaddrinfo = _observe_getaddrinfo  # type: ignore[assignment]
     socket.socket.connect = _observe_socket_connect  # type: ignore[method-assign]
     socket.socket.connect_ex = _observe_socket_connect_ex  # type: ignore[method-assign]
     socket.create_connection = _observe_create_connection  # type: ignore[assignment]
@@ -1905,7 +2000,7 @@ def _install_socket() -> None:
 
 
 def _uninstall_socket() -> None:
-    global _orig_socket_connect, _orig_socket_connect_ex, _orig_create_connection, _orig_ssl_connect
+    global _orig_socket_connect, _orig_socket_connect_ex, _orig_create_connection, _orig_ssl_connect, _orig_getaddrinfo
     try:
         if _orig_socket_connect is not None:
             socket.socket.connect = _orig_socket_connect
@@ -1915,8 +2010,11 @@ def _uninstall_socket() -> None:
             socket.create_connection = _orig_create_connection
         if _orig_ssl_connect is not None:
             ssl.SSLSocket.connect = _orig_ssl_connect
+        if _orig_getaddrinfo is not None:
+            socket.getaddrinfo = _orig_getaddrinfo  # type: ignore[assignment]
     except Exception:
         pass
+    _orig_getaddrinfo = None
     _orig_socket_connect = None
     _orig_socket_connect_ex = None
     _orig_create_connection = None
@@ -2008,14 +2106,34 @@ def _observe_http_client_getresponse(self: Any, *args: Any, **kwargs: Any) -> An
     pending = getattr(self, "_vantio_pending", None)
     try:
         resp = _orig_http_getresponse(self, *args, **kwargs)
-    except Exception:
+    except Exception as exc:
         self._vantio_pending = None
+        # The record was written when the request was sent. Without this it
+        # would stay ok=True for a call the user saw fail (VAN-387).
+        if pending and isinstance(pending.get("rec"), dict):
+            try:
+                kind, phrase = classify_exception(exc)
+                rec = pending["rec"]
+                _generation += 1
+                rec["ok"] = False
+                rec["duration_ms"] = _duration_ms(pending.get("t0") or time.time())
+                rec["error_class"] = type(exc).__name__
+                rec["failure_kind"] = kind
+                rec["failure_response"] = phrase
+                if kind != "wrapped":
+                    rec["error"] = "network_error"
+                apply_customer_outcome(rec)
+            except Exception:
+                pass
         raise
     self._vantio_pending = None
     if pending and isinstance(pending.get("rec"), dict):
         status = getattr(resp, "status", None)
         rec = pending["rec"]
         _generation += 1
+        # Time to the response headers, not just to the end of the send.
+        if pending.get("t0"):
+            rec["duration_ms"] = _duration_ms(pending["t0"])
         rec["status"] = _normalize_http_status(status)
         rec["ok"] = _ok_for_http_status(status)
         rec["applicationStatus"] = _application_status(status)
@@ -2932,7 +3050,6 @@ def _counted_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [c for c in calls if c and c.get("hostname")]
 
 
-
 # Hook families this writer installs. A library that is not installed is not hooked.
 _PY_HOOKS = ("urllib", "requests", "httpx", "aiohttp", "urllib3", "pycurl", "http.client", "socket", "subprocess_cli")
 
@@ -2954,16 +3071,22 @@ _run_owner_pid: Optional[int] = None
 _run_stop: Optional[threading.Event] = None
 _run_thread: Optional[threading.Thread] = None
 _run_tmp_seq = 0
+# How many of the calls in the record this process, as owner, wrote last time.
+# It moves only after the record file was replaced.
+_run_own_count = 0
+# Calls this process, when it is not the owner, already added to the record.
+# Keyed by id(); the value keeps the call alive so an id is never reused.
+_run_sent: dict[int, Any] = {}
 
 
 def _run_after_fork_in_child() -> None:
-    """A forked child starts with new locks (VAN-492).
+    """A forked child starts with new locks and none of its parent's calls (VAN-492).
 
     A lock another thread held at fork() would stay locked in the child for
     ever: that thread does not exist there. A `with` block the forking thread
     was inside still releases the old lock object, so replacing them is safe.
     """
-    global _lock, _run_write_lock, _run_state_lock, _run_flush, _run_stop, _run_thread, _run_closed
+    global _lock, _run_write_lock, _run_state_lock, _run_flush, _run_stop, _run_thread, _run_own_count
     _lock = threading.Lock()
     _run_write_lock = threading.Lock()
     _run_state_lock = threading.Lock()
@@ -2971,10 +3094,17 @@ def _run_after_fork_in_child() -> None:
     _run_flush = None
     _run_stop = None
     _run_thread = None
+    _run_own_count = 0
+    _run_sent.clear()
     if _run_owner_pid is not None:
-        # Under the process-wide wrap the parent owns the run's record
-        # (VAN-458). The child never writes it, so it keeps no running record.
-        _run_closed = True
+        # Under the process-wide wrap the parent reports its own calls. The
+        # child reports only the calls it makes from here on.
+        _calls.clear()
+        _overflow.update(_new_overflow())
+        for session in _sessions.values():
+            session["calls"].clear()
+            session["overflow"] = _new_overflow()
+        _run_hosts_seen.clear()
 
 
 if hasattr(os, "register_at_fork"):
@@ -3089,7 +3219,7 @@ def _write_running() -> None:
             return
         now = time.monotonic()
         # The gap is checked under the same lock as the write. Two callers
-        # (a new host and a timer) cannot both pass it.
+        # (a new host and a timer) cannot both pass it (VAN-492).
         if _run_last_write != 0.0:
             wait = _RUN_MIN_GAP_S - (now - _run_last_write)
         if wait <= 0:
@@ -3111,8 +3241,11 @@ def _note_running(rec: dict[str, Any]) -> None:
     try:
         if _run_closed:
             return
+        # The first call with no known host (VAN-394) is written at once too,
+        # under the key "": it stays in `calls`, and a child process of the
+        # run can add its calls only to a record the owner has written.
         host = str(rec.get("hostname") or "")
-        if not host or host in _run_hosts_seen:
+        if host in _run_hosts_seen:
             return
         _run_hosts_seen.add(host)
         _write_running()
@@ -3120,7 +3253,212 @@ def _note_running(rec: dict[str, Any]) -> None:
         return
 
 
+_RUN_LOG_LOCK_WAIT_S = 2.0
+_RUN_LOG_LOCK_STALE_S = 10.0
+_RUN_LOG_MAX_BYTES = 512 * 1024 * 1024
+
+
+@contextmanager
+def _run_log_lock(path: str) -> Iterator[None]:
+    """Hold <path>.lock while this process reads and replaces the run log.
+
+    Only Python processes take it. The Node interceptor (interceptor.cjs,
+    writeRunLogFile) takes no lock and does not merge: it replaces the file.
+
+    After the wait it goes on without the lock: writing the run log must never
+    hold up the program's exit for long.
+    """
+    lock = path + ".lock"
+    deadline = time.monotonic() + _RUN_LOG_LOCK_WAIT_S
+    fd: Optional[int] = None
+    while True:
+        try:
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - os.stat(lock).st_mtime > _RUN_LOG_LOCK_STALE_S:
+                    os.unlink(lock)
+                    continue
+            except OSError:
+                continue
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        except OSError:
+            break
+    try:
+        yield
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            try:
+                os.unlink(lock)
+            except OSError:
+                pass
+
+
+def _read_existing_run_log(path: str, trace_id: str, run_id: Optional[str]) -> Optional[dict[str, Any]]:
+    """The run log already at path, only when it is a regular file of this run."""
+    if not run_id:
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _RUN_LOG_MAX_BYTES:
+            return None
+        chunks = []
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        data = json.loads(b"".join(chunks).decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+    if not isinstance(data, dict) or data.get("vantio_run_log") != "1":
+        return None
+    if data.get("trace_id") != trace_id or data.get("run_id") != run_id or not isinstance(data.get("calls"), list):
+        return None
+    return data
+
+
+def _known_total_bytes(counted: list[dict[str, Any]]) -> Optional[int]:
+    """Sum of call sizes, or None when any counted call has no size (VAN-589).
+
+    A reader then shows the total as unknown instead of a smaller number.
+    """
+    total = 0
+    for c in counted:
+        size = c.get("bytes")
+        if isinstance(size, bool) or not isinstance(size, (int, float)):
+            return None
+        total += size
+    return int(total)
+
+
+def _dropped_from(record: Any) -> tuple[int, int, set[str]]:
+    """Calls a truncated record counts but does not list (VAN-590).
+
+    Returns (counted calls, calls without a host, hosts). Worked out from the
+    record's own summary less its listed calls, so a merge keeps them.
+    """
+    if not isinstance(record, dict) or record.get("truncated") is not True:
+        return 0, 0, set()
+    summary = record.get("summary") if isinstance(record.get("summary"), dict) else {}
+    total, no_host = summary.get("total_calls"), summary.get("calls_without_host")
+    if not isinstance(total, int) or not isinstance(no_host, int):
+        return 0, 0, set()
+    listed = [c for c in record.get("calls") or [] if isinstance(c, dict)]
+    counted = _counted_calls(listed)
+    hosts = {str(h) for h in summary.get("hosts") or [] if isinstance(h, str) and h}
+    return max(0, total - len(counted)), max(0, no_host - (len(listed) - len(counted))), hosts
+
+
+def _mark_truncated(record: dict[str, Any], dropped_calls: int) -> None:
+    record["truncated"] = dropped_calls > 0
+    if dropped_calls > 0:
+        record["calls_limit"] = _run_max_calls
+        record["calls_dropped"] = dropped_calls
+    else:
+        record.pop("calls_limit", None)
+        record.pop("calls_dropped", None)
+
+
+def _merged_summary(
+    existing: dict[str, Any],
+    mine: dict[str, Any],
+    calls: list[Any],
+    dropped: tuple[int, int, set[str]] = (0, 0, set()),
+) -> dict[str, Any]:
+    valid = [c for c in calls if isinstance(c, dict)]
+    # The same rule as the writer of one process (VAN-394): a call with no
+    # known host stays in `calls`, and it is left out of every count below.
+    counted = _counted_calls(valid)
+    summary = dict(existing.get("summary") if isinstance(existing.get("summary"), dict) else {})
+    summary.update(mine)
+    optics_status, application_status = _rollup_status(counted)
+    summary.update({
+        "total_calls": len(counted) + dropped[0],
+        "calls_without_host": len(valid) - len(counted) + dropped[1],
+        "hosts": sorted({str(c["hostname"]) for c in counted} | dropped[2]),
+        "opticsStatus": optics_status,
+        "applicationStatus": application_status,
+        "opticsLabel": _human_status(optics_status),
+        **summarize_customer_fields(counted, application_status),
+    })
+    # Fields the Node interceptor writes, kept true for the merged calls.
+    if "total_bytes" in summary:
+        summary["total_bytes"] = _known_total_bytes(counted) if not dropped[0] else None
+    if "errors" in summary:
+        summary["errors"] = sum(1 for c in counted if c.get("error") or c.get("ok") is False)
+    if "providers" in summary:
+        summary["providers"] = sorted({str(c["provider"]) for c in counted if c.get("provider")})
+    if "by_host" in summary or "by_provider" in summary:
+        by_host: dict[str, dict[str, int]] = {}
+        by_provider: dict[str, dict[str, int]] = {}
+        for c in counted:
+            size = c["bytes"] if isinstance(c.get("bytes"), (int, float)) else 0
+            failed = bool(c.get("error") or c.get("ok") is False)
+            row = by_host.setdefault(str(c["hostname"]), {"calls": 0, "bytes": 0, "errors": 0})
+            row["calls"] += 1
+            row["bytes"] += size
+            row["errors"] += 1 if failed else 0
+            prow = by_provider.setdefault(str(c.get("provider") or "unknown"), {"calls": 0, "bytes": 0})
+            prow["calls"] += 1
+            prow["bytes"] += size
+        summary["by_host"] = by_host
+        summary["by_provider"] = by_provider
+    return summary
+
+
 RUN_RECORD_SCHEMA_VERSION = 3
+
+
+def _merge_run_log(existing: Optional[dict[str, Any]], mine: dict[str, Any]) -> dict[str, Any]:
+    """Add this process's calls to the log another process of the run wrote.
+
+    The process that started first keeps the run identity.
+    """
+    if existing is None:
+        return mine
+    first = existing if str(existing.get("started_at") or "~") <= str(mine.get("started_at") or "~") else mine
+    calls = list(existing["calls"]) + list(mine["calls"])
+    a, b = _dropped_from(existing), _dropped_from(mine)
+    dropped = (a[0] + b[0], a[1] + b[1], a[2] | b[2])
+    merged = dict(existing)
+    merged.update(mine)
+    for key in ("program", "system_hostname", "pid", "ppid", "runtime", "started_at", "node_version", "platform", "arch", "cli_version"):
+        if key in first:
+            merged[key] = first[key]
+    spans = [d for d in (existing.get("duration_ms"), mine.get("duration_ms")) if isinstance(d, int) and not isinstance(d, bool)]
+    if spans:
+        merged["duration_ms"] = max(spans)
+    merged["calls"] = calls
+    merged["summary"] = _merged_summary(existing, mine["summary"], calls, dropped)
+    _mark_truncated(merged, dropped[0] + dropped[1])
+    mediations = {m for m in str(existing.get("mediation") or "").split(",") if m} | {m for m in str(mine.get("mediation") or "").split(",") if m}
+    merged["mediation"] = ",".join(sorted(mediations))
+    # A legacy record keeps its version (VAN-593): its calls were not written
+    # to schema v3, so the merged record is read with legacy tolerance.
+    old = existing.get("schema_version")
+    if not (isinstance(old, int) and not isinstance(old, bool) and old >= RUN_RECORD_SCHEMA_VERSION):
+        if old is None:
+            merged.pop("schema_version", None)
+        else:
+            merged["schema_version"] = old
+    return merged
+
+
 _run_write_warned = False
 
 
@@ -3140,54 +3478,63 @@ def _warn_run_write_once(exc: BaseException) -> None:
         pass
 
 
-def _write_run_log(running: bool = False) -> None:
-    global _run_tmp_seq, _written_generation
-    if _run_owner_pid is not None and _run_owner_pid != os.getpid():
-        return
-    # No _lock here: uninstall() calls this while holding it.
-    generation = _generation
-    calls_now = list(_calls)
-    over_calls = int(_overflow["calls"])
-    over_no_host = int(_overflow["no_host"])
-    over_hosts: set[str] = set()
+def _overflow_snapshot(overflow: Optional[dict[str, Any]]) -> tuple[int, int, set[str]]:
+    if not overflow:
+        return 0, 0, set()
+    hosts: set[str] = set()
     for _ in range(3):
         try:
             # Another thread may add a host while this copies the set.
-            over_hosts = set(_overflow["hosts"])
+            hosts = set(overflow["hosts"])
             break
         except RuntimeError:
             continue
-    if not _trace_id:
+    return int(overflow["calls"]), int(overflow["no_host"]), hosts
+
+
+def _write_run_log(
+    trace_id: Optional[str] = None,
+    calls: Optional[list[dict[str, Any]]] = None,
+    started: Optional[float] = None,
+    running: bool = False,
+    overflow: Optional[dict[str, Any]] = None,
+) -> None:
+    global _run_tmp_seq, _run_own_count, _written_generation
+    generation = _generation
+    whole_run = calls is None
+    if whole_run:
+        overflow = _overflow
+    over_calls, over_no_host, over_hosts = _overflow_snapshot(overflow)
+    trace_id = trace_id if trace_id is not None else _trace_id
+    calls = list(calls if calls is not None else _calls)
+    started = started if started is not None else _started_ms
+    # Under the process-wide wrap one process owns the run's record (VAN-458).
+    wrap_trace = _run_owner_pid is not None and trace_id == _trace_id
+    owner = wrap_trace and _run_owner_pid == os.getpid()
+    if not trace_id:
         return
     # VAN-600: the process-wide wrap (`vantio run python`) writes a record
     # with zero calls, as Node does, so the record says which hooks were
     # attached. A short shield() block with no call still writes nothing.
-    if not calls_now and _run_owner_pid != os.getpid():
+    if not calls and not owner:
         return
     try:
-        home = os.environ.get("VANTIO_HOME") or os.path.join(os.path.expanduser("~"), ".vantio")
+        _annotate_remote_addresses(calls)
+        home = _vantio_home()
         runs = os.path.join(home, "runs")
         os.makedirs(runs, mode=0o700, exist_ok=True)
         now = datetime.now(timezone.utc)
         # Owner decision, option A (VAN-394): a call with no known host stays
         # in `calls`, but it is left out of the call count. It is shown as its
         # own count instead.
-        counted = _counted_calls(calls_now)
+        counted = _counted_calls(calls)
         hosts = sorted({c["hostname"] for c in counted} | over_hosts)
-        sizes = [c.get("bytes") for c in counted]
-        # A total only when every counted call has a size and none was dropped
-        # past the calls limit. Otherwise null, so a reader does not read a
-        # missing size as 0 bytes (VAN-589, VAN-590).
-        total_bytes = (
-            sum(sizes)
-            if over_calls == 0 and all(isinstance(n, int) and not isinstance(n, bool) for n in sizes)
-            else None
-        )
         cli_version = os.environ.get("VANTIO_CLI_VERSION", "").strip() or None
-        mediations = sorted({c.get("mediation") or "python_urllib" for c in calls_now})
+        mediations = sorted({c.get("mediation") or "python_urllib" for c in calls})
         optics_status, application_status = _rollup_status(counted)
         customer = summarize_customer_fields(counted, application_status)
-        payload = {
+        run_id = (os.environ.get("VANTIO_RUN_ID") or "")[:128] or None
+        payload: dict[str, Any] = {
             "vantio_run_log": "1",
             # Run record schema v3: vantio/schemas/run-record.v3.json (VAN-593).
             "schema_version": RUN_RECORD_SCHEMA_VERSION,
@@ -3201,18 +3548,19 @@ def _write_run_log(running: bool = False) -> None:
                 "applicationOutcomeLabel": "Observed outcome",
                 "providerResponse": "Provider response",
             },
-            "trace_id": _trace_id,
+            "trace_id": trace_id,
             # VAN-600: say what the record is. The Node writer writes the same keys.
             "origin": "real",
             "scope": {"runtimes": ["python"], "hooks": list(_PY_HOOKS), "proc_sampling": False},
             "truncated": False,
+            **({"run_id": run_id} if run_id else {}),
             "program": _program_label(),
             "system_hostname": socket.gethostname(),
             "runtime": "python",
             "mediation": ",".join(mediations),
-            "started_at": datetime.fromtimestamp(_started_ms, timezone.utc).isoformat() if _started_ms else now.isoformat(),
+            "started_at": datetime.fromtimestamp(started, timezone.utc).isoformat() if started else now.isoformat(),
             "generated_at": now.isoformat(),
-            "duration_ms": max(0, int((now.timestamp() - _started_ms) * 1000)) if _started_ms else None,
+            "duration_ms": max(0, int((now.timestamp() - started) * 1000)) if started else None,
             "cli_version": cli_version,
             **({"run_state": "running", "update_interval_ms": _run_interval_ms} if running else {}),
             # VAN-590: `calls` lists at most calls_limit calls. The summary counts all.
@@ -3221,11 +3569,11 @@ def _write_run_log(running: bool = False) -> None:
             # VAN-584 + VAN-590: first sightings that waited for a busy seen
             # lock, and live.jsonl lines not written. 0 when none.
             **_live_journal_counts(),
-            "calls": calls_now,
+            "calls": calls,
             "summary": {
                 "total_calls": len(counted) + (over_calls - over_no_host),
-                "total_bytes": total_bytes,
-                "calls_without_host": len(calls_now) - len(counted) + over_no_host,
+                "total_bytes": _known_total_bytes(counted) if over_calls == 0 else None,
+                "calls_without_host": len(calls) - len(counted) + over_no_host,
                 "hosts": hosts,
                 "opticsStatus": optics_status,
                 "applicationStatus": application_status,
@@ -3236,32 +3584,67 @@ def _write_run_log(running: bool = False) -> None:
                 "note": "Python wrap observes urllib (urlopen and custom openers), requests/httpx/aiohttp/urllib3/pycurl when installed, http.client, socket.connect / connect_ex / create_connection, and subprocess curl/wget/httpie/aria2c to in-scope LLM hosts. File-body size is counted from stat; contents are not read. Argv is not rewritten. Optics does not block, delay, or rewrite. Browsers stay outside this wrap.",
             },
         }
-        safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in _trace_id)[:80]
+        safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in trace_id)[:80]
         path = os.path.join(runs, f"{safe}.json")
-        # Temp file in the same directory, then rename: a reader sees the old
-        # record or the new one, never half of one. The temp name does not end
-        # in .json.
-        _run_tmp_seq += 1
-        tmp = f"{path}.{os.getpid()}.{_run_tmp_seq}.tmp"
-        try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh, indent=2)
-                fh.write("\n")
-            os.replace(tmp, path)
-        except Exception:
+        with _run_log_lock(path):
+            existing = _read_existing_run_log(path, trace_id, run_id)
+            if wrap_trace and not owner:
+                # Not the owner (VAN-458). It never starts or replaces the
+                # record. It may add its calls to the record of the same run
+                # (VAN-387); that keeps the owner's run_state.
+                if existing is None:
+                    return
+                # Only calls this process made and has not added yet. The
+                # owner alone sets run_state: the append never carries it.
+                sent = [c for c in calls if _run_sent.get(id(c)) is not c]
+                if not sent:
+                    return
+                mine = dict(payload, calls=sent)
+                mine.pop("run_state", None)
+                mine.pop("update_interval_ms", None)
+                merged = _merge_run_log(existing, mine)
+            elif owner:
+                # The owner writes its own calls, then the calls other
+                # processes of the run added after its last write.
+                others = existing["calls"][_run_own_count:] if existing is not None else []
+                if others:
+                    dropped = _dropped_from(payload)
+                    payload["calls"] = calls + others
+                    payload["summary"] = _merged_summary(payload, payload["summary"], payload["calls"], dropped)
+                merged = payload
+            else:
+                merged = _merge_run_log(existing, payload)
+            # Temp file in the same directory, then rename: a reader sees the
+            # old record or the new one, never half of one. The temp name does
+            # not end in .json.
+            _run_tmp_seq += 1
+            tmp = f"{path}.{os.getpid()}.{_run_tmp_seq}.tmp"
             try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-        _written_generation = generation
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(merged, fh, indent=2)
+                    fh.write("\n")
+                os.replace(tmp, path)
+            except Exception:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+            # Only now is the record on disk.
+            if owner:
+                _run_own_count = len(calls)
+            elif wrap_trace:
+                for c in sent:
+                    _run_sent[id(c)] = c
+            if whole_run:
+                _written_generation = generation
     except Exception as exc:
         # A log write never stops the agent. The first failure is named once.
         _warn_run_write_once(exc)
 
 
-def _finish_run_log() -> None:
+def _finish_run_log(session: dict[str, Any]) -> None:
     """Stop the running record, then write the final record that replaces it."""
     # Buffered live lines are written first, so the final record has the
     # final counts. Lines the journal lock still blocks after the exit budget
@@ -3275,32 +3658,52 @@ def _finish_run_log() -> None:
                     _journal_gaps.clear()
     except Exception:
         pass
-    global _run_closed, _run_owner_pid
+    global _run_closed, _run_owner_pid, _run_own_count
     _stop_running_record()
     with _run_write_lock:
         _run_closed = True
-        _write_run_log()
+        _write_run_log(session["trace_id"], session["calls"], session["started"], overflow=session.get("overflow"))
         _run_owner_pid = None
+        _run_own_count = 0
+        _run_sent.clear()
 
 
 def _reset_overflow() -> None:
-    """Called under _lock when a new run starts."""
+    """Called under _lock when the first session starts."""
     global _run_max_calls, _generation, _written_generation
     _run_max_calls = _run_record_max_calls()
-    _overflow["calls"] = 0
-    _overflow["no_host"] = 0
-    _overflow["hosts"] = set()
+    _overflow.update(_new_overflow())
     _generation = 0
     _written_generation = -1
 
 
-def install(trace_id: str) -> None:
+class _InstallToken:
+    """What install() hands back so uninstall() ends the same session."""
+
+    __slots__ = ("trace_id", "context_token")
+
+    def __init__(self, trace_id: str, context_token: Any) -> None:
+        self.trace_id = trace_id
+        self.context_token = context_token
+
+
+def install(trace_id: str) -> _InstallToken:
+    """Start observing. Returns a token for uninstall().
+
+    A call made while another session is active in this context (a nested
+    shield(), or a shield() under `vantio run python`) joins that session, as
+    before. A call with no active session, such as each task of
+    asyncio.gather(shield("a"), shield("b")), starts its own session and run log.
+    """
     global _depth, _started_ms, _trace_id
     with _lock:
         _depth += 1
         if _depth == 1:
             _calls.clear()
             _reset_overflow()
+            with _remote_addresses_lock:
+                _remote_addresses.clear()
+            _sessions.clear()
             _started_ms = time.time()
             _trace_id = trace_id
             _load_policy()
@@ -3314,15 +3717,51 @@ def install(trace_id: str) -> None:
             _install_urllib3()
             _install_pycurl()
             _install_curl_spawn()
+        parent = _active_trace.get()
+        key = parent if parent is not None and parent in _sessions else trace_id
+        session = _sessions.get(key)
+        if session is None:
+            session = {"trace_id": key, "calls": [], "started": time.time(), "refs": 0, "overflow": _new_overflow()}
+            _sessions[key] = session
+        session["refs"] += 1
+    return _InstallToken(key, _active_trace.set(key))
 
 
-def uninstall() -> None:
+def uninstall(token: Optional[_InstallToken] = None) -> None:
+    """End the session install() returned token for.
+
+    Without a token it ends the first session (the process-lifetime wrap).
+    """
     global _depth
+    finished: Optional[dict[str, Any]] = None
     with _lock:
         if _depth <= 0:
             return
+        key: Optional[str] = None
+        if isinstance(token, _InstallToken):
+            key = token.trace_id
+            try:
+                _active_trace.reset(token.context_token)
+            except (ValueError, RuntimeError):
+                pass
+        if key is None or key not in _sessions:
+            key = _trace_id if _trace_id in _sessions else next(iter(_sessions), None)
+        session = _sessions.get(key) if key is not None else None
+        if session is not None:
+            session["refs"] -= 1
+            if session["refs"] <= 0:
+                finished = _sessions.pop(key)
         _depth -= 1
-        if _depth == 0:
+        last = _depth == 0
+    if finished is not None:
+        if finished["trace_id"] == _trace_id:
+            _finish_run_log(finished)
+        else:
+            _write_run_log(finished["trace_id"], finished["calls"], finished["started"], overflow=finished.get("overflow"))
+    if last:
+        with _lock:
+            if _depth != 0:
+                return
             urllib.request.urlopen = _orig_urlopen  # type: ignore[assignment]
             _uninstall_opener()
             _uninstall_requests()
@@ -3333,5 +3772,4 @@ def uninstall() -> None:
             _uninstall_pycurl()
             _uninstall_http_client()
             _uninstall_curl_spawn()
-            _finish_run_log()
             _reset_policy()

@@ -183,6 +183,34 @@ let policy = { ...DEFAULT_POLICY };
 // Cost is unknown (VAN-583). Optics records no token counts, so it shows no
 // cost figure. A byte-based guess is not a cost.
 const _calls = [];
+// Socket addresses this process connected to for in-scope hosts, as
+// "address|port" per host. `vantio run` reads sockets from /proc and sees only
+// the IP. With these it can tell the socket of a call that is already
+// recorded here by name (VAN-407).
+const _remoteAddresses = new Map();
+const REMOTE_ADDRESSES_PER_HOST = 64;
+const REMOTE_ADDRESS_HOSTS = 256;
+
+function noteRemoteAddress(hostname, address, port) {
+  const host = String(hostname || "").toLowerCase().replace(/\.$/, "");
+  if (!host || typeof address !== "string" || !address || !Number.isInteger(port)) return;
+  let seen = _remoteAddresses.get(host);
+  if (!seen) {
+    if (_remoteAddresses.size >= REMOTE_ADDRESS_HOSTS) return;
+    seen = new Set();
+    _remoteAddresses.set(host, seen);
+  }
+  if (seen.size < REMOTE_ADDRESSES_PER_HOST) seen.add(`${address.split("%")[0]}|${port}`);
+}
+
+function remoteAddressesFor(hostname) {
+  const seen = _remoteAddresses.get(String(hostname || "").toLowerCase().replace(/\.$/, ""));
+  if (!seen || seen.size === 0) return null;
+  return [...seen].sort().map((item) => {
+    const cut = item.lastIndexOf("|");
+    return { address: item.slice(0, cut), port: Number(item.slice(cut + 1)) };
+  });
+}
 const _pushCall = _calls.push.bind(_calls);
 // VAN-590: _calls and the run record hold at most RUN_MAX_CALLS calls. A call
 // past the limit is not kept. It is counted here, with its host, provider,
@@ -791,12 +819,52 @@ globalThis.fetch = function vantioFetch(input, init) {
       mediation: "undici_dispatch",
     };
 
-    _calls.push(Object.assign({}, baseCall, { action: "OBSERVED" }));
+    const record = Object.assign({}, baseCall, { action: "OBSERVED" });
+    const startedMs = Date.now();
+    _calls.push(record);
     report({
       target_host: hostname, pid: process.pid, action_taken: "OBSERVED",
       timestamp_ns: Date.now() * 1e6, bytes_severed: 0, mediation: "undici_dispatch",
     });
-    return launchDispatch(dispatcher, orig, opts, handler, hostname);
+    return launchDispatch(dispatcher, orig, opts, observeDispatchHandler(handler, record, startedMs), hostname);
+  }
+
+  // pool.stream / pipeline / connect / raw dispatch never reach a Response,
+  // so the status comes from the handler's own callbacks (VAN-387). The
+  // handler is changed in place, the same way attachTunnelHandler does.
+  function observeDispatchHandler(handler, record, startedMs) {
+    if (!handler || typeof handler !== "object" || handler.__vantioStatusWrapped) return handler;
+    try {
+      handler.__vantioStatusWrapped = true;
+      const wrap = (name, before) => {
+        if (typeof handler[name] !== "function") return;
+        const orig = handler[name];
+        handler[name] = function vantioDispatchCallback(...args) {
+          try { before(...args); } catch { /* recording must not change the request */ }
+          return orig.apply(this, args);
+        };
+      };
+      wrap("onHeaders", (statusCode, rawHeaders) => {
+        const headers = {};
+        const ct = headerGet(rawHeaders, "content-type");
+        const cl = headerGet(rawHeaders, "content-length");
+        if (ct != null) headers["content-type"] = String(ct);
+        if (cl != null) headers["content-length"] = String(cl);
+        recordHttpResponse(record, statusCode, headers, startedMs);
+      });
+      wrap("onUpgrade", (statusCode, rawHeaders) => {
+        recordHttpResponse(record, statusCode, {}, startedMs);
+      });
+      wrap("onComplete", () => {
+        record.duration_ms = Math.max(0, Date.now() - startedMs);
+      });
+      wrap("onError", (err) => {
+        recordHttpError(record, err, startedMs);
+      });
+    } catch {
+      /* fail open: the request still goes out unchanged */
+    }
+    return handler;
   }
 
   function wrapDispatchCall(dispatcher, orig, opts, handler) {
@@ -1463,10 +1531,24 @@ globalThis.fetch = function vantioFetch(input, init) {
     return orig.apply(socket, args);
   }
 
+  // Every socket to an in-scope host notes its remote address once it
+  // connects, whichever client opened it (VAN-407).
+  function noteSocketAddress(socket, args) {
+    const dest = destFromNetArgs(args);
+    if (dest.ipc || !dest.hostname || net.isIP(dest.hostname)) return;
+    if (!inScope(dest.hostname, dest.port)) return;
+    if (!socket || typeof socket.once !== "function") return;
+    const hostname = dest.hostname;
+    socket.once("connect", () => {
+      try { noteRemoteAddress(hostname, socket.remoteAddress, socket.remotePort); } catch { /* recording only */ }
+    });
+  }
+
   function wrapConnectProto(proto) {
     if (!proto || typeof proto.connect !== "function" || proto.__vantioConnectPatched) return;
     const orig = proto.connect;
     proto.connect = function vantioSocketConnect(...args) {
+      try { noteSocketAddress(this, args); } catch { /* recording must not change the connect */ }
       try {
         return gateConnect(this, orig, args);
       } catch {
@@ -2077,7 +2159,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       mediation: meta.mediation, plane: "optics_gate",
       redactions: 0,
     });
-    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname || "host unknown"} — ${meta.label}`);
+    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus(hostname ? "SUCCESS" : "NOT_OBSERVED")} — ${hostname || "host unknown"} — ${meta.label}`);
   }
 
   function applyCliGate(tool, argv, options) {
@@ -2261,11 +2343,12 @@ function writeRunLogFile(running) {
   // Only the owner of the run writes its record, running or final.
   if (!ownsRunRecord) return;
   const generation = _runGeneration;
+  const now        = Date.now();
   // Owner decision, option A (VAN-394): a call with no known host stays in
   // `calls`, but it is left out of the call count and the byte totals. It is
-  // shown as its own count instead.
+  // shown as its own count instead. The running record and the final record
+  // follow the same rule. Calls past RUN_MAX_CALLS are counted too (VAN-590).
   const { counted, totalCalls, noHost, hosts, totalBytes } = runTotals();
-  const now        = Date.now();
   // Written at exit on every vantio run, regardless of call count, tier, or
   // SUMMARY flag. Non-fatal: a log write must never crash the agent.
   try {
@@ -2350,6 +2433,7 @@ function writeRunLogFile(running) {
         redactions:    call.redactions || 0,
         error:         maskText(call.error) || null,
         error_class:   maskText(call.error_class) || null,
+        ...(remoteAddressesFor(call.hostname) ? { remote_addresses: remoteAddressesFor(call.hostname) } : {}),
       })),
       summary: {
         total_calls:   totalCalls,
@@ -2439,6 +2523,9 @@ process.on("exit", () => {
   // this local summary. The flag does not hide it and does not invent one
   // when the run recorded nothing.
   const summaryRequested = process.env.VANTIO_SUMMARY === "1";
+  // Owner decision, option A (VAN-394): a call with no known host stays in
+  // `calls`, but it is left out of the call count and the byte totals. It is
+  // shown as its own count instead. Calls past RUN_MAX_CALLS are counted too.
   const { counted, totalCalls, noHost, hosts, totalBytes } = runTotals();
   const now        = Date.now();
 

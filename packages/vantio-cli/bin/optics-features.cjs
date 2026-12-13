@@ -8,8 +8,10 @@ const { homedir, hostname: osHostname, platform: osPlatform } = require("node:os
 const {
   appendFileSync,
   closeSync,
+  constants: fsConstants,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -20,6 +22,7 @@ const {
   statSync,
   writeFileSync,
 } = require("node:fs");
+const { constants: bufferConstants } = require("node:buffer");
 const { basename, dirname, join } = require("node:path");
 const { request: httpRequest } = require("node:http");
 const { request: httpsRequest } = require("node:https");
@@ -29,7 +32,7 @@ const { parseArgs } = require("node:util");
 
 const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, parseArgsErrorLine, withSchema } = require("./optics-cx.cjs");
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
-const { discoverUncovered } = require("./optics-proc.cjs");
+const { canonicalIp, discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
 const { maskLiveEvent, maskMcpRecord, maskRunLog, maskStoredPath, maskText } = require("./optics-mask.cjs");
 const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
@@ -413,10 +416,55 @@ function parseAllowlist(value) {
   return { allowlist };
 }
 
-function readJsonObject(path) {
+// Largest record file a reader accepts. It is the longest string Node can
+// hold, so no file that could be read before is refused now.
+const RECORD_FILE_MAX_BYTES = bufferConstants.MAX_STRING_LENGTH;
+
+function fileError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+// Read a record file without hanging or running out of memory on hostile input.
+// It opens only a regular file. With nofollow it refuses a symlink. O_NONBLOCK
+// keeps a FIFO from blocking the open; the type check then refuses it.
+// A path the operator named (explicit) may be any readable file, such as a
+// pipe, but it is still read only up to the size cap.
+function readRecordFile(path, options) {
+  const opts = options || {};
+  const maxBytes = opts.maxBytes || RECORD_FILE_MAX_BYTES;
+  if (opts.nofollow && lstatSync(path).isSymbolicLink()) {
+    throw fileError("ELOOP", "is a symbolic link");
+  }
+  const flags = fsConstants.O_RDONLY
+    | (opts.explicit ? 0 : (fsConstants.O_NONBLOCK || 0))
+    | (opts.nofollow ? (fsConstants.O_NOFOLLOW || 0) : 0);
+  const fd = openSync(path, flags);
+  try {
+    const info = fstatSync(fd);
+    if (!opts.explicit && !info.isFile()) throw fileError("EFTYPE", "is not a regular file");
+    if (info.isFile() && info.size > maxBytes) throw fileError("EFBIG", `is larger than ${maxBytes} bytes`);
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(1 << 20, maxBytes - total + 1));
+      const read = readSync(fd, chunk, 0, chunk.length, null);
+      if (read === 0) break;
+      total += read;
+      if (total > maxBytes) throw fileError("EFBIG", `is larger than ${maxBytes} bytes`);
+      chunks.push(read === chunk.length ? chunk : chunk.subarray(0, read));
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
+  } finally {
+    try { closeSync(fd); } catch { /* already closed */ }
+  }
+}
+
+function readJsonObject(path, options) {
   let text;
   try {
-    text = readFileSync(path, "utf8");
+    text = readRecordFile(path, options);
   } catch (err) {
     return { error: err, missing: err && err.code === "ENOENT" };
   }
@@ -440,7 +488,7 @@ function loadAllowlist(explicitPath) {
   const paths = allowlistCandidates(explicitPath);
   let sawMissing = true;
   for (const path of paths) {
-    const loaded = readJsonObject(path);
+    const loaded = readJsonObject(path, { explicit: Boolean(explicitPath) });
     if (loaded.missing) continue;
     sawMissing = false;
     if (loaded.error) return { error: `could not read allowlist ${path}: ${detailOf(loaded.error)}` };
@@ -506,7 +554,7 @@ function listRunLogs(roots) {
       const path = join(dir, name);
       if (seen.has(path)) continue;
       seen.add(path);
-      const loaded = readJsonObject(path);
+      const loaded = readJsonObject(path, { nofollow: true });
       if (loaded.error) return { error: `could not read ${path}: ${detailOf(loaded.error)}` };
       const log = loaded.json;
       const kind = classifyRunRecord(log);
@@ -537,7 +585,7 @@ function listMcpRecords(roots) {
     seen.add(path);
     let text;
     try {
-      text = readFileSync(path, "utf8");
+      text = readRecordFile(path, { nofollow: true });
     } catch (err) {
       if (err && err.code === "ENOENT") continue;
       return { error: `could not read ${path}: ${detailOf(err)}` };
@@ -1311,8 +1359,9 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     path: observation.path,
     bytes: observation.bytes,
     http_status: observation.http_status,
-    optics_status: "SUCCESS",
-    // VAN-394: set only on a call with no known host, as in coverage --json.
+    // VAN-394: a call with no known host is not given the observed word.
+    optics_status: observation.no_host ? "NOT_OBSERVED" : "SUCCESS",
+    // Set only on a call with no known host, as in coverage --json.
     no_host: observation.no_host ? true : undefined,
     authority,
     trace_id: observation.trace_id,
@@ -2197,13 +2246,23 @@ function recordWrappedRun(input) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   let existing = null;
   if (existsSync(path)) {
-    const loaded = readJsonObject(path);
+    const loaded = readJsonObject(path, { nofollow: true });
     if (loaded.error) throw new Error(`could not read ${path}: ${detailOf(loaded.error)}`);
     if (loaded.json && loaded.json.vantio_run_log === "1") existing = loaded.json;
   }
   const calls = existing && Array.isArray(existing.calls) ? existing.calls.map((call) => ({ ...call })) : [];
   const listedBefore = calls.length;
   const seenDest = new Set(calls.map((call) => normalizeHost(call.hostname)).filter(Boolean));
+  // Sockets that a call above already records by name. The interceptor and
+  // the Python SDK list them as remote_addresses (VAN-407).
+  const recordedSockets = new Set();
+  for (const call of calls) {
+    if (!call || !Array.isArray(call.remote_addresses)) continue;
+    for (const remote of call.remote_addresses) {
+      if (!remote || typeof remote.address !== "string" || !Number.isInteger(remote.port)) continue;
+      recordedSockets.add(`${canonicalIp(remote.address)}|${remote.port}`);
+    }
+  }
   const byPid = new Map();
   for (const proc of input.processes || []) {
     if (proc && Number.isInteger(proc.pid)) byPid.set(proc.pid, proc);
@@ -2215,6 +2274,7 @@ function recordWrappedRun(input) {
   for (const conn of ordered) {
     const destination = normalizeHost(conn.destination) || cleanToken(conn.destination, 253);
     if (!destination || seenDest.has(destination)) continue;
+    if (typeof conn.ip === "string" && recordedSockets.has(`${canonicalIp(conn.ip)}|${conn.port}`)) continue;
     seenDest.add(destination);
     calls.push({
       hostname: destination,
@@ -3547,6 +3607,7 @@ module.exports = {
   publicExportEvent,
   procGapsForCoverage,
   readLiveChunk,
+  readRecordFile,
   recordWrappedRun,
   RUN_RECORD_INTERVAL_DEFAULT_MS,
   RUN_RECORD_MAX_CALLS_DEFAULT,
