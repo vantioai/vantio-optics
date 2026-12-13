@@ -23,10 +23,13 @@ from __future__ import annotations
 
 import asyncio
 import http.client
+import io
 import json
 import os
+import re
 import shlex
 import socket
+import shutil
 import ssl
 import stat
 import subprocess
@@ -341,6 +344,7 @@ def _append(rec: dict[str, Any]) -> None:
     with _lock:
         _calls.append(rec)
     _note_live(rec)
+    _note_running(rec)
 
 
 def _clock_local(moment: datetime) -> str:
@@ -384,6 +388,42 @@ def _allowlist_suppresses(destination: str, allowlist: dict[str, Any]) -> bool:
     return False
 
 
+# The seen lock is held only while seen-destinations.json is rewritten. A lock
+# older than this was left by a process that died holding it, and is taken
+# over (VAN-386). Same rule as the Node CLI.
+_SEEN_LOCK_STALE_S = 10.0
+
+
+def _take_stale_seen_lock(lock: str) -> bool:
+    """Return True when the caller should retry mkdir at once."""
+    try:
+        mtime = os.stat(lock).st_mtime
+    except OSError:
+        return True
+    if time.time() - mtime <= _SEEN_LOCK_STALE_S:
+        return False
+    aside = f"{lock}.stale-{os.getpid()}-{time.time_ns()}"
+    try:
+        os.rename(lock, aside)
+    except OSError:
+        return True
+    try:
+        # Another process may have taken over between our stat and rename.
+        if time.time() - os.stat(aside).st_mtime <= _SEEN_LOCK_STALE_S:
+            try:
+                os.rename(aside, lock)
+            except OSError:
+                pass
+            return False
+    except OSError:
+        return True
+    try:
+        shutil.rmtree(aside, ignore_errors=True)
+    except Exception:
+        pass
+    return True
+
+
 def _note_live(rec: dict[str, Any]) -> None:
     """Record the destination while the call is happening. Does not stop the call."""
     try:
@@ -399,8 +439,11 @@ def _note_live(rec: dict[str, Any]) -> None:
                 os.mkdir(lock, 0o700)
                 break
             except FileExistsError:
+                if _take_stale_seen_lock(lock):
+                    continue
                 if time.time() - started > 2:
                     raise TimeoutError("seen destination file is busy")
+                time.sleep(0.005)
         try:
             allow_path = os.path.join(home, "allowlist.json")
             allowlist: dict[str, Any] = {}
@@ -622,7 +665,7 @@ def _rollup_status(calls: list[dict[str, Any]]) -> tuple[str, str]:
 
 
 def _record(
-    hostname: str,
+    hostname: Optional[str],
     action: str,
     mediation: str,
     **extra: Any,
@@ -684,6 +727,11 @@ def _urllib_method(url: Any, data: Any) -> str:
     """
     try:
         if hasattr(url, "get_method"):
+            # A Request subclass can override get_method(). urllib sends what
+            # that returns, so ask it. The stock Request is handled below so
+            # that data passed to urlopen() next to a Request still counts.
+            if type(url).get_method is not urllib.request.Request.get_method:
+                return str(url.get_method()).upper()
             explicit = getattr(url, "method", None)
             if explicit:
                 return str(explicit).upper()
@@ -694,7 +742,9 @@ def _urllib_method(url: Any, data: Any) -> str:
     return "POST" if data is not None else "GET"
 
 
-def _observe_urlopen(url, data=None, timeout=None, *args, **kwargs):
+def _observe_urlopen(url, data=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, *args, **kwargs):
+    # The default must be the stdlib's sentinel, not None: None means "no
+    # timeout" and would override socket.setdefaulttimeout (VAN-384).
     hostname, port, path = _host_port_from_url(url)
     try:
         raw_url = url
@@ -872,6 +922,20 @@ def _uninstall_requests() -> None:
     _orig_requests_send = None
 
 
+def _httpx_body(request: Any) -> Any:
+    """Return the request body when httpx has it in memory, else None.
+
+    `Request.content` raises `httpx.RequestNotRead` for a streaming body (a
+    generator, an async iterator, or a multipart upload with a file). The body
+    is only used for its length here, so a streaming body counts as unknown
+    length instead of failing the user's call (VAN-384).
+    """
+    try:
+        return request.content
+    except Exception:
+        return None
+
+
 def _install_httpx() -> None:
     global _orig_httpx_sync_send, _orig_httpx_async_send
     if _httpx is None:
@@ -881,7 +945,7 @@ def _install_httpx() -> None:
 
     def _observe_sync(self, request, **kwargs):  # type: ignore[no-untyped-def]
         hostname, port, path = _host_port_from_url(getattr(request, "url", ""))
-        body = getattr(request, "content", None)
+        body = _httpx_body(request)
         kind, payload, redactions, record_send = _dispatch_gate(
             hostname, port, path, body, "python_httpx"
         )
@@ -922,7 +986,7 @@ def _install_httpx() -> None:
 
     async def _observe_async(self, request, **kwargs):  # type: ignore[no-untyped-def]
         hostname, port, path = _host_port_from_url(getattr(request, "url", ""))
-        body = getattr(request, "content", None)
+        body = _httpx_body(request)
         kind, payload, redactions, record_send = _dispatch_gate(
             hostname, port, path, body, "python_httpx"
         )
@@ -1636,8 +1700,85 @@ def _bytes_from_curl_form_value(value: Any, treat_at_as_file: bool, stdin_size: 
     return len(rhs.encode("utf-8"))
 
 
-def _urls_from_list_file(path: str, stdin_size: int = 0, kwargs: Optional[dict[str, Any]] = None) -> list[str]:
-    cap = 65536
+# Limits on what is read to find a URL (VAN-394). A curl -K config is read up
+# to 1 MiB and a wget -i list up to 64 KiB (the list cap is as on main).
+_CLI_CONFIG_CAP = 1024 * 1024
+_CLI_LIST_CAP = 64 * 1024
+
+_PER_PROCESS_PATH = re.compile(
+    r"^/dev/(?:stdin|stdout|stderr|fd/\d+)$|^/proc/(?:self|thread-self)/fd/\d+$"
+)
+
+
+def _is_special_file(mode: int) -> bool:
+    return stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode)
+
+
+def _read_regular_file(path: str, cap: int, skipped: Optional[list[str]] = None) -> Optional[bytes]:
+    """Read up to cap bytes of a regular file, or return None.
+
+    The child curl or wget reads this file after we do, so only a regular file
+    is opened (VAN-394). Stat comes first: opening a FIFO, even non-blocking,
+    lets a waiting writer through and the close then breaks its pipe. The open
+    is still non-blocking and checked again with fstat, in case the path
+    changed after the stat; then it is closed without a read.
+
+    A FIFO, device or socket is added to ``skipped``. So is a regular file
+    larger than the cap: the part that was not read could hold a URL. For such
+    a file the last line that the cap cut is dropped.
+    /dev/stdin, /dev/fd/N and /proc/self/fd/N name the child's descriptors
+    once it runs; here they would name ours, so they are never opened.
+    """
+
+    def skip() -> None:
+        if skipped is not None:
+            skipped.append(path)
+        return None
+
+    if _PER_PROCESS_PATH.match(path):
+        return skip()
+    before = os.stat(path).st_mode
+    if not stat.S_ISREG(before):
+        return skip() if _is_special_file(before) else None
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+    fd = os.open(path, flags)
+    try:
+        opened = os.fstat(fd)
+        mode = opened.st_mode
+        if not stat.S_ISREG(mode):
+            return skip() if _is_special_file(mode) else None
+        # The size that stat reports is not trusted (procfs and sysfs report 0
+        # for a file that has content): read to the end, up to cap + 1 bytes.
+        chunks: list[bytes] = []
+        left = cap + 1
+        while left > 0:
+            chunk = os.read(fd, left)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) <= cap:
+            return data
+        # Over the cap: the last line that the cap cut is dropped, so no
+        # partial URL is parsed.
+        if skipped is not None:
+            skipped.append(path)
+        if data[cap : cap + 1] == b"\n":
+            return data[:cap]
+        nl = data.rfind(b"\n", 0, cap)
+        return b"" if nl < 0 else data[: nl + 1]
+    finally:
+        os.close(fd)
+
+
+def _urls_from_list_file(
+    path: str,
+    stdin_size: int = 0,
+    kwargs: Optional[dict[str, Any]] = None,
+    skipped: Optional[list[str]] = None,
+) -> list[str]:
+    cap = _CLI_LIST_CAP
     max_urls = 32
     text = ""
     kwargs = kwargs or {}
@@ -1663,12 +1804,10 @@ def _urls_from_list_file(path: str, stdin_size: int = 0, kwargs: Optional[dict[s
                 raw = os.pread(fd, min(int(stdin_size) or 0, cap), 0)
                 text = raw.decode("utf-8", "replace")
         else:
-            fd = os.open(str(path), os.O_RDONLY)
-            try:
-                raw = os.read(fd, cap)
-                text = raw.decode("utf-8", "replace")
-            finally:
-                os.close(fd)
+            raw = _read_regular_file(str(path), cap, skipped)
+            if raw is None:
+                return []
+            text = raw.decode("utf-8", "replace")
     except Exception:
         return []
     urls: list[str] = []
@@ -1695,9 +1834,13 @@ _CURL_DATA_AT_FILE = {
 }
 
 
-def _url_from_curl_config(path: str) -> Optional[str]:
+def _url_from_curl_config(path: str, skipped: Optional[list[str]] = None) -> Optional[str]:
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        raw = _read_regular_file(str(path), _CLI_CONFIG_CAP, skipped)
+        if raw is None:
+            return None
+        # Same line splitting as open(path, encoding="utf-8", errors="replace").
+        with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 s = line.strip()
                 if not s or s.startswith("#"):
@@ -1716,7 +1859,9 @@ def _url_from_curl_config(path: str) -> Optional[str]:
     return None
 
 
-def _parse_curl_argv(argv: list[str], stdin_size: int = 0) -> tuple[list[str], int]:
+def _parse_curl_argv(
+    argv: list[str], stdin_size: int = 0, skipped: Optional[list[str]] = None
+) -> tuple[list[str], int]:
     url: Optional[str] = None
     data_bytes = 0
     config_paths: list[str] = []
@@ -1796,7 +1941,7 @@ def _parse_curl_argv(argv: list[str], stdin_size: int = 0) -> tuple[list[str], i
         i += 1
     if url is None:
         for path in config_paths:
-            found = _url_from_curl_config(path)
+            found = _url_from_curl_config(path, skipped)
             if found:
                 url = found
                 break
@@ -1811,7 +1956,12 @@ def _take_input_file_arg(args: list[str], i: int, a: str) -> Optional[tuple[str,
     return None
 
 
-def _parse_wget_argv(argv: list[str], stdin_size: int = 0, kwargs: Optional[dict[str, Any]] = None) -> tuple[list[str], int]:
+def _parse_wget_argv(
+    argv: list[str],
+    stdin_size: int = 0,
+    kwargs: Optional[dict[str, Any]] = None,
+    skipped: Optional[list[str]] = None,
+) -> tuple[list[str], int]:
     url: Optional[str] = None
     data_bytes = 0
     list_paths: list[str] = []
@@ -1858,13 +2008,18 @@ def _parse_wget_argv(argv: list[str], stdin_size: int = 0, kwargs: Optional[dict
     if url:
         urls.append(url)
     for path in list_paths:
-        for found in _urls_from_list_file(path, stdin_size, kwargs):
+        for found in _urls_from_list_file(path, stdin_size, kwargs, skipped):
             if found not in urls:
                 urls.append(found)
     return urls, data_bytes
 
 
-def _parse_url_only_argv(argv: list[str], stdin_size: int = 0, kwargs: Optional[dict[str, Any]] = None) -> tuple[list[str], int]:
+def _parse_url_only_argv(
+    argv: list[str],
+    stdin_size: int = 0,
+    kwargs: Optional[dict[str, Any]] = None,
+    skipped: Optional[list[str]] = None,
+) -> tuple[list[str], int]:
     urls: list[str] = []
     list_paths: list[str] = []
     args = [str(a) for a in argv]
@@ -1882,19 +2037,24 @@ def _parse_url_only_argv(argv: list[str], stdin_size: int = 0, kwargs: Optional[
             urls.append(a)
         i += 1
     for path in list_paths:
-        for found in _urls_from_list_file(path, stdin_size, kwargs):
+        for found in _urls_from_list_file(path, stdin_size, kwargs, skipped):
             if found not in urls:
                 urls.append(found)
     return urls, 0
 
 
-def _parse_cli_argv(tool: str, argv: list[str], kwargs: Optional[dict[str, Any]] = None) -> tuple[list[str], int]:
+def _parse_cli_argv(
+    tool: str,
+    argv: list[str],
+    kwargs: Optional[dict[str, Any]] = None,
+    skipped: Optional[list[str]] = None,
+) -> tuple[list[str], int]:
     stdin_size = _stdin_byte_length(kwargs)
     if tool == "wget":
-        return _parse_wget_argv(argv, stdin_size, kwargs)
+        return _parse_wget_argv(argv, stdin_size, kwargs, skipped)
     if tool in ("httpie", "aria2c"):
-        return _parse_url_only_argv(argv, stdin_size, kwargs)
-    return _parse_curl_argv(argv, stdin_size)
+        return _parse_url_only_argv(argv, stdin_size, kwargs, skipped)
+    return _parse_curl_argv(argv, stdin_size, skipped)
 
 
 def _cli_mediation(tool: str) -> str:
@@ -1912,8 +2072,9 @@ def _apply_cli_gate(
 ) -> None:
     """Record in-scope CLI HTTP tools. Optics does not block or rewrite argv."""
     global _spent_usd
-    urls, data_bytes = _parse_cli_argv(tool, argv, kwargs)
-    if not urls:
+    skipped: list[str] = []
+    urls, data_bytes = _parse_cli_argv(tool, argv, kwargs, skipped)
+    if not urls and not skipped:
         return
     mediation = _cli_mediation(tool)
     for url in urls:
@@ -1928,6 +2089,13 @@ def _apply_cli_gate(
             bytes_observed=data_bytes,
         )
         _spent_usd += (data_bytes or 0) * _USD_PER_BYTE
+    # Main would have read a -K or -i file to find the URL, and it could not
+    # be read in full: a FIFO, device or socket that the child alone may read,
+    # or a file over the cap (VAN-394). That file could hold a watched URL, so
+    # the call is recorded with no host. It adds no spend, and the run summary
+    # leaves it out of the call count.
+    if not urls and skipped:
+        _record(None, "OBSERVED", mediation, path=None, bytes_observed=data_bytes)
 
 
 class _VantioPopen(subprocess.Popen):
@@ -2117,18 +2285,206 @@ def _program_label(argv: Optional[list[str]] = None) -> str:
     return "python"
 
 
-def _write_run_log() -> None:
-    if not _calls or not _trace_id:
+def _counted_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The one rule for what counts (owner decision, option A, VAN-394).
+
+    A call with no known host stays in `calls`, but it is left out of the
+    call count, the host list and the run status. This is the same rule as
+    countedCalls in the CLI's optics-cx.cjs.
+    """
+    return [c for c in calls if c and c.get("hostname")]
+
+
+
+_RUN_INTERVAL_DEFAULT_MS = 5000
+_RUN_INTERVAL_MIN_MS = 1000
+_RUN_INTERVAL_MAX_MS = 3600000
+_RUN_MIN_GAP_S = 0.25
+
+_run_write_lock = threading.Lock()
+_run_state_lock = threading.Lock()
+_run_closed = True
+_run_interval_ms = 0
+_run_last_write = 0.0
+_run_hosts_seen: set[str] = set()
+_run_flush: Optional[threading.Timer] = None
+# The pid that may write this run's record. None: no limit (shield() blocks).
+# Set by start_running_record() for the process-wide wrap.
+_run_owner_pid: Optional[int] = None
+_run_stop: Optional[threading.Event] = None
+_run_thread: Optional[threading.Thread] = None
+_run_tmp_seq = 0
+
+
+def _run_after_fork_in_child() -> None:
+    """A forked child starts with new locks (VAN-492).
+
+    A lock another thread held at fork() would stay locked in the child for
+    ever: that thread does not exist there. A `with` block the forking thread
+    was inside still releases the old lock object, so replacing them is safe.
+    """
+    global _lock, _run_write_lock, _run_state_lock, _run_flush, _run_stop, _run_thread, _run_closed
+    _lock = threading.Lock()
+    _run_write_lock = threading.Lock()
+    _run_state_lock = threading.Lock()
+    # The parent's timer and update thread do not exist in the child.
+    _run_flush = None
+    _run_stop = None
+    _run_thread = None
+    if _run_owner_pid is not None:
+        # Under the process-wide wrap the parent owns the run's record
+        # (VAN-458). The child never writes it, so it keeps no running record.
+        _run_closed = True
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_run_after_fork_in_child)
+
+
+def _run_record_interval_ms(value: Optional[str] = None) -> int:
+    """Milliseconds between running-record updates, from VANTIO_RUN_RECORD_INTERVAL_MS.
+
+    Default 5000. Values below 1000 become 1000. "0" or "off" turns the
+    running record off (returns 0). An unreadable value gives the default.
+    Same rule as the CLI.
+    """
+    if value is None:
+        value = os.environ.get("VANTIO_RUN_RECORD_INTERVAL_MS", "")
+    raw = str(value).strip().lower()
+    if raw == "":
+        return _RUN_INTERVAL_DEFAULT_MS
+    if raw in ("0", "off"):
+        return 0
+    # ASCII digits only: str.isdigit() alone accepts characters int() rejects.
+    if not (raw.isascii() and raw.isdigit()):
+        return _RUN_INTERVAL_DEFAULT_MS
+    try:
+        return min(_RUN_INTERVAL_MAX_MS, max(_RUN_INTERVAL_MIN_MS, int(raw)))
+    except ValueError:
+        return _RUN_INTERVAL_DEFAULT_MS
+
+
+def start_running_record() -> None:
+    """Keep ~/.vantio/runs/<trace>.json up to date while the process runs.
+
+    The record carries run_state "running". The final record written by
+    uninstall() replaces it and has no run_state. Used by the process-wide
+    wrap (`vantio run python ...`), not by short shield() blocks. Only the
+    first process of a run writes its record, running or final: a child that
+    inherits the same trace id leaves the parent's record alone.
+    """
+    global _run_closed, _run_interval_ms, _run_stop, _run_thread, _run_last_write, _run_owner_pid
+    owner = os.environ.get("VANTIO_RUN_RECORD_OWNER_PID")
+    if owner and owner != str(os.getpid()):
+        _run_owner_pid = -1
+        return
+    os.environ["VANTIO_RUN_RECORD_OWNER_PID"] = str(os.getpid())
+    _run_owner_pid = os.getpid()
+    interval = _run_record_interval_ms()
+    if interval <= 0:
+        return
+    with _run_state_lock:
+        if _run_thread is not None:
+            return
+        _run_closed = False
+        _run_interval_ms = interval
+        _run_last_write = 0.0
+        _run_hosts_seen.clear()
+        stop = threading.Event()
+        _run_stop = stop
+
+    def loop() -> None:
+        while not stop.wait(interval / 1000.0):
+            _write_running()
+
+    thread = threading.Thread(target=loop, name="vantio-run-record", daemon=True)
+    _run_thread = thread
+    thread.start()
+
+
+def _stop_running_record() -> None:
+    global _run_closed, _run_stop, _run_thread
+    with _run_state_lock:
+        stop, thread = _run_stop, _run_thread
+        _run_stop = None
+        _run_thread = None
+    if stop is not None:
+        stop.set()
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout=2.0)
+
+
+def _schedule_flush(wait: float) -> None:
+    """One held-back write. The timer is started outside the write lock."""
+    global _run_flush
+    with _run_state_lock:
+        if _run_flush is not None:
+            return
+        timer = threading.Timer(wait, _flush_running)
+        timer.daemon = True
+        _run_flush = timer
+        timer.start()
+
+
+def _write_running() -> None:
+    global _run_last_write
+    wait = 0.0
+    with _run_write_lock:
+        if _run_closed:
+            return
+        now = time.monotonic()
+        # The gap is checked under the same lock as the write. Two callers
+        # (a new host and a timer) cannot both pass it.
+        if _run_last_write != 0.0:
+            wait = _RUN_MIN_GAP_S - (now - _run_last_write)
+        if wait <= 0:
+            _run_last_write = now
+            _write_run_log(running=True)
+            return
+    _schedule_flush(wait)
+
+
+def _flush_running() -> None:
+    global _run_flush
+    with _run_state_lock:
+        _run_flush = None
+    _write_running()
+
+
+def _note_running(rec: dict[str, Any]) -> None:
+    """Write the running record now when a destination is new (at most 4 a second)."""
+    try:
+        if _run_closed:
+            return
+        host = str(rec.get("hostname") or "")
+        if not host or host in _run_hosts_seen:
+            return
+        _run_hosts_seen.add(host)
+        _write_running()
+    except Exception:
+        return
+
+
+def _write_run_log(running: bool = False) -> None:
+    global _run_tmp_seq
+    if _run_owner_pid is not None and _run_owner_pid != os.getpid():
+        return
+    calls_now = list(_calls)
+    if not calls_now or not _trace_id:
         return
     try:
         home = os.environ.get("VANTIO_HOME") or os.path.join(os.path.expanduser("~"), ".vantio")
         runs = os.path.join(home, "runs")
         os.makedirs(runs, mode=0o700, exist_ok=True)
         now = datetime.now(timezone.utc)
-        hosts = sorted({c.get("hostname") or "unknown" for c in _calls})
-        mediations = sorted({c.get("mediation") or "python_urllib" for c in _calls})
-        optics_status, application_status = _rollup_status(_calls)
-        customer = summarize_customer_fields(_calls, application_status)
+        # Owner decision, option A (VAN-394): a call with no known host stays
+        # in `calls`, but it is left out of the call count. It is shown as its
+        # own count instead.
+        counted = _counted_calls(calls_now)
+        hosts = sorted({c["hostname"] for c in counted})
+        mediations = sorted({c.get("mediation") or "python_urllib" for c in calls_now})
+        optics_status, application_status = _rollup_status(counted)
+        customer = summarize_customer_fields(counted, application_status)
         payload = {
             "vantio_run_log": "1",
             "schema_version": 2,
@@ -2149,9 +2505,11 @@ def _write_run_log() -> None:
             "mediation": ",".join(mediations),
             "started_at": datetime.fromtimestamp(_started_ms, timezone.utc).isoformat() if _started_ms else now.isoformat(),
             "generated_at": now.isoformat(),
-            "calls": list(_calls),
+            **({"run_state": "running", "update_interval_ms": _run_interval_ms} if running else {}),
+            "calls": calls_now,
             "summary": {
-                "total_calls": len(_calls),
+                "total_calls": len(counted),
+                "calls_without_host": len(calls_now) - len(counted),
                 "hosts": hosts,
                 "opticsStatus": optics_status,
                 "applicationStatus": application_status,
@@ -2164,15 +2522,35 @@ def _write_run_log() -> None:
         }
         safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in _trace_id)[:80]
         path = os.path.join(runs, f"{safe}.json")
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2)
-            fh.write("\n")
+        # Temp file in the same directory, then rename: a reader sees the old
+        # record or the new one, never half of one. The temp name does not end
+        # in .json.
+        _run_tmp_seq += 1
+        tmp = f"{path}.{os.getpid()}.{_run_tmp_seq}.tmp"
         try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, indent=2)
+                fh.write("\n")
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
     except Exception:
         return
+
+
+def _finish_run_log() -> None:
+    """Stop the running record, then write the final record that replaces it."""
+    global _run_closed, _run_owner_pid
+    _stop_running_record()
+    with _run_write_lock:
+        _run_closed = True
+        _write_run_log()
+        _run_owner_pid = None
 
 
 def install(trace_id: str) -> None:
@@ -2213,5 +2591,5 @@ def uninstall() -> None:
             _uninstall_pycurl()
             _uninstall_http_client()
             _uninstall_curl_spawn()
-            _write_run_log()
+            _finish_run_log()
             _reset_policy()

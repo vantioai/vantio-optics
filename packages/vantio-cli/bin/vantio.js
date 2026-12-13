@@ -15,6 +15,8 @@ const {
   PROVIDER_SDKS,
   humanStatus,
   displayCall,
+  hasNoHostField,
+  logCountedCalls,
   rollupCalls,
   telemetryPosture,
   withSchema,
@@ -26,9 +28,12 @@ const {
   formatLiveAlert,
   noteWrappedSocket,
   recordWrappedRun,
+  describeRunState,
+  runRecordIntervalMs,
+  runStateOf,
   watchLiveJournal,
 } = require("./optics-features.cjs");
-const { createWrapSampler } = require("./optics-proc.cjs");
+const { createWrapSampler, signalFromTerminal } = require("./optics-proc.cjs");
 
 const USAGE = `\
 Vantio Optics | Free Observability for AI Agents
@@ -368,11 +373,17 @@ function runCommand(rest) {
     ? [extraPythonPath, process.env.PYTHONPATH].filter(Boolean).join(delim)
     : "";
 
-  // One stable trace id for this `vantio run`.
-  const runTraceId = process.env.VANTIO_TRACE_ID || `0x${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  // One stable trace id for this `vantio run`. A VANTIO_TRACE_ID set by the
+  // caller is used. An id that an outer `vantio run` handed out is not: that
+  // run marks it in VANTIO_RUN_ISSUED_TRACE_ID, and a nested run then takes
+  // its own id, so each run has its own record.
+  const inheritedTraceId = process.env.VANTIO_TRACE_ID;
+  const nestedRun = Boolean(inheritedTraceId) && process.env.VANTIO_RUN_ISSUED_TRACE_ID === inheritedTraceId;
+  const runTraceId = (!nestedRun && inheritedTraceId) || `0x${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 
   const childEnv = Object.assign(Object.create(null), process.env, {
     VANTIO_TRACE_ID: runTraceId,
+    VANTIO_RUN_ISSUED_TRACE_ID: runTraceId,
     ...(values.audit     ? { VANTIO_AUDIT_MODE: "1" } : {}),
     ...(values.summary   ? { VANTIO_SUMMARY:    "1" } : {}),
     ...(values.json      ? { VANTIO_JSON:       "1" } : {}),
@@ -385,6 +396,9 @@ function runCommand(rest) {
     ...(extraNodeOptions ? { NODE_OPTIONS: mergedNodeOptions } : {}),
     ...(mergedPythonPath ? { PYTHONPATH: mergedPythonPath } : {}),
   });
+
+  // This run starts its own record, nested or not. Do not inherit the owner mark.
+  delete childEnv.VANTIO_RUN_RECORD_OWNER_PID;
 
   function writeRunJson(exitCode, signal) {
     if (!values.json) return;
@@ -401,7 +415,44 @@ function runCommand(rest) {
   process.stderr.write(`[ ∅ VANTIO ] run trace_id=${runTraceId}\n`);
 
   const startedAt = new Date().toISOString();
+  // Installed before the program starts: a signal that arrives right after
+  // the start must not find the default action (end this process at once).
+  // Pass SIGTERM, SIGINT and SIGHUP to the child, then wait for it. This
+  // process does not create a process group, so the signal goes to the child
+  // only. A second signal is passed on too while the child is alive. Once the
+  // child is gone a signal is dropped here: it is not sent to a pid that may
+  // belong to another process by then, and the handlers stay installed until
+  // the final record is written, so it cannot end this process before that.
+  // From a terminal, Ctrl+C also reaches the child directly, so the child can
+  // see that signal twice.
+  const forwardedSignals = ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"];
+  const forwarders = new Map();
+  for (const name of forwardedSignals) {
+    const handler = () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      try { child.kill(name); } catch { /* the child is already gone */ }
+    };
+    forwarders.set(name, handler);
+    process.on(name, handler);
+  }
+  function stopForwarding() {
+    for (const [name, handler] of forwarders) process.removeListener(name, handler);
+  }
+
   const child = spawn(program, programArgs, { stdio: "inherit", env: childEnv, shell: false });
+
+  // A program that is not Node or Python has no in-process hook. Here the run
+  // record is kept up to date from the process table while the program runs.
+  // Node and Python programs keep their own running record (see interceptor.cjs
+  // and _http_observe.py), so this process leaves that file alone until exit.
+  const keepRunning = !nodeRuntime && !pythonRuntime;
+  const intervalMs = runRecordIntervalMs();
+  const RUNNING_MIN_GAP_MS = 250;
+  let lastRunningWrite = 0;
+  let runningTimer = null;
+  let runningFlush = null;
+  let finished = false;
+
   const sampler = child.pid && process.platform === "linux"
     ? createWrapSampler({
       procRoot: "/proc",
@@ -418,22 +469,60 @@ function runCommand(rest) {
           const detail = err && err.message ? String(err.message).split("\n")[0] : "failed";
           process.stderr.write(`vantio run: could not record the live destination: ${detail}\n`);
         }
+        // A new destination updates the running record now, at most 4 times a second.
+        if (keepRunning && intervalMs > 0 && !finished) {
+          const wait = RUNNING_MIN_GAP_MS - (Date.now() - lastRunningWrite);
+          if (wait <= 0) {
+            saveRunningRun();
+          } else if (!runningFlush) {
+            runningFlush = setTimeout(() => { runningFlush = null; saveRunningRun(); }, wait);
+            if (runningFlush.unref) runningFlush.unref();
+          }
+        }
       },
     })
     : null;
 
-  function saveWrappedRun() {
+  function wrappedRunInput(sampled) {
+    return {
+      traceId: runTraceId,
+      program: basename(program),
+      pid: child.pid || null,
+      ppid: process.pid,
+      startedAt,
+      processes: sampled.processes,
+      connections: sampled.connections,
+    };
+  }
+
+  function saveRunningRun() {
+    if (finished || !sampler) return;
+    lastRunningWrite = Date.now();
+    try {
+      recordWrappedRun(Object.assign(wrappedRunInput(sampler.snapshot()), {
+        running: true,
+        updateIntervalMs: intervalMs,
+      }));
+    } catch (err) {
+      const detail = err && err.message ? String(err.message).split("\n")[0] : "failed";
+      process.stderr.write(`vantio run: could not update the running record: ${detail}\n`);
+    }
+  }
+
+  if (keepRunning && sampler && intervalMs > 0) {
+    runningTimer = setInterval(saveRunningRun, intervalMs);
+    if (runningTimer.unref) runningTimer.unref();
+  }
+
+  function saveWrappedRun(exitCode, signal) {
+    finished = true;
+    if (runningTimer) clearInterval(runningTimer);
+    runningTimer = null;
+    if (runningFlush) clearTimeout(runningFlush);
+    runningFlush = null;
     const sampled = sampler ? sampler.stop() : { processes: [], connections: [] };
     try {
-      recordWrappedRun({
-        traceId: runTraceId,
-        program: basename(program),
-        pid: child.pid || null,
-        ppid: process.pid,
-        startedAt,
-        processes: sampled.processes,
-        connections: sampled.connections,
-      });
+      recordWrappedRun(Object.assign(wrappedRunInput(sampled), { exitCode, signal }));
     } catch (err) {
       const detail = err && err.message ? String(err.message).split("\n")[0] : "failed";
       process.stderr.write(`vantio run: could not write the run record: ${detail}\n`);
@@ -442,15 +531,18 @@ function runCommand(rest) {
 
   child.on("error", (err) => {
     process.stderr.write(`vantio: failed to start '${program}': ${err.message}\n`);
-    saveWrappedRun();
+    saveWrappedRun(1, null);
     writeRunJson(1, null);
     process.exit(1);
   });
 
   child.on("exit", (code, signal) => {
-    saveWrappedRun();
+    saveWrappedRun(signal === null ? (code ?? 1) : null, signal);
     if (signal !== null) {
       writeRunJson(null, signal);
+      // The record is written. With the default disposition back, this ends
+      // us with the same signal. The shell reports 128 plus the signal number.
+      stopForwarding();
       process.kill(process.pid, signal);
       return;
     }
@@ -483,6 +575,12 @@ function col(str, width) {
 // ── prove helpers ─────────────────────────────────────────────────────────────────────────────
 function runsDir() { return join(configDir(), "runs"); }
 
+// "finished", "running" or "unfinished". A record marked running whose update
+// is older than 3 intervals (at least 15 s) is "unfinished": the program may
+// have crashed or been killed, and the record is its last update.
+function runStateName(log) { return runStateOf(log, Date.now()).state; }
+function runStateNote(log) { return describeRunState(runStateOf(log, Date.now())); }
+
 function parseSincePeriod(since) {
   if (since === "7d")  return 7  * 24 * 60 * 60 * 1000;
   if (since === "30d") return 30 * 24 * 60 * 60 * 1000;
@@ -504,14 +602,25 @@ function formatBytes(n) {
   return (n / (1024 * 1024)).toFixed(2) + " MB";
 }
 
+// Owner decision, option A (VAN-394): a call with no known host is listed,
+// but it is left out of the call count, the byte totals and the run status.
+// The rule itself is countedCalls in optics-cx.cjs.
+function noHostNote(noHost) {
+  return `Calls with no known host: ${noHost} (listed above, not counted in the summary)`;
+}
+
+// A log from before option A is read as main read it: every call counts, so
+// there is no no-host line (see logCountedCalls in optics-cx.cjs).
 function generateHtmlReport(log) {
   const calls      = Array.isArray(log.calls) ? log.calls : [];
+  const counted    = logCountedCalls(log);
+  const noHost     = calls.length - counted.length;
   const summary    = log.summary || {};
-  const totalCalls = summary.total_calls ?? calls.length;
-  const totalBytes = summary.total_bytes ?? calls.reduce((a, c) => a + (c.bytes || 0), 0);
+  const totalCalls = summary.total_calls ?? counted.length;
+  const totalBytes = summary.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0);
   const hosts      = Array.isArray(summary.hosts) ? summary.hosts
-                     : [...new Set(calls.map((c) => c.hostname || "?"))];
-  const rollup     = rollupCalls(calls);
+                     : [...new Set(counted.map((c) => c.hostname))];
+  const rollup     = rollupCalls(counted);
   const traceId    = escHtml(log.trace_id    || "—");
   const pid        = escHtml(log.pid         || "—");
   const startedAt  = escHtml(log.started_at  || "—");
@@ -583,6 +692,7 @@ function generateHtmlReport(log) {
       <dt>Trace ID</dt>     <dd>${traceId}</dd>
       <dt>Run started</dt>  <dd>${startedAt}</dd>
       <dt>Generated</dt>    <dd>${genAt}</dd>
+      ${runStateNote(log) ? `<dt>Run state</dt>    <dd>${escHtml(runStateNote(log))}</dd>` : ""}
       <dt>Duration</dt>     <dd>${durationMs}</dd>
       <dt>Process ID</dt>   <dd>${pid}</dd>
       <dt>CLI version</dt>  <dd>@vantio/cli v${cliVer}</dd>
@@ -597,7 +707,7 @@ function generateHtmlReport(log) {
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.applicationStatus))}</div><div class="metric-label">Application outcome</div></div>
     </div>
 
-    <h2>Call log (${totalCalls.toLocaleString()} call${totalCalls === 1 ? "" : "s"})</h2>
+    <h2>Call log (${calls.length.toLocaleString()} call${calls.length === 1 ? "" : "s"})</h2>
     ${calls.length === 0
       ? "<p style=\"color:#888;font-size:.875rem\">No calls recorded in this run log.</p>"
       : `<table>
@@ -609,6 +719,7 @@ function generateHtmlReport(log) {
 ${rows}
       </tbody>
     </table>`}
+    ${noHost > 0 ? `<p style="color:#555;font-size:.875rem">${escHtml(noHostNote(noHost))}</p>` : ""}
 
     <div class="footer">
       <span>Generated by <a href="https://vantio.ai">Vantio AI</a> · <a href="https://vantio.ai/privacy">Privacy policy</a></span>
@@ -621,7 +732,8 @@ ${rows}
 
 function proofJson(log) {
   const calls = Array.isArray(log.calls) ? log.calls : [];
-  const rollup = rollupCalls(calls);
+  const counted = logCountedCalls(log);
+  const rollup = rollupCalls(counted);
   return withSchema({
     command: "prove",
     trace_id: log.trace_id || null,
@@ -629,12 +741,15 @@ function proofJson(log) {
     started_at: log.started_at || null,
     generated_at: log.generated_at || null,
     duration_ms: log.duration_ms ?? null,
+    run_state: runStateName(log),
     cli_version: log.cli_version || null,
     opticsStatus: rollup.opticsStatus,
     applicationStatus: rollup.applicationStatus,
     summary: {
-      total_calls: log.summary?.total_calls ?? calls.length,
-      total_bytes: log.summary?.total_bytes ?? calls.reduce((a, c) => a + (c.bytes || 0), 0),
+      total_calls: log.summary?.total_calls ?? counted.length,
+      total_bytes: log.summary?.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0),
+      // Left out for a log written before option A.
+      ...(hasNoHostField(log) ? { calls_without_host: calls.length - counted.length } : {}),
       opticsStatus: rollup.opticsStatus,
       applicationStatus: rollup.applicationStatus,
     },
@@ -659,12 +774,14 @@ function publicCall(call) {
 
 function generateMarkdownReport(log) {
   const calls      = Array.isArray(log.calls) ? log.calls : [];
+  const counted    = logCountedCalls(log);
+  const noHost     = calls.length - counted.length;
   const summary    = log.summary || {};
-  const totalCalls = summary.total_calls ?? calls.length;
-  const totalBytes = summary.total_bytes ?? calls.reduce((a, c) => a + (c.bytes || 0), 0);
+  const totalCalls = summary.total_calls ?? counted.length;
+  const totalBytes = summary.total_bytes ?? counted.reduce((a, c) => a + (c.bytes || 0), 0);
   const hosts      = Array.isArray(summary.hosts) ? summary.hosts
-                     : [...new Set(calls.map((c) => c.hostname || "?"))];
-  const rollup     = rollupCalls(calls);
+                     : [...new Set(counted.map((c) => c.hostname))];
+  const rollup     = rollupCalls(counted);
 
   const rows = calls.map((c, i) => {
     const view = displayCall(c);
@@ -689,7 +806,7 @@ CLI v${log.cli_version || "—"}.
 | Trace ID | \`${log.trace_id || "—"}\` |
 | Run started | \`${log.started_at || "—"}\` |
 | Generated | \`${log.generated_at || new Date().toISOString()}\` |
-| Duration | \`${log.duration_ms != null ? `${Number(log.duration_ms).toLocaleString()} ms` : "—"}\` |
+${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration | \`${log.duration_ms != null ? `${Number(log.duration_ms).toLocaleString()} ms` : "—"}\` |
 | Process ID | \`${log.pid || "—"}\` |
 | CLI version | \`@vantio/cli v${log.cli_version || "—"}\` |
 
@@ -709,12 +826,12 @@ Hosts: ${hosts.map((h) => `\`${h}\``).join(", ") || "—"}
 
 ---
 
-## Call log (${totalCalls} call${totalCalls === 1 ? "" : "s"})
+## Call log (${calls.length} call${calls.length === 1 ? "" : "s"})
 
 | # | Host | Optics status | Application outcome | HTTP | Bytes | Timestamp |
 |---|------|---------------|---------------------|------|-------|-----------|
 ${rows || "| — | — | — | — | — | — | — |"}
-
+${noHost > 0 ? `\n${noHostNote(noHost)}\n` : ""}
 ---
 
 *Generated by [Vantio AI](https://vantio.ai) · @vantio/cli v${log.cli_version || "—"}*
@@ -759,13 +876,13 @@ function listRuns(dir) {
   const div = "-".repeat(hdr.length);
   process.stdout.write(`${div}\n${hdr}\n${div}\n`);
   for (const { log } of entries) {
-    const calls = log.summary?.total_calls ?? (Array.isArray(log.calls) ? log.calls.length : "—");
+    const calls = log.summary?.total_calls ?? (Array.isArray(log.calls) ? logCountedCalls(log).length : "—");
     const bytes = log.summary?.total_bytes;
     const date  = log.generated_at
       ? new Date(log.generated_at).toISOString().replace("T", " ").slice(0, 19) + " UTC"
       : "—";
     process.stdout.write(
-      col(log.trace_id || "—", W.trace) + "  " +
+      col((log.trace_id || "—") + (runStateName(log) === "finished" ? "" : ` [${runStateName(log)}]`), W.trace) + "  " +
       col(calls, W.calls) + "  " +
       col(bytes != null && bytes > 0 ? bytes.toLocaleString() : "—", W.bytes) + "  " +
       col(date, W.date) + "\n"
@@ -786,6 +903,8 @@ function findRunByPrefix(dir, prefix, cmd = "prove") {
     return { path: null, empty: true };
   }
   const norm = prefix.replace(/[^a-zA-Z0-9_-]/g, "_");
+  // A full trace id wins, even when it is also the start of a longer id.
+  if (files.includes(`${norm}.json`)) return { path: join(dir, `${norm}.json`), empty: false };
   const matches = files.filter((f) => f.includes(norm));
   if (matches.length === 0) return { path: null, empty: true };
   if (matches.length > 1) {
@@ -829,6 +948,9 @@ function findMostRecentRun(dir) {
       let t = 0;
       try {
         const log = JSON.parse(readFileSync(p, "utf8"));
+        // A JSON file that is not a run log is never the latest run (VAN-415).
+        // prove --list, search, discover and coverage skip it too.
+        if (log?.vantio_run_log !== "1") continue;
         if (log?.generated_at) t = new Date(log.generated_at).getTime();
         else if (log?.started_at) t = new Date(log.started_at).getTime();
       } catch { /* fall through to mtime */ }
@@ -895,6 +1017,12 @@ async function proveCommand(args) {
     process.stderr.write(`vantio prove: could not read log: not a JSON object\n`);
     process.exit(1);
   }
+  // A file picked from the runs folder must be a run log, as for tail,
+  // search and diff (VAN-415). An explicit --from file is read as before.
+  if (!values.from && log.vantio_run_log !== "1") {
+    process.stderr.write(`vantio prove: not a Vantio run log: ${logPath}\n`);
+    process.exit(1);
+  }
 
   const formatGiven = args.some((a) => a === "--format" || a.startsWith("--format="));
   if (values.json && formatGiven) {
@@ -945,6 +1073,11 @@ function discoverLocalCommand(since, hostFilter, asJson) {
 
   const hostMap = new Map();
   let scannedRuns = 0;
+  // VAN-394: a call with no known host is left out of the host rows and the
+  // totals. It is counted on its own line.
+  let noHostCalls = 0;
+  let runningRuns = 0;
+  let unfinishedRuns = 0;
   const hostNeedle = hostFilter ? String(hostFilter).toLowerCase() : "";
   for (const f of files) {
     const filePath = join(runsDir(), f);
@@ -956,8 +1089,18 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       const log = loaded.json;
       if (log?.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
       scannedRuns++;
+      const state = runStateName(log);
+      if (state === "running") runningRuns++;
+      else if (state === "unfinished") unfinishedRuns++;
       const ts = log.generated_at ? new Date(log.generated_at).getTime() : 0;
+      // A log from before option A is read as main read it: a call with no
+      // host is a row named `unknown`, and there is no no-host count.
+      const optionA = hasNoHostField(log);
       for (const call of log.calls) {
+        if (!call.hostname && optionA) {
+          if (!hostNeedle) noHostCalls++;
+          continue;
+        }
         const h = call.hostname || "unknown";
         if (hostNeedle && !h.toLowerCase().includes(hostNeedle)) continue;
         const rec = hostMap.get(h) || { host: h, total: 0, bytes: 0, last_seen: null };
@@ -975,8 +1118,12 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       command: "discover",
       since,
       scanned_runs: scannedRuns,
+      running_runs: runningRuns,
+      unfinished_runs: unfinishedRuns,
       opticsStatus: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
       applicationStatus: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
+      // With --host the list is one host's rows, so this count is left out.
+      ...(hostNeedle ? {} : { calls_without_host: noHostCalls }),
       hosts: hosts.map((h) => ({
         host: h.host,
         total: h.total,
@@ -989,6 +1136,10 @@ function discoverLocalCommand(since, hostFilter, asJson) {
 
   process.stdout.write(`\nVantio Optics — local run history (last ${since})\n`);
   process.stdout.write(`  Scanned ${scannedRuns} run log(s) from ~/.vantio/runs\n`);
+  if (runningRuns) process.stdout.write(`  ${runningRuns} run(s) still running. Their calls so far are included.\n`);
+  if (unfinishedRuns) {
+    process.stdout.write(`  ${unfinishedRuns} run(s) unfinished: no update for a while, so the program may have crashed or been killed. Their last update is included.\n`);
+  }
 
   if (hosts.length === 0) {
     if (scannedRuns === 0) {
@@ -999,6 +1150,7 @@ function discoverLocalCommand(since, hostFilter, asJson) {
       process.stdout.write(`\nNo LLM calls recorded in the last ${since} (${scannedRuns} run log(s) scanned, zero calls).\n`);
       process.stdout.write(`  Check that your agent is actually making LLM API calls.\n`);
     }
+    if (noHostCalls > 0) process.stdout.write(`Calls with no known host: ${noHostCalls} (not counted above)\n`);
     process.stdout.write("Next: vantio run node agent.js\n");
     return;
   }
@@ -1021,6 +1173,7 @@ function discoverLocalCommand(since, hostFilter, asJson) {
   process.stdout.write(`${div}\n`);
   const totalCalls = hosts.reduce((a, h) => a + h.total, 0);
   process.stdout.write(`${hosts.length} host(s)  |  ${totalCalls} total call(s) observed locally\n`);
+  if (noHostCalls > 0) process.stdout.write(`Calls with no known host: ${noHostCalls} (not counted above)\n`);
   process.stdout.write("Next: vantio search <query>\n\n");
 }
 
@@ -1199,9 +1352,13 @@ async function searchCommand(args) {
   const providerF = (values.provider || "").toLowerCase();
   const actionF = (values.action || "").toLowerCase();
   const hits = [];
+  // The hits that count (VAN-394). A call with no known host is listed, but
+  // it does not count, except in a log from before option A.
+  const countedHits = [];
 
   for (const { log } of entries) {
     const calls = Array.isArray(log.calls) ? log.calls : [];
+    const optionA = hasNoHostField(log);
     for (let i = 0; i < calls.length; i++) {
       const call = calls[i];
       if (hostF && !(call.hostname || "").toLowerCase().includes(hostF)) continue;
@@ -1212,6 +1369,7 @@ async function searchCommand(args) {
         trace_id: log.trace_id || null,
         index: i + 1,
       }, publicCall(call)));
+      if (call.hostname || !optionA) countedHits.push(hits[hits.length - 1]);
     }
   }
 
@@ -1220,8 +1378,10 @@ async function searchCommand(args) {
       command: "search",
       query: query || null,
       matches: hits.length,
-      opticsStatus: hits.length ? "SUCCESS" : "NOT_OBSERVED",
-      applicationStatus: rollupCalls(hits.map((hit) => ({ status: hit.httpStatus }))).applicationStatus,
+      // A hit with no known host is listed, but it is not counted for the
+      // status (VAN-394), as in prove and discover.
+      opticsStatus: countedHits.length ? "SUCCESS" : "NOT_OBSERVED",
+      applicationStatus: rollupCalls(countedHits.map((hit) => ({ status: hit.httpStatus }))).applicationStatus,
       calls: hits,
     }), null, 2) + "\n");
     return;
@@ -1246,22 +1406,30 @@ function readCallsFromLog(log) {
 
 function printTailCalls(log, lines, asJson, showAll) {
   const calls = readCallsFromLog(log);
+  const counted = logCountedCalls(log);
+  const noHost = calls.length - counted.length;
   const slice = showAll ? calls : (lines === 0 ? [] : calls.slice(-lines));
   if (asJson) {
     const shown = slice.map((call) => publicCall(call));
     process.stdout.write(JSON.stringify(withSchema({
       command: "tail",
       trace_id: log.trace_id || null,
-      total_calls: calls.length,
+      // Same counting rule as prove and discover (VAN-394): a call with no
+      // known host is listed in `calls`, but it is not counted here.
+      total_calls: counted.length,
+      ...(hasNoHostField(log) ? { calls_without_host: noHost } : {}),
       shown: shown.length,
-      opticsStatus: rollupCalls(slice).opticsStatus,
-      applicationStatus: rollupCalls(slice).applicationStatus,
+      // From the whole run's counted calls, not from the rows shown, so that
+      // `-n 1` says what prove, search and the run summary say.
+      opticsStatus: rollupCalls(counted).opticsStatus,
+      applicationStatus: rollupCalls(counted).applicationStatus,
       calls: shown,
     }), null, 2) + "\n");
     return shown.length;
   }
   process.stdout.write(
-    `\nTail — trace ${log.trace_id || "—"} · showing ${slice.length} of ${calls.length} call(s)\n\n`
+    `\nTail — trace ${log.trace_id || "—"} · showing ${slice.length} of ${calls.length} call(s)` +
+    (noHost > 0 ? ` (${counted.length} counted, ${noHost} with no known host)` : "") + "\n\n"
   );
   if (slice.length === 0) {
     if (calls.length === 0) process.stdout.write("No calls recorded in this run log.\n");
@@ -1387,7 +1555,10 @@ function hostRollup(log) {
     return out;
   }
   const out = {};
-  for (const call of readCallsFromLog(log)) {
+  // No by_host (a Python run log): count from the calls. A call with no known
+  // host is left out, as in the run summary (VAN-394). A log from before
+  // option A is read as main read it: such a call is a host named `unknown`.
+  for (const call of logCountedCalls(log)) {
     const h = call.hostname || "unknown";
     out[h] = out[h] || { calls: 0, bytes: 0 };
     out[h].calls += 1;
@@ -1397,7 +1568,7 @@ function hostRollup(log) {
 }
 
 function runTotals(log) {
-  const calls = readCallsFromLog(log);
+  const calls = logCountedCalls(log);
   return {
     trace_id: log.trace_id || null,
     started_at: log.started_at || null,
@@ -1405,6 +1576,7 @@ function runTotals(log) {
     total_calls: log.summary?.total_calls ?? calls.length,
     total_bytes: log.summary?.total_bytes ?? calls.reduce((a, c) => a + (c.bytes || 0), 0),
     hosts: hostRollup(log),
+    run_state: runStateName(log),
   };
 }
 
@@ -1455,8 +1627,8 @@ async function diffCommand(args) {
     .filter((row) => row.delta_calls !== 0 || row.delta_bytes !== 0);
 
   const result = {
-    a: { trace_id: a.trace_id, total_calls: a.total_calls, total_bytes: a.total_bytes, started_at: a.started_at },
-    b: { trace_id: b.trace_id, total_calls: b.total_calls, total_bytes: b.total_bytes, started_at: b.started_at },
+    a: { trace_id: a.trace_id, total_calls: a.total_calls, total_bytes: a.total_bytes, started_at: a.started_at, run_state: a.run_state },
+    b: { trace_id: b.trace_id, total_calls: b.total_calls, total_bytes: b.total_bytes, started_at: b.started_at, run_state: b.run_state },
     delta_calls: b.total_calls - a.total_calls,
     delta_bytes: b.total_bytes - a.total_bytes,
     hosts_added: added,
@@ -1472,6 +1644,11 @@ async function diffCommand(args) {
   process.stdout.write("\nRun diff (Optics · observe only)\n\n");
   process.stdout.write(`  A  ${a.trace_id || "—"}  ·  ${a.total_calls} call(s)  ·  ${(a.total_bytes || 0).toLocaleString()} bytes\n`);
   process.stdout.write(`  B  ${b.trace_id || "—"}  ·  ${b.total_calls} call(s)  ·  ${(b.total_bytes || 0).toLocaleString()} bytes\n`);
+  for (const [label, side] of [["A", a], ["B", b]]) {
+    if (side.run_state !== "finished") {
+      process.stdout.write(`  Note: run ${label} is ${side.run_state === "running" ? "still running" : "unfinished (no recent update)"}. Its totals are the last update.\n`);
+    }
+  }
   process.stdout.write(`  Δ  calls ${result.delta_calls >= 0 ? "+" : ""}${result.delta_calls}  ·  bytes ${result.delta_bytes >= 0 ? "+" : ""}${result.delta_bytes.toLocaleString()}\n\n`);
 
   if (added.length) {
