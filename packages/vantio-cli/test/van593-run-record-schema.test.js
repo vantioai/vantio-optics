@@ -234,7 +234,7 @@ describe("VAN-611 schema v3 minor 1 lists every key the writers write", () => {
   const MINOR_1 = ["origin", "scope", "truncated", "calls_limit", "calls_dropped", "calls_deferred", "journal_lines_dropped"];
 
   test("the schema names the minor 1 keys and says minor 1", () => {
-    assert.equal(schema["x-vantio-schema-minor"], 1);
+    assert.ok(schema["x-vantio-schema-minor"] >= 1, "minor 1 or later");
     for (const key of MINOR_1) assert.ok(key in schema.properties, key);
     for (const key of MINOR_1) assert.ok(!schema.required.includes(key), `${key} stays optional`);
   });
@@ -428,5 +428,21 @@ describe("VAN-593 readers", () => {
       }
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+// VAN-594: the W3C ids the writers add for OTLP export are minor 2.
+describe("VAN-594 schema v3 minor 2 names the W3C ids", () => {
+  const schema = rr.RUN_RECORD_SCHEMA;
+  test("otel, calls[].span_id and calls[].otel_parent are optional minor 2 fields", () => {
+    assert.equal(schema["x-vantio-schema-minor"], 2);
+    assert.ok("otel" in schema.properties);
+    assert.ok(!schema.required.includes("otel"));
+    for (const key of ["span_id", "otel_parent"]) {
+      assert.ok(key in schema.$defs.call.properties, key);
+      assert.ok(!schema.$defs.call.required.includes(key), key);
+    }
+    // A 3.1 record without them still matches.
+    assert.equal(rr.validateRunRecord(v3Record("0xminor1")), null);
   });
 });

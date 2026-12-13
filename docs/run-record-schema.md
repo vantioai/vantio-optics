@@ -70,7 +70,7 @@ Optional call fields with a type: `method`, `path`, `scheme`, `request_bytes`, `
 
 ## Minor 1: what the record is (VAN-590, VAN-584, VAN-600)
 
-`x-vantio-schema-minor` is 1. These fields are optional in the schema, so a 3.0 record still matches. The Node and Python writers, `vantio demo` and `vantio run` write them.
+Minor 1 added these fields. They are optional in the schema, so a 3.0 record still matches. The Node and Python writers, `vantio demo` and `vantio run` write them.
 
 | Field | Meaning |
 | --- | --- |
@@ -80,6 +80,18 @@ Optional call fields with a type: `method`, `path`, `scheme`, `request_bytes`, `
 | `calls_limit`, `calls_dropped` | With `truncated: true`: the most calls listed, and the calls counted but not listed. |
 | `calls_deferred` | First sightings that waited for a busy seen lock. 0 when none. |
 | `journal_lines_dropped` | `live.jsonl` lines not written (full queue, lock busy at exit, write error). 0 when none. |
+
+## Minor 2: W3C ids for OTLP export (VAN-594)
+
+`x-vantio-schema-minor` is 2. These fields are optional, so a 3.0 or 3.1 record still matches. The Node and Python writers and `vantio run` (for calls seen only from `/proc`) write them.
+
+| Field | Meaning |
+| --- | --- |
+| `otel` | `trace_id`, `span_id`, `parent_span_id`: the run's W3C trace and root span. A valid `TRACEPARENT` in the run's environment gives the trace id and the parent span id; an invalid one is ignored and the trace id is random. |
+| call `span_id` | The call's W3C span id, a child of the run's root span. |
+| call `otel_parent` | Node only: `trace_id` and `span_id` of a valid `traceparent` header on the call. Only the ids are kept. |
+
+A record without `otel` is exported with ids derived from `trace_id`, as before.
 
 ## Fields only one runtime writes
 

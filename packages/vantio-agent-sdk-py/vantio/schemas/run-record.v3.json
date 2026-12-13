@@ -3,7 +3,7 @@
   "$id": "https://vantio.ai/schemas/optics/run-record.v3.json",
   "title": "Vantio Optics run record",
   "description": "One file per trace id in ~/.vantio/runs/<trace>.json. Metadata only: never prompts, completions, bodies or header values. schema_version is the major version. A minor version adds optional fields only and keeps schema_version. Removing, renaming or retyping a field is a new major version. Unknown fields are allowed at every level, so a reader of 3.N accepts a record from 3.M.",
-  "x-vantio-schema-minor": 1,
+  "x-vantio-schema-minor": 2,
   "type": "object",
   "required": [
     "vantio_run_log",
@@ -88,7 +88,17 @@
     "calls_limit": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-590). Present with truncated: true: the most calls `calls` lists." },
     "calls_dropped": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-590). Present with truncated: true: calls counted in the summary but not listed." },
     "calls_deferred": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-584, VAN-590). First sightings that waited for a busy seen lock. 0 when none." },
-    "journal_lines_dropped": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-584, VAN-590). live.jsonl lines not written (full queue, lock busy at exit, write error). 0 when none." }
+    "journal_lines_dropped": { "type": "integer", "minimum": 0, "description": "Minor 1 (VAN-584, VAN-590). live.jsonl lines not written (full queue, lock busy at exit, write error). 0 when none." },
+    "otel": {
+      "type": "object",
+      "description": "Minor 2 (VAN-594). W3C ids of the run for OTLP export: the run's trace and root span. A valid TRACEPARENT in the run's environment gives trace_id and parent_span_id; otherwise trace_id is random and parent_span_id is null. A record without otel gets ids derived from trace_id on export.",
+      "additionalProperties": true,
+      "properties": {
+        "trace_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "span_id": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "parent_span_id": { "type": ["string", "null"], "pattern": "^[0-9a-f]{16}$" }
+      }
+    }
   },
   "$defs": {
     "call": {
@@ -132,7 +142,17 @@
         "failure_kind": { "description": "Python runtime only. Display text; readers do not depend on it." },
         "failure_response": { "description": "Python runtime only. Display text; readers do not depend on it." },
         "bytes_observed": { "description": "Python runtime only: size seen on a call with no known host." },
-        "remote_addresses": { "type": "array", "description": "Python runtime, when present: addresses the host name resolved to." }
+        "remote_addresses": { "type": "array", "description": "Python runtime, when present: addresses the host name resolved to." },
+        "span_id": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "Minor 2 (VAN-594). W3C span id of the call, a child of the run's root span (otel.span_id)." },
+        "otel_parent": {
+          "type": "object",
+          "description": "Minor 2 (VAN-594). Node runtime only: the trace and span id of a valid traceparent header the call carried. Only the ids are kept, never the header.",
+          "additionalProperties": true,
+          "properties": {
+            "trace_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+            "span_id": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
+          }
+        }
       }
     },
     "summary": {
