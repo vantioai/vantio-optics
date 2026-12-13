@@ -117,3 +117,65 @@ test("a Node program is sampled every 250 ms, a native program every 20 ms", {
   // Negative case: a native program keeps the 20 ms interval.
   assert.ok(native >= 40, `native run: ${native} samples in 2 s`);
 });
+
+// VAN-584 + VAN-709: the 250 ms default goes through procSampleIntervalMs, so
+// the record writes sampler_interval_ms and the "sampling interval 250ms"
+// partial rule applies. VANTIO_PROC_SAMPLE_INTERVAL_MS overrides it.
+const FEATURES = require("../bin/optics-features.cjs");
+
+test("procSampleIntervalMs: 250 ms default for a hooked program, 20 ms for a native one; the variable overrides both", () => {
+  assert.equal(FEATURES.procSampleDefaultMs(true), 250);
+  assert.equal(FEATURES.procSampleDefaultMs(false), 20);
+  assert.equal(FEATURES.procSampleIntervalMs("", FEATURES.procSampleDefaultMs(true)), 250);
+  assert.equal(FEATURES.procSampleIntervalMs("abc", FEATURES.procSampleDefaultMs(true)), 250);
+  assert.equal(FEATURES.procSampleIntervalMs("", FEATURES.procSampleDefaultMs(false)), 20);
+  // Negative cases: a set value wins over either default.
+  assert.equal(FEATURES.procSampleIntervalMs("20", FEATURES.procSampleDefaultMs(true)), 20);
+  assert.equal(FEATURES.procSampleIntervalMs("100", FEATURES.procSampleDefaultMs(false)), 100);
+});
+
+function runRecord(trace, args, extraEnv = {}) {
+  const home = mkdtempSync(join(tmpdir(), "vantio-van584-rec-"));
+  try {
+    const env = { PATH: process.env.PATH, HOME: home, VANTIO_TELEMETRY_DISABLED: "1", VANTIO_TRACE_ID: trace, ...extraEnv };
+    const run = spawnSync(process.execPath, [VANTIO, "run", ...args], { env, encoding: "utf8", timeout: 60000 });
+    assert.equal(run.status, 0, run.stderr);
+    const record = JSON.parse(readFileSync(join(home, ".vantio", "runs", `${trace}.json`), "utf8"));
+    const prove = spawnSync(process.execPath, [VANTIO, "prove", `--run=${trace}`, "--json"], { env, encoding: "utf8", timeout: 60000 });
+    assert.equal(prove.status, 0, prove.stderr);
+    return { record, completeness: JSON.parse(prove.stdout).completeness };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+const NODE_NATIVE_CHILD = "require('node:child_process').spawn('sleep', ['1.2'], { stdio: 'ignore' }); setTimeout(() => {}, 1500)";
+const linuxOnly = { skip: process.platform !== "linux" && "needs Linux /proc", timeout: 120000 };
+
+test("a Node program with a native child at the default reads partial: sampling interval 250ms", linuxOnly, () => {
+  const { record, completeness } = runRecord("van584s250nodenative", [process.execPath, "-e", NODE_NATIVE_CHILD]);
+  assert.equal(record.sampler_interval_ms, 250);
+  assert.equal(record.sampling_gap, "native_child");
+  assert.equal(completeness.state, "partial", JSON.stringify(completeness));
+  assert.equal(completeness.reason, "sampling interval 250ms");
+});
+
+test("negative: a pure Node program at the default samples at 250 ms and stays complete", linuxOnly, () => {
+  const { record, completeness } = runRecord("van584s250nodepure", [process.execPath, "-e", "setTimeout(() => {}, 1200)"]);
+  assert.equal(record.sampler_interval_ms, 250);
+  assert.equal(record.sampling_gap, null);
+  assert.equal(completeness.state, "complete", JSON.stringify(completeness));
+});
+
+test("negative: a native program keeps 20 ms and has no sampling gap", linuxOnly, () => {
+  const { record, completeness } = runRecord("van584s20native", ["sleep", "1"]);
+  assert.equal(record.sampler_interval_ms, 20);
+  assert.equal(record.sampling_gap, null);
+  assert.doesNotMatch(String(completeness.reason), /sampling interval/, JSON.stringify(completeness));
+});
+
+test("negative: VANTIO_PROC_SAMPLE_INTERVAL_MS=20 overrides the Node default; a native child stays complete", linuxOnly, () => {
+  const { record, completeness } = runRecord("van584s20override", [process.execPath, "-e", NODE_NATIVE_CHILD], { VANTIO_PROC_SAMPLE_INTERVAL_MS: "20" });
+  assert.equal(record.sampler_interval_ms, 20);
+  assert.equal(completeness.state, "complete", JSON.stringify(completeness));
+});
