@@ -84,18 +84,18 @@ test("a resolved socket is not looked up again; an unresolved one is rechecked",
   }
 });
 
-// VAN-584: a Node or Python program records its own calls in-process, so the
-// wrapper reads /proc every 250 ms for it; a native program every 20 ms. The
-// wrapper alone is traced (no -f): each sample opens /proc/<child>/task once.
+// VAN-584: the wrapper reads /proc every 20 ms for every program by default.
+// 250 ms is opt-in through VANTIO_PROC_SAMPLE_INTERVAL_MS. The wrapper alone is
+// traced (no -f): each sample opens /proc/<child>/task once.
 const STRACE = ["/usr/bin/strace", "/bin/strace"].find((p) => existsSync(p));
 const VANTIO = fileURLToPath(new URL("../bin/vantio.js", import.meta.url));
 
-function sampleCount(args) {
+function sampleCount(args, extraEnv = {}) {
   const dir = mkdtempSync(join(tmpdir(), "vantio-van584-strace-"));
   try {
     const out = join(dir, "trace.txt");
     const res = spawnSync(STRACE, ["-o", out, "-e", "trace=openat", process.execPath, VANTIO, "run", ...args], {
-      env: { PATH: process.env.PATH, HOME: dir, VANTIO_HOME: join(dir, ".vantio"), VANTIO_TELEMETRY_DISABLED: "1" },
+      env: { PATH: process.env.PATH, HOME: dir, VANTIO_HOME: join(dir, ".vantio"), VANTIO_TELEMETRY_DISABLED: "1", ...extraEnv },
       encoding: "utf8",
       timeout: 60000,
     });
@@ -106,34 +106,21 @@ function sampleCount(args) {
   }
 }
 
-test("a Node program is sampled every 250 ms, a native program every 20 ms", {
+test("a Node program is sampled every 20 ms by default, and every 250 ms when the variable says 250", {
   skip: process.platform !== "linux" ? "needs Linux /proc" : (STRACE ? false : "needs strace"),
   timeout: 120000,
 }, () => {
-  // About 2 s each: 8-9 samples at 250 ms, about 100 at 20 ms.
-  const hooked = sampleCount([process.execPath, "-e", "setTimeout(() => {}, 2000)"]);
-  const native = sampleCount(["sleep", "2"]);
-  assert.ok(hooked >= 3 && hooked <= 25, `node run: ${hooked} samples in 2 s`);
-  // Negative case: a native program keeps the 20 ms interval.
-  assert.ok(native >= 40, `native run: ${native} samples in 2 s`);
+  // About 2 s each: about 100 samples at 20 ms, 8-9 at 250 ms.
+  const nodeArgs = [process.execPath, "-e", "setTimeout(() => {}, 2000)"];
+  const byDefault = sampleCount(nodeArgs);
+  const optIn = sampleCount(nodeArgs, { VANTIO_PROC_SAMPLE_INTERVAL_MS: "250" });
+  assert.ok(byDefault >= 40, `node run, default: ${byDefault} samples in 2 s`);
+  assert.ok(optIn >= 3 && optIn <= 25, `node run, 250 ms: ${optIn} samples in 2 s`);
 });
 
-// VAN-584 + VAN-709: the 250 ms default goes through procSampleIntervalMs, so
-// the record writes sampler_interval_ms and the "sampling interval 250ms"
-// partial rule applies. VANTIO_PROC_SAMPLE_INTERVAL_MS overrides it.
-const FEATURES = require("../bin/optics-features.cjs");
-
-test("procSampleIntervalMs: 250 ms default for a hooked program, 20 ms for a native one; the variable overrides both", () => {
-  assert.equal(FEATURES.procSampleDefaultMs(true), 250);
-  assert.equal(FEATURES.procSampleDefaultMs(false), 20);
-  assert.equal(FEATURES.procSampleIntervalMs("", FEATURES.procSampleDefaultMs(true)), 250);
-  assert.equal(FEATURES.procSampleIntervalMs("abc", FEATURES.procSampleDefaultMs(true)), 250);
-  assert.equal(FEATURES.procSampleIntervalMs("", FEATURES.procSampleDefaultMs(false)), 20);
-  // Negative cases: a set value wins over either default.
-  assert.equal(FEATURES.procSampleIntervalMs("20", FEATURES.procSampleDefaultMs(true)), 20);
-  assert.equal(FEATURES.procSampleIntervalMs("100", FEATURES.procSampleDefaultMs(false)), 100);
-});
-
+// VAN-584 + VAN-709: the interval goes through procSampleIntervalMs, so the
+// record writes sampler_interval_ms and, above 20 ms, the "sampling interval
+// <n>ms" partial rule applies.
 function runRecord(trace, args, extraEnv = {}) {
   const home = mkdtempSync(join(tmpdir(), "vantio-van584-rec-"));
   try {
@@ -152,30 +139,31 @@ function runRecord(trace, args, extraEnv = {}) {
 const NODE_NATIVE_CHILD = "require('node:child_process').spawn('sleep', ['1.2'], { stdio: 'ignore' }); setTimeout(() => {}, 1500)";
 const linuxOnly = { skip: process.platform !== "linux" && "needs Linux /proc", timeout: 120000 };
 
-test("a Node program with a native child at the default reads partial: sampling interval 250ms", linuxOnly, () => {
-  const { record, completeness } = runRecord("van584s250nodenative", [process.execPath, "-e", NODE_NATIVE_CHILD]);
+test("a Node program with a native child at the default samples at 20 ms and stays complete", linuxOnly, () => {
+  const { record, completeness } = runRecord("van584s20nodenative", [process.execPath, "-e", NODE_NATIVE_CHILD]);
+  assert.equal(record.sampler_interval_ms, 20);
+  assert.equal(record.sampling_gap, null);
+  assert.equal(completeness.state, "complete", JSON.stringify(completeness));
+});
+
+test("VANTIO_PROC_SAMPLE_INTERVAL_MS=250 with a native child reads partial: sampling interval 250ms", linuxOnly, () => {
+  const { record, completeness } = runRecord("van584s250nodenative", [process.execPath, "-e", NODE_NATIVE_CHILD], { VANTIO_PROC_SAMPLE_INTERVAL_MS: "250" });
   assert.equal(record.sampler_interval_ms, 250);
   assert.equal(record.sampling_gap, "native_child");
   assert.equal(completeness.state, "partial", JSON.stringify(completeness));
   assert.equal(completeness.reason, "sampling interval 250ms");
 });
 
-test("negative: a pure Node program at the default samples at 250 ms and stays complete", linuxOnly, () => {
-  const { record, completeness } = runRecord("van584s250nodepure", [process.execPath, "-e", "setTimeout(() => {}, 1200)"]);
+test("negative: VANTIO_PROC_SAMPLE_INTERVAL_MS=250 with a pure Node program stays complete", linuxOnly, () => {
+  const { record, completeness } = runRecord("van584s250nodepure", [process.execPath, "-e", "setTimeout(() => {}, 1200)"], { VANTIO_PROC_SAMPLE_INTERVAL_MS: "250" });
   assert.equal(record.sampler_interval_ms, 250);
   assert.equal(record.sampling_gap, null);
   assert.equal(completeness.state, "complete", JSON.stringify(completeness));
 });
 
-test("negative: a native program keeps 20 ms and has no sampling gap", linuxOnly, () => {
+test("negative: a native program samples at 20 ms with no sampling gap", linuxOnly, () => {
   const { record, completeness } = runRecord("van584s20native", ["sleep", "1"]);
   assert.equal(record.sampler_interval_ms, 20);
   assert.equal(record.sampling_gap, null);
   assert.doesNotMatch(String(completeness.reason), /sampling interval/, JSON.stringify(completeness));
-});
-
-test("negative: VANTIO_PROC_SAMPLE_INTERVAL_MS=20 overrides the Node default; a native child stays complete", linuxOnly, () => {
-  const { record, completeness } = runRecord("van584s20override", [process.execPath, "-e", NODE_NATIVE_CHILD], { VANTIO_PROC_SAMPLE_INTERVAL_MS: "20" });
-  assert.equal(record.sampler_interval_ms, 20);
-  assert.equal(completeness.state, "complete", JSON.stringify(completeness));
 });

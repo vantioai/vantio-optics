@@ -36,7 +36,6 @@ const {
   primaryHome,
   readRecordFile,
   procSampleIntervalMs,
-  procSampleDefaultMs,
   recordWrappedRun,
   describeRunState,
   runRecordIntervalMs,
@@ -646,12 +645,11 @@ function runCommand(rest) {
   let finished = false;
 
   // VAN-709: the interval is written into the record (sampler_interval_ms).
-  // VAN-584: a Node or Python program records its own calls in-process, so
-  // its default is 250 ms; a native program has only /proc and keeps 20 ms.
-  // VANTIO_PROC_SAMPLE_INTERVAL_MS overrides both. Above 20 ms the record
-  // reads partial ("sampling interval <n>ms") where /proc was the only source
-  // for some process. stop() at exit always reads the tree once more.
-  const sampleIntervalMs = procSampleIntervalMs(undefined, procSampleDefaultMs(nodeRuntime || pythonRuntime));
+  // 20 ms for every program. A slower interval (for example 250 ms) is opt-in
+  // through VANTIO_PROC_SAMPLE_INTERVAL_MS; above 20 ms the record reads
+  // partial ("sampling interval <n>ms") where /proc was the only source for
+  // some process (VAN-584). stop() at exit always reads the tree once more.
+  const sampleIntervalMs = procSampleIntervalMs();
   const sampler = child.pid && process.platform === "linux"
     ? createWrapSampler({
       procRoot: "/proc",

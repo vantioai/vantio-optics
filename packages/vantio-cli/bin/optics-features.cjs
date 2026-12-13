@@ -1270,21 +1270,14 @@ function runRecordIntervalMs(rawValue) {
   return Math.min(RUN_RECORD_INTERVAL_MAX_MS, Math.max(RUN_RECORD_INTERVAL_MIN_MS, value));
 }
 
-// The /proc sample interval `vantio run` uses. Default 20 ms, or 250 ms for a
-// Node or Python program, which records its own calls in-process (VAN-584).
-// A whole number of ms from VANTIO_PROC_SAMPLE_INTERVAL_MS (10 to 5000)
-// overrides it.
+// The /proc sample interval `vantio run` uses. Default 20 ms. A whole number
+// of ms from VANTIO_PROC_SAMPLE_INTERVAL_MS (10 to 5000) overrides it.
 const PROC_SAMPLE_INTERVAL_DEFAULT_MS = 20;
-const PROC_SAMPLE_INTERVAL_HOOKED_MS = 250;
 
-function procSampleDefaultMs(hooked) {
-  return hooked ? PROC_SAMPLE_INTERVAL_HOOKED_MS : PROC_SAMPLE_INTERVAL_DEFAULT_MS;
-}
-
-function procSampleIntervalMs(rawValue, defaultMs = PROC_SAMPLE_INTERVAL_DEFAULT_MS) {
+function procSampleIntervalMs(rawValue) {
   const raw = rawValue === undefined ? process.env.VANTIO_PROC_SAMPLE_INTERVAL_MS : rawValue;
   const text = raw == null ? "" : String(raw).trim();
-  if (!/^[0-9]+$/.test(text)) return defaultMs;
+  if (!/^[0-9]+$/.test(text)) return PROC_SAMPLE_INTERVAL_DEFAULT_MS;
   return Math.min(5000, Math.max(10, Number(text)));
 }
 
@@ -3786,7 +3779,6 @@ module.exports = {
   childPartFile,
   mergeChildParts,
   procSampleIntervalMs,
-  procSampleDefaultMs,
   samplingGap,
   validateWebhookToken,
   watchLiveJournal,

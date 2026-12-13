@@ -220,9 +220,8 @@ describe("VAN-709 /proc sample interval", { skip: process.platform !== "linux" &
     assert.equal(report.completeness.reason, "sampling interval 250ms");
   });
 
-  // VAN-584: a Node program's default is 250 ms, so 20 ms is set here.
-  test("negative: 20 ms with a native child stays complete", { timeout: 90000 }, async () => {
-    const { report } = await runCase("van709s20native", node("native"), { VANTIO_PROC_SAMPLE_INTERVAL_MS: "20" });
+  test("negative: 20 ms (the default) with a native child stays complete", { timeout: 90000 }, async () => {
+    const { report } = await runCase("van709s20native", node("native"));
     assert.equal(report.completeness.state, "complete", JSON.stringify(report.completeness));
   });
 
