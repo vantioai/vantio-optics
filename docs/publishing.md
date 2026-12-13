@@ -15,8 +15,8 @@ Registry check on 2026-11-19:
 | Package | Registry | Latest | This tree |
 | --- | --- | --- | --- |
 | `@vantio/cli` | npm | 0.3.27 | 0.3.27 |
-| `@vantio/agent-sdk` | npm | 0.2.4 | 0.2.4 |
-| `@vantio/optics-mcp` | npm | 0.1.2 | 0.1.2 |
+| `@vantio/agent-sdk` | npm | 0.2.4 | 0.2.5 |
+| `@vantio/optics-mcp` | npm | 0.1.2 | 0.1.3 |
 | `vantio-agent-sdk` | PyPI | 3.1.2 | 3.1.2 |
 
 npm and PyPI reject a second upload of a version that already exists. A later publish from this tree is a new version, not a copy of 0.3.24 or 3.1.1.
