@@ -54,6 +54,13 @@ jobs:
       - name: Build @vantio/agent-sdk
         run: pnpm --filter @vantio/agent-sdk run build
 
+      # VAN-731: exports, env vars, status tokens, supported paths, LLM host
+      # catalogs and npm pack lists checked against the docs. Ported from
+      # open-core's docs release check. The Python wheel and sdist side runs
+      # in test-python (tests/test_packaging_exclusion.py).
+      - name: Docs match the package source (VAN-731)
+        run: node scripts/check_docs_source.mjs
+
       # Repository-level tests: AGENTS.md paths, the drift workflow, the
       # llms-full.txt copy of the manual (VAN-382), and any other file in
       # test/. They used to run only in local `pnpm test`. The glob picks up a

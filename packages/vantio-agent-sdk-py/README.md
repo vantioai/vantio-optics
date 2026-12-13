@@ -142,6 +142,23 @@ Roadmap: a control-plane policy service and local redaction are part of Phantom 
 
 ---
 
+## Exports
+
+`from vantio import ...` gives these names (`__all__`):
+
+| Name | What it is |
+|---|---|
+| `shield` | Decorator and async context manager that gives a trace ID. |
+| `VantioContext` | What `async with shield() as ctx` yields: `ctx.trace_id`. |
+| `get_current_trace_id` | The active trace ID, or `None` outside `shield()`. |
+| `report_anomaly` | Sends event metadata when cloud ingest is turned on. See below. |
+| `fetch_policy` | Placeholder. Makes no network call. See above. |
+| `VantioPolicy` | The policy shape `fetch_policy` returns, for typing only. |
+| `redact_pii` | Placeholder. Returns the text unchanged. See above. |
+| `RedactionResult` | What `redact_pii` returns: `text` and `redactions`. |
+
+---
+
 ## report_anomaly() — cloud ingest
 
 Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a separately provisioned control-plane key. It is not part of free Vantio Optics, which runs local-first with no account and no API key.

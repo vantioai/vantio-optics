@@ -190,7 +190,7 @@ function ingestUrlProblem(raw: string): string | null {
  *     bytes_severed: 14382,
  *     pid: process.pid,
  *     target_host: "api.openai.com",
- *     action_taken: "SEVERED",
+ *     action_taken: "OBSERVED",
  *   }, {
  *     ingestUrl: process.env.VANTIO_INGEST_URL,  // https://vantio.ai
  *     identity: process.env.VANTIO_IDENTITY,
