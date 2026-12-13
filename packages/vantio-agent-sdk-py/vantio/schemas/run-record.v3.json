@@ -73,6 +73,7 @@
     "socket_observation": { "type": "string", "description": "`vantio run` only." },
     "exit_code": { "type": ["integer", "null"], "description": "`vantio run` only, final record." },
     "exit_signal": { "type": ["string", "null"], "description": "`vantio run` only, final record." },
+    "final_flush": { "type": "boolean", "description": "Minor 1. true only in a final record a runtime hook finished writing at exit. A running record never has it. A reader may read a run ended by a signal other than SIGKILL as complete only when it is true." },
     "origin": { "type": "string", "description": "Minor 1 (VAN-600). Writers write real or demo. real: an Optics hook or `vantio run` wrote the record. demo: `vantio demo` wrote it. A record without origin, or with any other value, is read as unknown origin: it is never counted as real traffic and its completeness is unknown." },
     "scope": {
       "type": "object",

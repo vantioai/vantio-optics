@@ -2406,7 +2406,9 @@ function writeRunLogFile(running) {
       duration_ms: now - _startMs,
       cli_version: CLI_VERSION,
       free_mode:   true,
-      ...(running ? { run_state: "running", update_interval_ms: RUN_INTERVAL_MS } : {}),
+      // The final record says the hook finished its last write at exit. A
+      // reader may then read a run ended by a signal (not SIGKILL) as complete.
+      ...(running ? { run_state: "running", update_interval_ms: RUN_INTERVAL_MS } : { final_flush: true }),
       // VAN-590: `calls` lists at most calls_limit calls. The summary counts all.
       truncated:     _overflow.calls > 0,
       ...(_overflow.calls > 0 ? { calls_limit: RUN_MAX_CALLS, calls_dropped: _overflow.calls } : {}),

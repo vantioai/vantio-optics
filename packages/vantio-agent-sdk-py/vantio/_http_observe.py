@@ -3562,7 +3562,9 @@ def _write_run_log(
             "generated_at": now.isoformat(),
             "duration_ms": max(0, int((now.timestamp() - started) * 1000)) if started else None,
             "cli_version": cli_version,
-            **({"run_state": "running", "update_interval_ms": _run_interval_ms} if running else {}),
+            # The final record says the hook finished its last write. A reader
+            # may then read a run ended by a signal (not SIGKILL) as complete.
+            **({"run_state": "running", "update_interval_ms": _run_interval_ms} if running else {"final_flush": True}),
             # VAN-590: `calls` lists at most calls_limit calls. The summary counts all.
             "truncated": over_calls > 0,
             **({"calls_limit": _run_max_calls, "calls_dropped": over_calls} if over_calls > 0 else {}),
@@ -3602,6 +3604,8 @@ def _write_run_log(
                 mine = dict(payload, calls=sent)
                 mine.pop("run_state", None)
                 mine.pop("update_interval_ms", None)
+                # Only the owner's own final write says the record is final.
+                mine.pop("final_flush", None)
                 merged = _merge_run_log(existing, mine)
             elif owner:
                 # The owner writes its own calls, then the calls other
@@ -3614,6 +3618,10 @@ def _write_run_log(
                 merged = payload
             else:
                 merged = _merge_run_log(existing, payload)
+            if merged.get("run_state") is not None:
+                # A record that still says running is not a final write, so
+                # no final_flush from this or an earlier write stays in it.
+                merged.pop("final_flush", None)
             # Temp file in the same directory, then rename: a reader sees the
             # old record or the new one, never half of one. The temp name does
             # not end in .json.

@@ -250,7 +250,7 @@ Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
 
 - Origin: `demo`, `real`, or `unknown`. A file with no `origin` field reads as unknown, and is not counted as real traffic.
 - Scope: the runtimes and hooks attached, and whether `/proc` sampling was the only source.
-- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` with the reason (the run is still running, the program was ended by a signal, the origin is unknown, `/proc` sampling was the only source, or the file does not say).
+- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` with the reason (the run is still running, the program was ended by a signal before the hook finished its final write or by `SIGKILL`, the origin is unknown, `/proc` sampling was the only source, or the file does not say).
 - Program exit: the exit code, or the signal that ended the program.
 - That the report is unsigned.
 
@@ -841,7 +841,8 @@ Node writes on every exit hook, including zero calls. Python returns without wri
 | `scope.runtimes`, `scope.hooks` | Node writes `["node"]` and its hook families. Python writes `["python"]` and its hook families. `vantio run` keeps them. | Hooks a writer installs. A library that is not installed is not hooked. Empty `runtimes` means no in-process hook wrote the file. |
 | `scope.proc_sampling` | `vantio run` sets it when it sampled `/proc` sockets. | With empty `runtimes`, `/proc` sampling was the only source. |
 | `exit_code`, `exit_signal` | `vantio run`, final record. | How the program ended. Every report shows it as Program exit, and `prove --json` has `exit_code` and `exit_signal`. |
-| `truncated`, `calls_dropped`, `calls_deferred` | Writers write `truncated: false` when they left no call out. | `prove` reads `partial` when `truncated` is `true` or a dropped or deferred count is above 0. It reads `complete` only when the run is finished, the program was not ended by a signal (`exit_signal`), the origin is `real` or `demo`, a runtime hook attached (not `/proc` sampling alone), and `truncated` is `false`. Otherwise `unknown`, with the reason. |
+| `final_flush` | Node and Python hooks, final record only: `true` when the hook finished its last write at exit. A running record never has it. | A program ended by a signal other than `SIGKILL` can read `complete` only when this is `true`. |
+| `truncated`, `calls_dropped`, `calls_deferred` | Writers write `truncated: false` when they left no call out. | `prove` reads `partial` when `truncated` is `true` or a dropped or deferred count is above 0. It reads `complete` only when the run is finished, the program was not ended by a signal (`exit_signal`) or was ended by one other than `SIGKILL` after the hook recorded its final write (`final_flush: true`; the signal is shown), the origin is `real` or `demo`, a runtime hook attached (not `/proc` sampling alone), and `truncated` is `false`. Otherwise `unknown`, with the reason. |
 
 ## Read
 

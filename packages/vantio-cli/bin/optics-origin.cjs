@@ -13,7 +13,9 @@
 // completeness complete | partial | unknown. Partial when the writer says it
 //              truncated, dropped or deferred calls. Unknown while the run
 //              is not finished, when the program was ended by a signal (a
-//              hook cannot write calls made after its last write), when the
+//              hook cannot write calls made after its last write) unless the
+//              hook recorded its final write (final_flush) and the signal is
+//              not SIGKILL, when the
 //              origin is unknown, when /proc sampling was the only source,
 //              or when the record does not say (VAN-600, VAN-611). Complete
 //              only when none of these hold.
@@ -79,6 +81,13 @@ function reportExit(log) {
   return { code, signal: exitSignal(log) };
 }
 
+// A hook that finished its final write at exit records final_flush: true.
+// Then a program ended by SIGTERM (or another catchable signal) after that
+// write left nothing out. SIGKILL never counts: nothing runs after it.
+function flushedBeforeSignal(log, signal) {
+  return log.final_flush === true && signal !== "SIGKILL";
+}
+
 function reportCompleteness(log, nowMs, runStateOf) {
   const src = log && typeof log === "object" ? log : {};
   const dropped = count(src.calls_dropped);
@@ -90,13 +99,15 @@ function reportCompleteness(log, nowMs, runStateOf) {
   const state = runStateOf ? runStateOf(src, nowMs).state : (src.run_state == null ? "finished" : "running");
   if (state !== "finished") return unknown(`run ${state}`);
   const signal = exitSignal(src);
-  if (signal) return unknown(`program ended by ${signal}; calls made after the hook's last write are not in the record`);
+  if (signal && !flushedBeforeSignal(src, signal)) {
+    return unknown(`program ended by ${signal}; calls made after the hook's last write are not in the record`);
+  }
   if (runOrigin(src) === "unknown") return unknown("the record does not say where it came from");
   if (reportScope(src).proc_sampling_only === true) {
     return unknown("/proc sampling only; no runtime hook attached, so calls between samples are not seen");
   }
   if (typeof src.truncated !== "boolean") return unknown("the record does not say whether calls were left out");
-  return Object.assign({ state: "complete" }, counts);
+  return Object.assign({ state: "complete" }, signal ? { signal } : {}, counts);
 }
 
 function scopeText(scope) {
@@ -112,6 +123,7 @@ function completenessText(c) {
     return `partial (truncated: ${c.truncated ? "yes" : "no"}, dropped: ${c.calls_dropped}, deferred: ${c.calls_deferred})`;
   }
   if (c.state === "unknown") return `unknown (${c.reason})`;
+  if (c.signal) return `complete (the writer says no recorded call was left out; the hook finished its final write before ${c.signal})`;
   return "complete (the writer says no recorded call was left out)";
 }
 

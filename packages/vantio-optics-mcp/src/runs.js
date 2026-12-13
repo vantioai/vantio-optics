@@ -257,15 +257,19 @@ export function reportCompleteness(log, nowMs = Date.now()) {
   const unknown = (reason) => ({ state: "unknown", reason, ...counts });
   const state = runStateOf(src, nowMs);
   if (state !== "finished") return unknown(`run ${state}`);
-  // VAN-611: a signal, an unknown origin or /proc sampling alone never reads complete.
+  // VAN-611: a signal, an unknown origin or /proc sampling alone never reads
+  // complete. A signal other than SIGKILL may, when the hook recorded that it
+  // finished its final write (final_flush), as in the CLI's optics-origin.cjs.
   const signal = exitSignal(src);
-  if (signal) return unknown(`program ended by ${signal}; calls made after the hook's last write are not in the record`);
+  if (signal && !(src.final_flush === true && signal !== "SIGKILL")) {
+    return unknown(`program ended by ${signal}; calls made after the hook's last write are not in the record`);
+  }
   if (runOrigin(src) === "unknown") return unknown("the record does not say where it came from");
   if (reportScope(src).proc_sampling_only === true) {
     return unknown("/proc sampling only; no runtime hook attached, so calls between samples are not seen");
   }
   if (typeof src.truncated !== "boolean") return unknown("the record does not say whether calls were left out");
-  return { state: "complete", ...counts };
+  return { state: "complete", ...(signal ? { signal } : {}), ...counts };
 }
 
 function exitSignal(log) {
@@ -296,7 +300,9 @@ function recordRows(info) {
   const c = info.completeness;
   const completeness = c.state === "partial"
     ? `partial (truncated: ${c.truncated ? "yes" : "no"}, dropped: ${c.calls_dropped}, deferred: ${c.calls_deferred})`
-    : c.state === "unknown" ? `unknown (${c.reason})` : "complete (the writer says no recorded call was left out)";
+    : c.state === "unknown" ? `unknown (${c.reason})`
+      : c.signal ? `complete (the writer says no recorded call was left out; the hook finished its final write before ${c.signal})`
+        : "complete (the writer says no recorded call was left out)";
   const origin = info.origin === "demo"
     ? "demo (written by vantio demo, not real traffic)"
     : info.origin === "real"
