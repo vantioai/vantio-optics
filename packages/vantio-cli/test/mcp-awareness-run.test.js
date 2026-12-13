@@ -1,6 +1,6 @@
 // Q13: `vantio run` loads in-process MCP awareness by default.
 // Observe forwards the original bytes and does not store payload text.
-// Enforce is opt-in and withholds inside the same process.
+// VAN-583: Optics observes only. `--mcp-enforce` and the block modes are gone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -159,15 +159,9 @@ test("a missing library does not change the child exit", async () => {
   }
 });
 
-test("--mcp-enforce selects enforce and off skips the register", async () => {
+test("VANTIO_MCP_AWARENESS=off skips the register", async () => {
   const home = mkdtempSync(join(tmpdir(), "vantio-mcp-flag-"));
   try {
-    const enforced = await runCli(
-      ["run", "--mcp-enforce", "node", "-e", "process.stdout.write(process.env.VANTIO_MCP_MODE || '')"],
-      { HOME: home },
-    );
-    assert.equal(enforced.code, 0, enforced.stderr);
-    assert.equal(enforced.stdout, "enforce");
     const off = await runCli(
       ["run", "node", "-e", "process.stdout.write((process.env.NODE_OPTIONS || '').includes('mcp-awareness-register') ? 'loaded' : 'absent')"],
       { HOME: home, VANTIO_MCP_AWARENESS: "off" },
@@ -206,69 +200,48 @@ test("observe forwards stdio bytes and keeps the canary out of the log", async (
   }
 });
 
-test("enforce opt-in withholds the tool call and still forwards a non-MCP line", async () => {
-  const home = mkdtempSync(join(tmpdir(), "vantio-mcp-enf-"));
+// VAN-583: these settings used to withhold the call. Now each is ignored with
+// one stderr note, the call is forwarded byte for byte, and it is recorded.
+const REMOVED_ENV = { VANTIO_MCP_MODE: "enforce", VANTIO_MCP_INJECTION: "block", VANTIO_MCP_RUG_PULL: "block" };
+
+test("removed block settings: the tool call reaches the child byte for byte and is recorded", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vantio-mcp-blockenv-"));
   const sink = join(home, "sink");
   try {
     const agent = writeAgent(home, STDIO_AGENT);
-    const result = await runCli(["run", "--mcp-enforce", "node", agent], {
-      HOME: home,
-      SINK: sink,
-      FRAME: frame(),
-      CANARY,
-    });
+    const result = await runCli(["run", "node", agent], { HOME: home, SINK: sink, FRAME: frame(), CANARY, ...REMOVED_ENV });
     assert.equal(result.code, 0, `${result.stderr}\n${result.stdout}`);
-    const received = readFileSync(sink, "utf8");
-    assert.equal(received.includes(CANARY), false);
-    assert.equal(received.includes("hello\n"), true);
+    assert.equal(readFileSync(sink, "utf8"), `hello\n${frame()}`);
     const parent = JSON.parse(result.stdout);
-    assert.match(parent.out, /vantio_mcp_policy_block/);
-    assert.equal(parent.out.includes(CANARY), false);
+    assert.equal(parent.out, "");
+    assert.doesNotMatch(result.stderr, /vantio_mcp_policy_block/);
+    assert.match(result.stderr, /mcp awareness mode=observe injection=log rug_pull=log/);
+    const notes = result.stderr.match(/block mode was removed/g) || [];
+    assert.equal(notes.length, 1, result.stderr);
     const log = readLog(home);
     assert.equal(log.includes(CANARY), false);
-    assert.match(log, /"action":"BLOCK"/);
-    assert.equal(`${result.stderr}`.includes(CANARY), false);
+    assert.match(log, /"method":"tools\/call"/);
+    assert.doesNotMatch(log, /"action":"BLOCK"/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test("enforce withholds on stdin when there is no stdout pipe for the pair gate", async () => {
-  const home = mkdtempSync(join(tmpdir(), "vantio-mcp-line-"));
+test("negative: without the removed settings there is no block-mode note", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vantio-mcp-nonote-"));
   const sink = join(home, "sink");
-  const agent = `
-const { spawn } = require("node:child_process");
-const child = spawn(process.execPath, ["-e", \`
-  const fs = require("fs");
-  const chunks = [];
-  process.stdin.on("data", (c) => chunks.push(c));
-  process.stdin.on("end", () => fs.writeFileSync(process.env.SINK, Buffer.concat(chunks)));
-\`], { stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, SINK: process.env.SINK } });
-child.stdin.write("hello\\n");
-child.stdin.write(process.env.FRAME);
-child.stdin.end();
-child.on("close", () => process.exit(0));
-`;
   try {
-    const path = writeAgent(home, agent);
-    const result = await runCli(["run", "--mcp-enforce", "node", path], {
-      HOME: home,
-      SINK: sink,
-      FRAME: frame(),
-    });
+    const agent = writeAgent(home, STDIO_AGENT);
+    const result = await runCli(["run", "node", agent], { HOME: home, SINK: sink, FRAME: frame(), CANARY });
     assert.equal(result.code, 0, `${result.stderr}\n${result.stdout}`);
-    const received = readFileSync(sink, "utf8");
-    assert.equal(received.includes(CANARY), false);
-    assert.equal(received.includes("hello\n"), true);
-    const log = readLog(home);
-    assert.equal(log.includes(CANARY), false);
-    assert.match(log, /"action":"BLOCK"/);
+    assert.equal(readFileSync(sink, "utf8"), `hello\n${frame()}`);
+    assert.doesNotMatch(result.stderr, /block mode was removed/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test("observe lets an HTTP JSON-RPC request through and enforce does not send it", async () => {
+test("an HTTP JSON-RPC request is sent and answered unchanged, also with the removed block settings", async () => {
   const home = mkdtempSync(join(tmpdir(), "vantio-mcp-http-"));
   const httpSink = join(home, "http-sink");
   try {
@@ -284,20 +257,21 @@ test("observe lets an HTTP JSON-RPC request through and enforce does not send it
     assert.equal(readLog(home).includes(CANARY), false);
     rmSync(httpSink, { force: true });
 
-    const enforced = await runCli(["run", "--mcp-enforce", "node", agent], {
-      HOME: join(home, "enf"),
+    const blockEnv = await runCli(["run", "node", agent], {
+      HOME: join(home, "blk"),
       HTTP_SINK: httpSink,
       CANARY,
+      ...REMOVED_ENV,
     });
-    assert.equal(enforced.code, 0, `${enforced.stderr}\n${enforced.stdout}`);
-    const enforcedBody = JSON.parse(enforced.stdout);
-    assert.equal(enforcedBody.plain, 200);
-    assert.match(enforcedBody.text, /vantio_mcp_policy_block/);
-    assert.equal(enforcedBody.text.includes(CANARY), false);
-    const withheld = readFileSync(httpSink, "utf8");
-    assert.equal(withheld.includes(CANARY), false);
-    assert.equal(withheld.includes("plain"), true);
-    assert.equal(readFileSync(join(home, "enf", ".vantio", "mcp-observations.jsonl"), "utf8").includes(CANARY), false);
+    assert.equal(blockEnv.code, 0, `${blockEnv.stderr}\n${blockEnv.stdout}`);
+    const blockBody = JSON.parse(blockEnv.stdout);
+    assert.equal(blockBody.plain, 200);
+    assert.equal(blockBody.status, 200);
+    assert.equal(blockBody.text, JSON.stringify({ jsonrpc: "2.0", id: 3, result: { ok: true } }));
+    assert.equal(readFileSync(httpSink, "utf8").includes(CANARY), true);
+    const blockLog = readFileSync(join(home, "blk", ".vantio", "mcp-observations.jsonl"), "utf8");
+    assert.equal(blockLog.includes(CANARY), false);
+    assert.match(blockLog, /"method":"tools\/call"/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

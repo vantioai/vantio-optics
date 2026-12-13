@@ -2,7 +2,7 @@
 
 Optics is local. A fresh CLI install needs no account and no API key. The record is metadata: host, size, timing, and process. Prompts and completions are absent from the record.
 
-Versions, checked on 2026-11-19: install `@vantio/cli@0.3.27` and, for Python, `vantio-agent-sdk==3.1.2`. This git tree is CLI 0.3.27 and Python 3.1.2. Details: [INSTALLATION.md](INSTALLATION.md).
+Versions, checked on 2026-12-09: the published packages are `@vantio/cli@0.3.27` and, for Python, `vantio-agent-sdk==3.1.2`. This git tree builds CLI 0.3.27 and Python 3.1.3. Install the Python SDK version that matches the CLI you run: the published 3.1.2 with the published CLI, or the wheel built from the same tree as your CLI. Details: [INSTALLATION.md](INSTALLATION.md).
 
 ## 1. Install the CLI
 
@@ -18,7 +18,7 @@ There is no `https://vantio.ai/install.sh` installer. Node.js 18.3 or newer is r
 
 ## 2. See one local demo record
 
-`vantio demo` writes one stub call and does not use the network. The stub host is `optics-demo.invalid`. Later `discover`, `search`, `tail`, `diff`, and `prove` treat that file like any other run. The file has no separate origin marker.
+`vantio demo` writes one stub call and does not use the network. The stub host is `optics-demo.invalid`. `tail`, `diff`, and `prove` list that file. In this source tree the file carries `origin` `"demo"`, `prove` says so, and `discover`, `search`, `coverage`, `destinations` and `vantio export` leave it out unless you pass `--include-demo`.
 
 ```bash
 # Example status: illustrative
@@ -38,7 +38,14 @@ vantio run --summary node agent.js
 
 `vantio run` attaches the interceptor for `node`, `npx`, `tsx`, and `ts-node`. A Node process started without `vantio run` is not attached.
 
-When the child exits, the CLI writes `~/.vantio/runs/<trace-id>.json`, including when no in-scope call happened. Commands that read logs use `~/.vantio/runs` from the home directory. They do not read `VANTIO_HOME`. If you set `VANTIO_HOME`, the writer and the reader can diverge. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+Only known AI hosts are recorded by default. To record calls to a local server, a gateway, or another host, list its host name in `VANTIO_EXTRA_LLM_HOSTS`. Separate several names with commas. The same variable applies to `vantio run python`.
+
+```bash
+# Example status: illustrative
+VANTIO_EXTRA_LLM_HOSTS=127.0.0.1 vantio run node agent.js
+```
+
+When the child exits, the CLI writes `~/.vantio/runs/<trace-id>.json`, including when no in-scope call happened. When `VANTIO_HOME` is set, the writer and every reader (`prove`, `discover`, `search`, `tail`, `diff`, `coverage`, `export`, `status`) use `$VANTIO_HOME/runs` instead. Set it the same way for the run and for the commands that read it. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## 4. Wrap a Python agent
 
@@ -46,7 +53,7 @@ Install the published SDK on the same interpreter you run:
 
 ```bash
 # Example status: illustrative
-pip install 'vantio-agent-sdk==3.1.2'
+pip install 'vantio-agent-sdk==3.1.2'   # or the wheel built with your CLI
 vantio run python agent.py
 ```
 
@@ -54,7 +61,7 @@ vantio run python agent.py
 
 `shield()` inside the process is the other entry point. On published 3.1.1, the usage ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. See [TELEMETRY.md](TELEMETRY.md).
 
-A Python run log is written only when at least one in-scope call was recorded. A silent Python process can leave no file.
+Under `vantio run python`, the CLI writes a run log when the program exits, including when no in-scope call was recorded. That record says 0 calls and prints `No supported calls were recorded.` on stderr. `shield()` on its own, outside `vantio run`, writes a log only once a call is recorded, so a silent process can leave no file.
 
 ## 5. Read what was recorded
 
@@ -69,7 +76,7 @@ vantio diff 0xabc 0xdef
 
 `discover` looks back 24 hours unless you set `--since` to `7d` or `30d`. It lists this machine's run logs. It is not a fleet inventory.
 
-`prove` writes an HTML file in the current directory by default (`vantio-proof-<id>.html`). `--format=md` writes Markdown to stdout unless you set `--out`.
+`prove` writes an HTML file in the current directory by default (`vantio-observation-<id>.html`). `--format=md` writes Markdown to stdout unless you set `--out`.
 
 Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 
@@ -78,6 +85,8 @@ Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 A supported call shows action `OBSERVED` in a free Optics run. Display lines separate **Optics status** from **Application outcome**. Optics status `Successful` means the record exists. Application outcome comes from the HTTP status. See [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
 A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence is not protection. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
+
+In this source tree (not yet in a published release), a Node or Python run under `vantio run` that records 0 calls prints one line on stderr at exit. The line says 0 calls were recorded and names `VANTIO_EXTRA_LLM_HOSTS`. `--json` leaves it out.
 
 ## Next
 

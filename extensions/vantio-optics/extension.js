@@ -40,17 +40,15 @@ function activate(context) {
       show(
         "Vantio Optics · Upgrade path",
         [
-          "Vantio Optics (Free) — Sight Loop · observe only",
+          "Vantio Optics (Free) — observe only",
           "  prove · discover local · this residual cue",
           "",
           "Honest residual: Optics does not enforce.",
           "Ungoverned paths stay silent — that gap is the upgrade signal.",
           "",
-          "When observe is not enough:",
-          "  → Vantio Phantom Engine ($799/enrolled node/mo) — Observe, Enforce, and Control — protect machines you own",
-          "  → Vantio Enterprise (talk to sales) — governance on top",
-          "",
-          "https://vantio.ai/pricing",
+          "Beyond Optics:",
+          "  → Vantio Phantom Engine — in development (Roadmap)",
+          "  → Vantio Enterprise — contact Vantio",
         ].join("\n"),
       );
     }),

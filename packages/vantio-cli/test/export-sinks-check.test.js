@@ -114,7 +114,7 @@ describe("export checks destinations first", () => {
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
-      const out = await runCli(["export", `--otlp=http://127.0.0.1:${server.address().port}`], home);
+      const out = await runCli(["export", `--otlp=http://127.0.0.1:${server.address().port}`, "--include-unknown"], home);
       assert.equal(out.code, 0, out.stderr);
       assert.deepEqual(paths.sort(), ["/v1/logs", "/v1/metrics", "/v1/traces"]);
     } finally {
