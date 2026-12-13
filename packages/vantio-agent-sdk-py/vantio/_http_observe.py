@@ -309,10 +309,8 @@ def _load_policy() -> None:
     _reset_policy()
     key = os.environ.get("VANTIO_API_KEY") or ""
     if key.strip():
-        sys.stderr.write(
-            "[ ∅ VANTIO ] VANTIO_API_KEY is set. Phantom Engine is in development (Roadmap). "
-            "Optics is observational and this call is not blocked.\n"
-        )
+        # VAN-641: this line states only the check it performs: the variable is set.
+        sys.stderr.write("[ ∅ VANTIO ] VANTIO_API_KEY is set in this environment.\n")
     return
 
 

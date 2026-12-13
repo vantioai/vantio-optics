@@ -8,7 +8,7 @@ Optics keeps one JSON object per trace id. The shape is `unstable-pre-1.0`. Node
 | --- | --- |
 | Node interceptor | `$VANTIO_HOME/runs` if `VANTIO_HOME` is set, otherwise `~/.vantio/runs` |
 | Python SDK | Same rule: `VANTIO_HOME` or `~/.vantio`, then `runs` |
-| CLI reader (`prove`, `search`, `tail`, `diff`, `discover`, `status`) | `~/.vantio/runs` only. `VANTIO_HOME` is ignored. |
+| CLI reader (`prove`, `search`, `tail`, `diff`, `discover`, `status`) | `$VANTIO_HOME/runs` when `VANTIO_HOME` is set and not blank, otherwise `~/.vantio/runs`. A blank value is treated as unset. |
 | `@vantio/optics-mcp@0.1.2` | Honors `VANTIO_HOME`, otherwise `~/.vantio/runs` |
 
 File name: the trace id, characters outside `[A-Za-z0-9_-]` replaced with `_`, truncated to 80 characters, plus `.json`. Writing the same trace id again replaces the file.

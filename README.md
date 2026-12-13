@@ -4,7 +4,7 @@
 
 See what AI is doing on your Linux systems. That includes your own AI acting on its own or in swarms, and outside AI with malicious intent coming in.
 
-Optics records destination, process, size, and timing for supported calls. Prompts and completions are not stored. Optics does not block, redact, or enforce. When you need enforcement on Linux systems you enroll, pair Optics with [Phantom Engine](https://vantio.ai/phantom-engine).
+Optics records destination, process, size, and timing for supported calls. Prompts and completions are not stored. Optics does not block, redact, or enforce. [Phantom Engine](https://vantio.ai/phantom-engine), for Linux systems you enroll, is Roadmap. It is not available to customers today.
 
 Free Optics needs no account and no API key.
 
@@ -52,7 +52,7 @@ The editor extension in `extensions/vantio-optics` wraps the same CLI commands. 
 
 ## Phantom Engine
 
-Optics is the observe path. [Phantom Engine](https://vantio.ai/phantom-engine) is enforcement and runtime protection for Linux systems you enroll. Optics does not enroll a system and does not apply policy. A call Optics did not record was not observed. That absence is not a block.
+Optics is the observe path. [Phantom Engine](https://vantio.ai/phantom-engine) is Roadmap. It is designed to enforce rules on Linux systems you enroll, and enforcement for customers is not available. Optics does not enroll a system and does not apply policy. A call Optics did not record was not observed. That absence is not a block.
 
 ## Docs
 

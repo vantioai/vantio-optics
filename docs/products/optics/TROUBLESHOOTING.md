@@ -8,7 +8,7 @@ vantio --version
 python -c 'import vantio; print(vantio.__version__)'
 ```
 
-Expect CLI `0.3.27`. Expect Python `3.0.14` on a PyPI install. Python `3.1.0` means this git tree, not the published package.
+Expect CLI `0.3.27`. Expect Python `3.1.2` on an unpinned PyPI install. Python `3.1.3` means this git tree, not the published package.
 
 ## No run file
 
@@ -18,7 +18,7 @@ Expect CLI `0.3.27`. Expect Python `3.0.14` on a PyPI install. Python `3.1.0` me
 | `vantio run python` without `vantio-agent-sdk` on that interpreter | Warning on stderr. The agent continues. No calls are recorded. |
 | Python wrap with zero in-scope calls | Python writes nothing. An empty result is expected. |
 | Node wrap with zero in-scope calls | Node still writes a file with `calls: []` when the exit hook runs. |
-| `VANTIO_HOME` set | Writers use `$VANTIO_HOME/runs`. `vantio search`, `prove`, `tail`, `diff`, and `discover` read `~/.vantio/runs` only. The MCP reader uses `VANTIO_HOME`. Look in the directory the writer used. |
+| `VANTIO_HOME` set | Writers and the CLI readers (`vantio search`, `prove`, `tail`, `diff`, `discover`, `status`) use `$VANTIO_HOME/runs`. The MCP reader uses `VANTIO_HOME` too. Set the same `VANTIO_HOME` for the run and for the command that reads it. |
 | Process killed with `SIGKILL`, or the machine lost power | The exit hook did not run. There is no partial-recovery record. A missing file looks the same as a process that was never attached, except that a Node hook which did run writes even for zero calls. |
 | Host outside the catalog | The call is ignored. Add the host only if you intend to observe it: `VANTIO_EXTRA_LLM_HOSTS`. |
 
