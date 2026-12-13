@@ -1,0 +1,65 @@
+# Roadmap: reference content, not a released Optics feature.
+# Not run against a real OpenTelemetry Collector, Grafana Loki, Splunk, or
+# Elasticsearch by Vantio. Check it with
+# `otelcol-contrib validate --config=gateway.yaml` on your own build.
+#
+# One gateway Collector receives from the per-machine agents (agent.yaml)
+# and fans the Optics logs out to the backends you already run. Delete the
+# exporters you do not use, and remove them from the logs pipeline too.
+#
+# Exporters: otlphttp (core) for an OTLP backend and for Grafana Loki's
+# OTLP endpoint, and
+# splunk_hec and elasticsearch (both in the contrib distribution).
+# Tokens and keys come from environment variables. Do not write them here.
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        tls:
+          cert_file: /etc/otelcol/tls/server.crt
+          key_file: /etc/otelcol/tls/server.key
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 1024
+  batch:
+    timeout: 5s
+
+exporters:
+  otlphttp/backend:
+    # Any OTLP backend for the call spans and the byte gauge, for example
+    # Grafana Tempo and Mimir. Remove it and its two pipelines if you only
+    # keep logs.
+    endpoint: ${env:OTLP_BACKEND_ENDPOINT}
+  otlphttp/loki:
+    # Loki 3 OTLP ingest, for example https://loki.example.internal:3100/otlp
+    endpoint: ${env:LOKI_OTLP_ENDPOINT}
+  splunk_hec:
+    # For example https://splunk.example.internal:8088/services/collector
+    endpoint: ${env:SPLUNK_HEC_ENDPOINT}
+    token: ${env:SPLUNK_HEC_TOKEN}
+    source: vantio-optics
+    sourcetype: "vantio:optics"
+    index: vantio_optics
+  elasticsearch:
+    # For example https://elastic.example.internal:9200
+    endpoint: ${env:ELASTIC_ENDPOINT}
+    api_key: ${env:ELASTIC_API_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/backend]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/backend]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki, splunk_hec, elasticsearch]

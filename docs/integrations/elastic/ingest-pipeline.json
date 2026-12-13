@@ -1,0 +1,59 @@
+{
+  "description": "Roadmap reference ingest pipeline, not a released Optics feature. Not run against a real Elasticsearch by Vantio. Parses one vantio export --jsonl line (schema vantio.optics.export.v2, schema_status unstable-pre-1.0) read by Filebeat or Elastic Agent. host is the destination host; system_hostname is the machine. Every event is verified=false.",
+  "processors": [
+    {
+      "json": {
+        "field": "message",
+        "target_field": "vantio_optics",
+        "tag": "parse-optics-line"
+      }
+    },
+    {
+      "date": {
+        "field": "vantio_optics.time",
+        "formats": [
+          "ISO8601"
+        ],
+        "target_field": "@timestamp",
+        "ignore_failure": true
+      }
+    },
+    {
+      "set": {
+        "field": "vantio_optics.machine",
+        "copy_from": "vantio_optics.system_hostname",
+        "ignore_empty_value": true
+      }
+    },
+    {
+      "set": {
+        "field": "vantio_optics.destination",
+        "copy_from": "vantio_optics.host",
+        "ignore_empty_value": true
+      }
+    },
+    {
+      "append": {
+        "field": "tags",
+        "value": [
+          "vantio-optics-unverified"
+        ],
+        "if": "ctx.vantio_optics?.verified == false"
+      }
+    },
+    {
+      "remove": {
+        "field": "message",
+        "ignore_missing": true
+      }
+    }
+  ],
+  "on_failure": [
+    {
+      "set": {
+        "field": "error.message",
+        "value": "{{ _ingest.on_failure_message }}"
+      }
+    }
+  ]
+}
