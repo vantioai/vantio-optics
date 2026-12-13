@@ -54,7 +54,7 @@ Do this once per package: `@vantio/cli`, `@vantio/agent-sdk`, and `@vantio/optic
 8. Node.js must be `>=22.14.0` and the npm CLI must be `>=11.5.1`. Provenance is attached automatically for a public package published from a public repository. Do not set `provenance` to false.
 9. Each package's `repository.url` must be `git+https://github.com/vantioai/vantio-optics.git`. That value is already set in this tree. Publish from the package directory so the monorepo `directory` field stays accurate.
 10. A new trusted publisher must complete a successful publish within 2 days or the configuration expires. After it works, revoke leftover automation tokens you no longer need (npm package settings, Publishing access, "Require two-factor authentication and disallow tokens" is the token lockdown; trusted publishers keep working).
-11. Only then delete the `publishing-disabled` job, remove `needs: publishing-disabled`, and remove `if: false` from `publish-npm`. Dispatch for a version that is not already on npm. `@vantio/cli` 0.3.27 is already on npm, so the next CLI release must be a new version. `@vantio/agent-sdk` 0.2.4 and `@vantio/optics-mcp` 0.1.2 are already on npm, so publishing them again fails until their versions change. Do not dispatch from this pull request.
+11. Only then delete the `publishing-disabled` job, remove `publishing-disabled` from `needs`, and remove `if: false` from `publish-npm`. Keep `lint-and-test-js` and `test-python` in `needs`. Dispatch for a version that is not already on npm. The publish step skips, and logs, a package whose exact version is already on npm, so a re-dispatch after a partial failure publishes only the rest. `@vantio/cli` 0.3.27 is already on npm, so the next CLI release must be a new version. `@vantio/agent-sdk` 0.2.4 and `@vantio/optics-mcp` 0.1.2 are already on npm, so publishing them again fails until their versions change. Do not dispatch from this pull request.
 
 `workflow_dispatch` validation uses the workflow file that was triggered. Keep the publish command in `publish.yml` itself. Do not hide `npm publish` behind a reusable workflow with a different filename.
 
@@ -70,14 +70,17 @@ Project: `vantio-agent-sdk`. Docs: https://docs.pypi.org/trusted-publishers/
    - Environment name: `pypi`
 3. The workflow job must set `permissions: id-token: write`, `environment: pypi`, and use `pypa/gh-action-pypi-publish` with no password and no token. The disabled job in `publish.yml` is that shape.
 4. After a publish from this repository succeeds, remove the publisher that names `vantioai/vantio-open-core` and workflow `pypi-publish.yml`. Until you remove it, open-core can still match its own workflow.
-5. Do not republish 3.1.1. The next PyPI upload from this tree is a new version. The tree's current version is 3.2.0, proposed in VAN-729. The version number skips 3.1.3, because open-core holds a different sealed 3.1.3. Confirm that version is the one you mean before you delete `publishing-disabled`, remove `needs: publishing-disabled`, and remove `if: false` from `publish-pypi`.
+5. Do not republish 3.1.1. The next PyPI upload from this tree is a new version. The tree's current version is 3.2.0, proposed in VAN-729. The version number skips 3.1.3, because open-core holds a different sealed 3.1.3. Confirm that version is the one you mean before you delete `publishing-disabled`, remove it from `needs`, and remove `if: false` from `publish-pypi`. The upload sets `skip-existing: true`, so a file already on PyPI is skipped on a re-dispatch.
 6. Do not dispatch the workflow from this pull request. Do not create a tag as part of turning the publisher around.
 
 ## What stays disabled until those steps are done
 
-`.github/workflows/publish.yml` has two parts:
+`.github/workflows/publish.yml` has three parts:
 
 - A `publishing-disabled` job that fails if someone dispatches the workflow.
-- `publish-npm` and `publish-pypi` jobs with `if: false`, so they do not run, do not request an OIDC token, and do not upload.
+- `lint-and-test-js` and `test-python`: the `ci.yml` jobs, step for step, on the dispatched commit. `test/publish-workflow.test.js` fails if they differ from `ci.yml`.
+- `publish-npm` and `publish-pypi` jobs with `if: false`, so they do not run, do not request an OIDC token, and do not upload. Both need `publishing-disabled` and both test jobs.
 
-Enabling publishing means, in order: trusted publishers point at `vantioai/vantio-optics` and `publish.yml`, GitHub environments exist, the version is new, then a reviewed change deletes `publishing-disabled`, removes `needs: publishing-disabled`, and removes `if: false`. This pull request does not do that.
+The npm job's token check accepts an unset or empty `NODE_AUTH_TOKEN`, or the placeholder `XXXXX-XXXXX-XXXXX-XXXXX` that `actions/setup-node` exports when `registry-url` is set and no token is given. Any other value fails the job, so npm publishes through OIDC only.
+
+Enabling publishing means, in order: trusted publishers point at `vantioai/vantio-optics` and `publish.yml`, GitHub environments exist, the version is new, then a reviewed change deletes `publishing-disabled`, removes it from `needs`, and removes `if: false`. This pull request does not do that.

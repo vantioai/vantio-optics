@@ -30,6 +30,7 @@ Also changed for callers:
 - `@vantio/cli`: the `vantio run` option that withheld MCP frames was removed and exits 2 with a note. The MCP block settings act like observe, with one stderr note. The MCP finding label `WOULD_BLOCK` is now `WOULD_FLAG`.
 - `@vantio/agent-sdk`: `reportAnomaly()` does not send to an ingest URL that is not http or https, that holds credentials, or that is plain http to another machine, and it does not follow redirects. It warns instead.
 - `vantio-agent-sdk`: `@shield` on a function that is not async raises `TypeError` when it is applied.
+- `@vantio/optics-mcp`: moves from zod 3 to zod 4. `tools/list` input schemas drop `"additionalProperties": false`, and validation error wording changes.
 
 ### `@vantio/cli` 0.4.0 (proposed)
 
@@ -85,6 +86,7 @@ Package: `bin/vantio.js` ships executable (VAN-254). `repository.url` names `van
 - CommonJS TypeScript consumers (`.cts`, `module` `node16`/`nodenext`) get `dist/cjs/index.d.ts` for the `require` condition, so TS1471 and TS1479 no longer appear. The build fails if an exports target is missing. Optional options accept `undefined` under `exactOptionalPropertyTypes` (VAN-591).
 - `fetchPolicy()` returns fresh copies of its lists. It still loads no policy and returns `DEFAULT_POLICY` with every control off. Its warning, and the one from `redactPII()`, say Phantom Engine is in development (Roadmap). The `VantioPolicy` fields are documented as reserved; Optics does not read them (VAN-583, VAN-600).
 - The package description and keywords name no retired product and no upgrade path.
+- The package ships its MIT `LICENSE` file.
 
 ### `@vantio/optics-mcp` 0.2.0 (proposed)
 
@@ -95,7 +97,8 @@ Package: `bin/vantio.js` ships executable (VAN-254). `repository.url` names `van
 - The machine comes from `system_hostname` (`machine` as fallback). A run is matched by exact id or a unique prefix only (VAN-590).
 - Paths read from records are masked by the same rules as the CLI. `runs_dir` and `path` are shown from `~`. A tool failure returns a fixed message, not the JavaScript error. `VANTIO_HOME` is honored, and a blank value is unset (VAN-592, VAN-214, VAN-395).
 - Tool text says Phantom Engine is in development (Roadmap). The description and `server.json` name no retired product and no upgrade path.
-- Not in this version: the move to zod 4 (VAN-586). The package still declares `zod ^3.25.0`.
+- Depends on zod 4 (`^4.6.6`, locked 4.6.7) and `@modelcontextprotocol/sdk` `^1.32.0`. zod 3.25.76 has GHSA-mrhx-c7xc-m3w5, and zod 3 has no fix (VAN-308, VAN-586). `tools/list` input schemas no longer carry `"additionalProperties": false`; unknown keys are still dropped. Validation error wording follows zod 4.
+- The package ships its MIT `LICENSE` file.
 
 ### `vantio-agent-sdk` 3.2.0 (proposed)
 
