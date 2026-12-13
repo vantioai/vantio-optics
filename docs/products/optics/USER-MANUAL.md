@@ -71,6 +71,8 @@ vantio prove --format=md --out=report.md
 
 Exit status 0 means the command finished, including an empty result. Exit status 1 means bad arguments or a file that could not be read or parsed.
 
+Next release: exit status 2 means the command finished but skipped one or more run files that could not be read or parsed. `prove --list`, `discover`, `coverage`, `destinations`, `export`, `search` without `--run`, and `prove` and `tail` without `--run` skip such a file, print one warning line per skipped file on stderr, and show the good runs. A run you name with `--run`, `--from`, or `diff` still fails with exit 1.
+
 `vantio logout` is hidden from help. It deletes `~/.vantio/config.json` only.
 
 ## How to read an outcome

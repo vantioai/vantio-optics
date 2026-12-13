@@ -74,6 +74,8 @@ vantio diff 0xabc 0xdef
 
 Exit status for these commands: 0 when the command finished, including an empty result. 1 for bad arguments, or for a file that exists but cannot be read or parsed.
 
+Next release: `prove --list`, `discover`, `coverage`, `destinations`, `export`, `search` without `--run`, and `prove` and `tail` without `--run` skip a run file that cannot be read or parsed. They print one warning line per skipped file on stderr and exit 2. A run you name with `--run`, `--from`, or `diff` still fails with exit 1.
+
 ## Coverage, destinations, and export
 
 These commands are in the CLI source in this repository and in the published npm package `@vantio/cli@0.3.27`. They are not in 0.3.24.

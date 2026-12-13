@@ -6,7 +6,7 @@ This page lists what Optics does not do, and the gaps that are easy to over-read
 
 | Item | State |
 | --- | --- |
-| Enforcement, blocking, redaction, spend caps | Phantom Engine. Free Optics records `OBSERVED` and does not apply those controls. |
+| Enforcement, blocking, redaction, spend caps | Absent. Optics records `OBSERVED` and does not apply these controls. Phantom Engine work on these controls is Roadmap. |
 | SQLite or any other database | Absent. One JSON file per trace id. |
 | `vantio ui`, `vantio doctor`, a resident daemon | Absent. |
 | New-destination flag | `vantio destinations` in this source tree flags the first connection from a program to a destination that is not on the allowlist. It does not stop the call and it does not page a person. Published since npm CLI 0.3.26. 0.3.24 does not include the command. |
@@ -54,6 +54,30 @@ Optics is a local userspace wrap started by `vantio run`. It has no kernel compo
 - A corrupt JSON file is skipped with one stderr line by the CLI readers (exit 2) and MCP, and is flagged by `status`. A named run (`--run`, `diff`) that is corrupt still exits 1.
 - Node and Python envelopes differ under the same `schema_version`. Nothing migrates them.
 
+## Calls from curl, wget, httpie, and aria2c
+
+Optics reads the command line, `curl -K` config files, and `wget -i` URL lists to find where a spawned download tool connects. These cases are not handled. The call still goes out. Items marked Next release describe how the next release reads these commands (VAN-459). They are not in the current release.
+
+- aria2c URLs with no scheme are not read.
+- Next release: curl options newer than curl 8.5.0, and unknown or ambiguous options, give one call with no host. No URL on that command line is read.
+- Next release: the host of a `-x` or `--preproxy` proxy is not recorded.
+- Next release: `--proto-default` and `--globoff` apply to the whole curl command, not to each `--next` part.
+- `wget -qi` clusters, and shortened long options for wget and httpie, are not read.
+- Next release: in Python, `subprocess.run(..., input=...)` with `curl -K -` gives one call with no host.
+- Next release: with `curl -K -` or `wget -i -`, when the child's stdin is `/dev/null` by inheritance, the call has no host.
+
+When Optics cannot read the whole config file or URL list, or skips it, it records one call with no host. It does not guess a host.
+
+IPv6 hosts show as `[::1]` from Node and `::1` from Python.
+
+Next release: `vantio coverage --json` no longer lists a call with no host as a connection to `unknown`. It counts those calls separately, as `discover` does.
+
+## Python child processes
+
+- Under `vantio run python`, each Python process records only its own calls. A Python child process started by the program does not add its calls to the parent's run record.
+- A Python program started with `os.exec*` does not add its calls either. The parent's exit step does not run on exec, so calls the parent made since its last record update can be missing.
+- The run file is named after the trace id, with characters other than letters, digits, `-`, and `_` changed to `_` and the name cut to 80 characters. Two trace ids that are the same after that share one file.
+
 ## Telemetry gap between published packages
 
 CLI 0.3.24 through 0.3.27 and published Python 3.1.1 and 3.1.2 are opt-in (`VANTIO_TELEMETRY=1`). Python 3.0.14 `shield()` sends unless disabled with `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. Describe the package the person installed. See [TELEMETRY.md](TELEMETRY.md).
@@ -64,7 +88,7 @@ The telemetry field `hosts` means customer LLM endpoint hostnames. On the CLI pi
 
 Repository tests exercise CLI commands, the Node interceptor on supported clients, telemetry allowlists, and the Python observe hooks. They are unit and integration tests in this repo. They are not a customer deployment and not a certificate. This manual does not claim an external proof tier.
 
-Not covered by those tests as a product guarantee: SQLite, retention, cross-process locking, symlink confinement of `runs/`, disk-full evidence, `SIGKILL` flush, monotonic duration, automatic exclusion of demo files, or identical Node and Python envelopes.
+Not covered by those tests as a product guarantee: SQLite, retention, cross-process locking, symlink confinement of `runs/`, disk-full evidence, `SIGKILL` flush, monotonic duration, or identical Node and Python envelopes.
 
 ## Unpublished source is not the product
 

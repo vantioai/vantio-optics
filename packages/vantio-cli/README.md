@@ -226,6 +226,8 @@ vantio discover --local --since=7d --json
 
 Run `vantio discover --help` for the same bounds.
 
+Next release: `vantio discover` and `vantio search` leave runs written by `vantio demo` out of history by default. `discover` prints how many demo runs it left out. `--include-demo` shows them. `vantio search --run=<trace id>` still finds a demo run.
+
 ---
 
 ## Coverage map
