@@ -43,7 +43,7 @@ python -c 'import vantio; print(vantio.__version__)'
 
 The printed version on a fresh PyPI install is `3.1.2`. These pages describe that published release. They do not claim this git tree's package version matches it. Telemetry stays off unless `VANTIO_TELEMETRY=1`. Read [PYTHON-GUIDE.md](PYTHON-GUIDE.md) before you describe HTTP outcomes.
 
-Pin `==3.1.2` for the current published package. An unpinned `pip install vantio-agent-sdk` follows the current PyPI release. `vantio-agent-sdk==3.0.14` remains available if you pin that older release.
+Pin `==3.1.2` for the current published package. An unpinned Python install follows whatever PyPI serves next, so these pages always pin. `vantio-agent-sdk==3.0.14` remains available if you pin that older release.
 
 ## Node SDK
 

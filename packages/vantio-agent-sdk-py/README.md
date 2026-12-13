@@ -4,13 +4,13 @@ This package is **Vantio Optics** for Python: record where the agent calls LLM A
 
 Phantom Engine is in development.
 
-> **Optics** (Free) · **Phantom Engine** (Contact Vantio) · **Enterprise** (Contact Vantio)
+> **Optics** (Free, available now) · **Phantom Engine** (Roadmap) · **Enterprise** (Roadmap)
 
 ```bash
 pip install 'vantio-agent-sdk==3.1.2'
 ```
 
-3.1.1 is the PyPI release checked on 2026-10-21. This directory's `pyproject.toml` is 3.1.2.
+3.1.2 is the PyPI latest release, checked 2026-12-13. This directory's `pyproject.toml` is 3.1.3, which is not published.
 
 Prefixing `vantio run python` without this SDK does not intercept. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
@@ -245,4 +245,4 @@ Core tracing requires only the Python standard library (`contextvars`, `asyncio`
 `hmac`, `re`). Cloud ingest and anonymous telemetry use `urllib.request` and `threading`.
 No aiohttp, no httpx, no requests.
 
-MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom](https://vantio.ai/phantom) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)
+MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom-engine](https://vantio.ai/phantom-engine) (Roadmap) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)

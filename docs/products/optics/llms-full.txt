@@ -24,12 +24,12 @@ Checked against the public registries. These pages do not claim this git tree ma
 
 | Package | Published release these pages describe |
 | --- | --- |
-| `@vantio/cli` (npm) | **0.3.27**. `npm install -g @vantio/cli` installs 0.3.27 (npm latest on 2026-11-19). |
-| `vantio-agent-sdk` (PyPI) | **3.1.2**. `pip install vantio-agent-sdk` installs 3.1.2. |
+| `@vantio/cli` (npm) | **0.3.27**. Install with `npm install -g @vantio/cli@0.3.27` (npm latest, checked 2026-12-13). |
+| `vantio-agent-sdk` (PyPI) | **3.1.2**. Install with `pip install 'vantio-agent-sdk==3.1.2'` (PyPI latest, checked 2026-12-13). The Python source in this git tree is 3.1.3 and is not published. |
 | `@vantio/agent-sdk` (npm) | **0.2.4**. This package does not write `~/.vantio/runs`. |
 | `@vantio/optics-mcp` (npm) | **0.1.2**. Read-only local log reader. |
 
-Published CLI behavior below was written against 0.3.24 unless a sentence names a later release. The npm release these pages describe is 0.3.27, which adds `vantio coverage`, `vantio destinations`, and `vantio export`, and records HTTP status for Node `http`/`https`/`http2` calls. Published Python behavior for an unpinned install is 3.1.2. Pages that name Python 3.0.14 describe that older release, which is still on PyPI if you pin it. They are not what `pip install vantio-agent-sdk` returns. These pages do not claim a wheel's files match this git tree.
+Published CLI behavior below was written against 0.3.24 unless a sentence names a later release. The npm release these pages describe is 0.3.27, which adds `vantio coverage`, `vantio destinations`, and `vantio export`, and records HTTP status for Node `http`/`https`/`http2` calls. Published Python behavior for an unpinned install is 3.1.2. Pages that name Python 3.0.14 describe that older release, which is still on PyPI if you pin it. They are not what the pinned 3.1.2 install returns. These pages do not claim a wheel's files match this git tree.
 
 An earlier pass of this manual, dated 2026-09-27, recorded Python 3.0.14 as the PyPI release. That is no longer the latest release.
 
@@ -57,7 +57,7 @@ Full narrative: [USER-MANUAL.md](USER-MANUAL.md).
 | [QUICKSTART.md](QUICKSTART.md) | Shortest path to a local record |
 | [INSTALLATION.md](INSTALLATION.md) | Packages, versions, runtimes |
 | [NODE-GUIDE.md](NODE-GUIDE.md) | `vantio run` for Node |
-| [PYTHON-GUIDE.md](PYTHON-GUIDE.md) | Published 3.0.14 and unpublished 3.1.0 |
+| [PYTHON-GUIDE.md](PYTHON-GUIDE.md) | Published 3.1.2, with the older 3.0.14 release under its own heading |
 | [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) | What can produce a record |
 | [RECORD-REFERENCE.md](RECORD-REFERENCE.md) | On-disk files, fields, read and write |
 | [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md) | Status tokens and what they mean |
@@ -272,7 +272,7 @@ The MCP reader follows `VANTIO_HOME`. `vantio discover`, `search`, `tail`, `diff
 | --- | --- |
 | Install pins | [INSTALLATION.md](INSTALLATION.md) |
 | Node flags and commands | [NODE-GUIDE.md](NODE-GUIDE.md) |
-| Python 3.0.14 versus unpublished 3.1.0 | [PYTHON-GUIDE.md](PYTHON-GUIDE.md) |
+| Published Python 3.1.2 and the older 3.0.14 release | [PYTHON-GUIDE.md](PYTHON-GUIDE.md) |
 | Field-by-field file layout | [RECORD-REFERENCE.md](RECORD-REFERENCE.md) |
 | Remove data | [UPGRADE-ROLLBACK-UNINSTALL.md](UPGRADE-ROLLBACK-UNINSTALL.md) |
 | Package history | [CHANGELOG-GUIDE.md](CHANGELOG-GUIDE.md) |
@@ -285,13 +285,13 @@ FILE: QUICKSTART.md
 
 Optics is local. A fresh CLI install needs no account and no API key. The record is metadata: host, size, timing, and process. Prompts and completions are absent from the record.
 
-Versions, checked on 2026-11-19: install `@vantio/cli@0.3.27` and, for Python, `vantio-agent-sdk==3.1.2`. This git tree is CLI 0.3.27 and Python 3.1.2. Details: [INSTALLATION.md](INSTALLATION.md).
+Versions, checked against npm and PyPI on 2026-12-13: install `@vantio/cli@0.3.27` and, for Python, `vantio-agent-sdk==3.1.2`. Those are the registry latest releases. The Python source in this git tree is 3.1.3, which is not published. Details: [INSTALLATION.md](INSTALLATION.md).
 
 ## 1. Install the CLI
 
 ```bash
 # Example status: illustrative
-npm install -g @vantio/cli
+npm install -g @vantio/cli@0.3.27
 vantio --version
 ```
 
@@ -365,7 +365,7 @@ A call that never hit a wrapped library, or a host outside the catalog, produces
 ## Next
 
 - Node details: [NODE-GUIDE.md](NODE-GUIDE.md)
-- Python 3.0.14 versus unpublished 3.1.0: [PYTHON-GUIDE.md](PYTHON-GUIDE.md)
+- Published Python 3.1.2 and the older 3.0.14 release: [PYTHON-GUIDE.md](PYTHON-GUIDE.md)
 - Privacy: [PRIVACY-AND-SECURITY.md](PRIVACY-AND-SECURITY.md)
 
 ========================================================================
@@ -417,7 +417,7 @@ python -c 'import vantio; print(vantio.__version__)'
 
 The printed version on a fresh PyPI install is `3.1.2`. These pages describe that published release. They do not claim this git tree's package version matches it. Telemetry stays off unless `VANTIO_TELEMETRY=1`. Read [PYTHON-GUIDE.md](PYTHON-GUIDE.md) before you describe HTTP outcomes.
 
-Pin `==3.1.2` for the current published package. An unpinned `pip install vantio-agent-sdk` follows the current PyPI release. `vantio-agent-sdk==3.0.14` remains available if you pin that older release.
+Pin `==3.1.2` for the current published package. An unpinned Python install follows whatever PyPI serves next, so these pages always pin. `vantio-agent-sdk==3.0.14` remains available if you pin that older release.
 
 ## Node SDK
 
@@ -573,7 +573,7 @@ These pages describe the published PyPI release `vantio-agent-sdk` 3.1.2. They d
 | --- | --- |
 | Package | `vantio-agent-sdk` |
 | Version | **3.1.2** |
-| `pip install vantio-agent-sdk` | Installs 3.1.2 |
+| `pip install 'vantio-agent-sdk==3.1.2'` | Installs 3.1.2 |
 | Telemetry gate | Off unless `VANTIO_TELEMETRY=1` |
 | `schema_status` on the run file | `unstable-pre-1.0` |
 
@@ -652,7 +652,7 @@ A local check of the published 3.0.14 wheel, using `urllib.request.urlopen` agai
 
 ## Published 3.1.1, from the 3.1.0 record
 
-`pip install vantio-agent-sdk` on 2026-10-21 installed 3.1.1. The package changelog records 3.1.1 as no SDK behavior change from 3.1.0. The 3.1.1 wheel writes `vantio_run_log` `"1"`, `schema_version` 2, `schema_status` `unstable-pre-1.0`, and `workflow` `sight_loop`. These pages do not claim this git tree matches that wheel. The published release these pages describe is 3.1.2.
+An unpinned Python install on 2026-10-21 returned 3.1.1. The package changelog records 3.1.1 as no SDK behavior change from 3.1.0. The 3.1.1 wheel writes `vantio_run_log` `"1"`, `schema_version` 2, `schema_status` `unstable-pre-1.0`, and `workflow` `sight_loop`. These pages do not claim this git tree matches that wheel. The published release these pages describe is 3.1.2.
 
 The bullets below are the 3.1.0 record published as 3.1.1.
 
@@ -1183,7 +1183,7 @@ vantio --version
 python -c 'import vantio; print(vantio.__version__)'
 ```
 
-Expect CLI `0.3.27`. Expect Python `3.0.14` on a PyPI install. Python `3.1.0` means this git tree, not the published package.
+Expect CLI `0.3.27` and Python `3.1.2` when you installed the pinned versions in [INSTALLATION.md](INSTALLATION.md). Python `3.1.3` means you imported the source in this git tree, which is not published. Python `3.0.14` means you pinned that older release; its behavior is under [shield() on 3.0.14](PYTHON-GUIDE.md#shield-on-3014).
 
 ## No run file
 
@@ -1437,10 +1437,10 @@ Use this file before answering questions about Vantio Optics. The version-matche
 
 | Install command people actually run | Version you may describe as installed |
 | --- | --- |
-| `npm install -g @vantio/cli` | `@vantio/cli@0.3.27` (npm latest on 2026-11-19) |
-| `pip install vantio-agent-sdk` | `vantio-agent-sdk==3.1.2` (PyPI latest on 2026-11-19) |
+| `npm install -g @vantio/cli@0.3.27` | `@vantio/cli@0.3.27` (npm latest, checked 2026-12-13) |
+| `pip install 'vantio-agent-sdk==3.1.2'` | `vantio-agent-sdk==3.1.2` (PyPI latest, checked 2026-12-13) |
 
-This git tree contains CLI **0.3.27** and Python **3.1.2**, the same versions the registries serve. Describe only commands in `vantio --help` for 0.3.27 as part of `npm install -g @vantio/cli`. Python 3.0.14 is an older pin, not the unpinned install.
+The registries serve CLI **0.3.27** and Python **3.1.2** (checked 2026-12-13). This git tree's CLI source is 0.3.27. Its Python source is 3.1.3, which is not published; do not describe 3.1.3 as installable. Describe only commands in `vantio --help` for 0.3.27 as part of `npm install -g @vantio/cli@0.3.27`. Python 3.0.14 is an older pin, not the unpinned install.
 
 `contract_version` is `unstable-pre-1.0`. Command `--json` output carries `schema_status` `unstable-pre-1.0` and may change. There is no stable public schema.
 
@@ -1543,7 +1543,7 @@ When a later manual version is cut, it should name the registry versions it was 
 
 The product name in this manual is Vantio Optics. Older package summaries contain the phrase Sight Loop. Published Python run files still store `workflow` `sight_loop`. Support should recognize the string and should not use it as the name of the product.
 
-Gate is an internal name. Phantom Engine is in development. Gate is not a current standalone public SKU. This manual does not document it as something to install.
+Older published package summaries name a product and a price that are retired and not sold. Phantom Engine is Roadmap. This manual does not document either as something to install or buy.
 
 ========================================================================
 FILE: VERSION-METADATA.json

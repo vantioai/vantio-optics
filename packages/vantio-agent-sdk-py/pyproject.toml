@@ -41,7 +41,7 @@ classifiers = [
 [project.urls]
 Homepage = "https://vantio.ai"
 Optics = "https://vantio.ai/optics"
-"Phantom Engine" = "https://vantio.ai/phantom"
+"Phantom Engine (Roadmap)" = "https://vantio.ai/phantom-engine"
 Enterprise = "https://vantio.ai/enterprise"
 Pricing = "https://vantio.ai/pricing"
 Repository = "https://github.com/vantioai/vantio-open-core"

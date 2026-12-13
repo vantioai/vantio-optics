@@ -126,7 +126,7 @@ The MCP reader follows `VANTIO_HOME`. `vantio discover`, `search`, `tail`, `diff
 | --- | --- |
 | Install pins | [INSTALLATION.md](INSTALLATION.md) |
 | Node flags and commands | [NODE-GUIDE.md](NODE-GUIDE.md) |
-| Python 3.0.14 versus unpublished 3.1.0 | [PYTHON-GUIDE.md](PYTHON-GUIDE.md) |
+| Published Python 3.1.2 and the older 3.0.14 release | [PYTHON-GUIDE.md](PYTHON-GUIDE.md) |
 | Field-by-field file layout | [RECORD-REFERENCE.md](RECORD-REFERENCE.md) |
 | Remove data | [UPGRADE-ROLLBACK-UNINSTALL.md](UPGRADE-ROLLBACK-UNINSTALL.md) |
 | Package history | [CHANGELOG-GUIDE.md](CHANGELOG-GUIDE.md) |

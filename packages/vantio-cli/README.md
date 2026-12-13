@@ -12,7 +12,7 @@
 npm install -g @vantio/cli@0.3.27
 ```
 
-0.3.24 is the npm release checked on 2026-10-21. This directory's `package.json` is 0.3.27. There is no curl installer at `https://vantio.ai/install.sh`. [vantio.ai/install](https://vantio.ai/install) goes to the install docs. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
+0.3.27 is the npm latest release, checked 2026-12-13. This directory's `package.json` is 0.3.27. There is no curl installer at `https://vantio.ai/install.sh`. [vantio.ai/install](https://vantio.ai/install) goes to the install docs. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
 ---
 
@@ -91,10 +91,9 @@ Your code doesn't change. Your agent runs normally. Observed calls are recorded 
 ```bash
 vantio run --summary node agent.js   # print a run summary on exit
 vantio run --json node agent.js      # unstable JSON run record on stdout
-vantio run --mcp-enforce node agent.js
 ```
 
-`vantio run` loads in-process MCP awareness for Node, and the same library for Python child-process stdio. The default is observe, and injection and rug-pull stay on log. `--mcp-enforce` is a CLI flag. `VANTIO_MCP_AWARENESS=off` does not load awareness. The path does not add a proxy process. Payload text is not stored. Phantom Engine is in development.
+`vantio run` loads in-process MCP awareness for Node, and the same library for Python child-process stdio. The default is observe, and injection and rug-pull stay on log. Published 0.3.27 also accepts `--mcp-enforce` (and `VANTIO_MCP_MODE=enforce`), which withholds MCP frames that match its injection or rug-pull rules. That flag is not part of observe-only Optics, is not a security control, and is planned for removal. Do not use it. `VANTIO_MCP_AWARENESS=off` does not load awareness. The path does not add a proxy process. Payload text is not stored. Phantom Engine is in development.
 
 **`--json`** on `run`, `demo`, `status`, `discover`, `prove`, `search`, `tail`, `diff`, `coverage`, `destinations`, and `export` prints `"schema_status": "unstable-pre-1.0"`. That shape may change without notice. Field mapping to OpenTelemetry GenAI terms is documented in [docs/optics-otel-mapping.md](../../docs/optics-otel-mapping.md). `vantio export --otlp` sends OTLP/HTTP JSON. `vantio export --otlp-grpc` sends the same fields as unary OTLP/gRPC over HTTP/2. Optics does not start a collector.
 

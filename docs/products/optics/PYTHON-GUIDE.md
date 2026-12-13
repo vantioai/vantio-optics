@@ -6,7 +6,7 @@ These pages describe the published PyPI release `vantio-agent-sdk` 3.1.2. They d
 | --- | --- |
 | Package | `vantio-agent-sdk` |
 | Version | **3.1.2** |
-| `pip install vantio-agent-sdk` | Installs 3.1.2 |
+| `pip install 'vantio-agent-sdk==3.1.2'` | Installs 3.1.2 |
 | Telemetry gate | Off unless `VANTIO_TELEMETRY=1` |
 | `schema_status` on the run file | `unstable-pre-1.0` |
 
@@ -85,7 +85,7 @@ A local check of the published 3.0.14 wheel, using `urllib.request.urlopen` agai
 
 ## Published 3.1.1, from the 3.1.0 record
 
-`pip install vantio-agent-sdk` on 2026-10-21 installed 3.1.1. The package changelog records 3.1.1 as no SDK behavior change from 3.1.0. The 3.1.1 wheel writes `vantio_run_log` `"1"`, `schema_version` 2, `schema_status` `unstable-pre-1.0`, and `workflow` `sight_loop`. These pages do not claim this git tree matches that wheel. The published release these pages describe is 3.1.2.
+An unpinned Python install on 2026-10-21 returned 3.1.1. The package changelog records 3.1.1 as no SDK behavior change from 3.1.0. The 3.1.1 wheel writes `vantio_run_log` `"1"`, `schema_version` 2, `schema_status` `unstable-pre-1.0`, and `workflow` `sight_loop`. These pages do not claim this git tree matches that wheel. The published release these pages describe is 3.1.2.
 
 The bullets below are the 3.1.0 record published as 3.1.1.
 

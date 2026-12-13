@@ -12,12 +12,12 @@ Checked against the public registries. These pages do not claim this git tree ma
 
 | Package | Published release these pages describe |
 | --- | --- |
-| `@vantio/cli` (npm) | **0.3.27**. `npm install -g @vantio/cli` installs 0.3.27 (npm latest on 2026-11-19). |
-| `vantio-agent-sdk` (PyPI) | **3.1.2**. `pip install vantio-agent-sdk` installs 3.1.2. |
+| `@vantio/cli` (npm) | **0.3.27**. Install with `npm install -g @vantio/cli@0.3.27` (npm latest, checked 2026-12-13). |
+| `vantio-agent-sdk` (PyPI) | **3.1.2**. Install with `pip install 'vantio-agent-sdk==3.1.2'` (PyPI latest, checked 2026-12-13). The Python source in this git tree is 3.1.3 and is not published. |
 | `@vantio/agent-sdk` (npm) | **0.2.4**. This package does not write `~/.vantio/runs`. |
 | `@vantio/optics-mcp` (npm) | **0.1.2**. Read-only local log reader. |
 
-Published CLI behavior below was written against 0.3.24 unless a sentence names a later release. The npm release these pages describe is 0.3.27, which adds `vantio coverage`, `vantio destinations`, and `vantio export`, and records HTTP status for Node `http`/`https`/`http2` calls. Published Python behavior for an unpinned install is 3.1.2. Pages that name Python 3.0.14 describe that older release, which is still on PyPI if you pin it. They are not what `pip install vantio-agent-sdk` returns. These pages do not claim a wheel's files match this git tree.
+Published CLI behavior below was written against 0.3.24 unless a sentence names a later release. The npm release these pages describe is 0.3.27, which adds `vantio coverage`, `vantio destinations`, and `vantio export`, and records HTTP status for Node `http`/`https`/`http2` calls. Published Python behavior for an unpinned install is 3.1.2. Pages that name Python 3.0.14 describe that older release, which is still on PyPI if you pin it. They are not what the pinned 3.1.2 install returns. These pages do not claim a wheel's files match this git tree.
 
 An earlier pass of this manual, dated 2026-09-27, recorded Python 3.0.14 as the PyPI release. That is no longer the latest release.
 
@@ -45,7 +45,7 @@ Full narrative: [USER-MANUAL.md](USER-MANUAL.md).
 | [QUICKSTART.md](QUICKSTART.md) | Shortest path to a local record |
 | [INSTALLATION.md](INSTALLATION.md) | Packages, versions, runtimes |
 | [NODE-GUIDE.md](NODE-GUIDE.md) | `vantio run` for Node |
-| [PYTHON-GUIDE.md](PYTHON-GUIDE.md) | Published 3.0.14 and unpublished 3.1.0 |
+| [PYTHON-GUIDE.md](PYTHON-GUIDE.md) | Published 3.1.2, with the older 3.0.14 release under its own heading |
 | [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) | What can produce a record |
 | [RECORD-REFERENCE.md](RECORD-REFERENCE.md) | On-disk files, fields, read and write |
 | [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md) | Status tokens and what they mean |
