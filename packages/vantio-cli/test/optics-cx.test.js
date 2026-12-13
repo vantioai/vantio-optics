@@ -296,10 +296,10 @@ describe("empty results and usage errors", () => {
         assert.equal(result.code, 1, args.join(" "));
         assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, STACK);
       }
-      // Not named: skipped with one line (VAN-404).
+      // Not named: skipped with one line, exit 2 (VAN-404).
       for (const args of [["search", "openai"], ["tail"], ["discover"]]) {
         const result = await runCli(args, { HOME: home });
-        assert.equal(result.code, 0, args.join(" "));
+        assert.equal(result.code, 2, args.join(" "));
         assert.match(result.stderr, /skipped .*0xbroken\.json: could not read the file/);
         assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, STACK);
       }

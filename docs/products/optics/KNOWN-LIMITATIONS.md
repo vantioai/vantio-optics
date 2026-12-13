@@ -39,7 +39,7 @@ Unsupported paths in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md) are unobserved. Th
 - The published PyPI summary and the MCP package description still contain that older phrase. This manual does not adopt it.
 - `vantio prove` HTML and MCP Markdown do not show the same columns.
 - `prove --from` can render JSON that Optics did not write.
-- A corrupt JSON file is skipped with one stderr line by the CLI readers and MCP, and is flagged by `status`. A named run (`--run`, `diff`) that is corrupt still exits 1.
+- A corrupt JSON file is skipped with one stderr line by the CLI readers (exit 2) and MCP, and is flagged by `status`. A named run (`--run`, `diff`) that is corrupt still exits 1.
 - Node and Python envelopes differ under the same `schema_version`. Nothing migrates them.
 
 ## Telemetry gap between published packages

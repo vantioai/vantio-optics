@@ -1,6 +1,7 @@
-// VAN-404: one run record that is cut short or is not valid JSON is skipped
-// with one stderr line, and the reader still reads the other runs. Only a run
-// the user named (--run, or the two runs of diff) stops the command with exit 1.
+// VAN-404 (owner decision, option 3): one run record that is cut short or is
+// not valid JSON is skipped with one stderr line, the reader still reads the
+// other runs, and the command exits 2. Nothing skipped is exit 0. A run the
+// user named (--run, or the two runs of diff) that cannot be read is exit 1.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -60,7 +61,7 @@ function skipLines(stderr, cmd) {
 }
 
 describe("VAN-404: readers skip an unreadable run record", () => {
-  test("list, search, discover, tail and the latest prove read the other runs", async () => {
+  test("list, search, discover, tail and the latest prove read the other runs and exit 2", async () => {
     const home = homeWithBrokenRecord();
     try {
       for (const [cmd, args] of [
@@ -71,7 +72,7 @@ describe("VAN-404: readers skip an unreadable run record", () => {
         ["prove", ["prove", "--format=md"]],
       ]) {
         const result = await runCli(args, home);
-        assert.equal(result.code, 0, `${args.join(" ")}: ${result.stderr}`);
+        assert.equal(result.code, 2, `${args.join(" ")}: ${result.stderr}`);
         assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, STACK);
         const lines = skipLines(result.stderr, cmd);
         assert.equal(lines.length, 1, `${args.join(" ")} names the broken file once: ${result.stderr}`);
@@ -83,22 +84,27 @@ describe("VAN-404: readers skip an unreadable run record", () => {
     }
   });
 
-  test("--json counts the skipped record as skipped_records and keeps stdout JSON", async () => {
+  test("--json exits 2, counts skipped_records, and keeps the warning on stderr only", async () => {
     const home = homeWithBrokenRecord();
     try {
       for (const [cmd, args] of [
         ["prove", ["prove", "--list", "--json"]],
+        ["prove", ["prove", "--json"]],
+        ["tail", ["tail", "--json"]],
         ["search", ["search", "openai", "--json"]],
         ["discover", ["discover", "--json"]],
         ["coverage", ["coverage", "--json"]],
         ["destinations", ["destinations", "--json"]],
       ]) {
         const result = await runCli(args, home);
-        assert.equal(result.code, 0, `${args.join(" ")}: ${result.stderr}`);
+        assert.equal(result.code, 2, `${args.join(" ")}: ${result.stderr}`);
         const body = JSON.parse(result.stdout);
         assert.equal(body.skipped_records, 1, `${args.join(" ")} skipped_records`);
+        assert.doesNotMatch(result.stdout, /skipped |could not read/, `${args.join(" ")} warning stays off stdout`);
         assert.equal(skipLines(result.stderr, cmd).length, 1, `${args.join(" ")} stderr line`);
       }
+      const latest = JSON.parse((await runCli(["prove", "--json"], home)).stdout);
+      assert.equal(latest.trace_id, GOOD, "the latest readable run is shown");
       const list = JSON.parse((await runCli(["prove", "--list", "--json"], home)).stdout);
       assert.deepEqual(list.runs.map((run) => run.trace_id), [GOOD]);
     } finally {
@@ -106,7 +112,7 @@ describe("VAN-404: readers skip an unreadable run record", () => {
     }
   });
 
-  test("a cut-short MCP observation line is skipped, not an error", async () => {
+  test("a cut-short MCP observation line is skipped and counted, exit 2", async () => {
     const home = homeWithBrokenRecord();
     try {
       writeFileSync(
@@ -114,9 +120,22 @@ describe("VAN-404: readers skip an unreadable run record", () => {
         `${JSON.stringify({ schema: "vantio.mcp_observation.v1", tool_name: "tools/read", method: "tools/call" })}\n{"schema":"vantio.mcp_obs`,
       );
       const result = await runCli(["coverage", "--json"], home);
-      assert.equal(result.code, 0, result.stderr);
+      assert.equal(result.code, 2, result.stderr);
       assert.equal(JSON.parse(result.stdout).skipped_records, 2);
       assert.match(result.stderr, /mcp-observations\.jsonl:2: could not read the line/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("every reader's help names exit 2 for skipped run files", async () => {
+    const home = mkdtempSync(join(tmpdir(), "vantio-van404-help-"));
+    try {
+      for (const cmd of ["prove", "tail", "search", "discover", "coverage", "destinations", "export"]) {
+        const result = await runCli([cmd, "--help"], home);
+        assert.equal(result.code, 0, cmd);
+        assert.match(result.stdout, /Exit status:.* 2 [^.]*run files could not be read or parsed and were skipped/, cmd);
+      }
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -141,14 +160,24 @@ describe("VAN-404: readers skip an unreadable run record", () => {
     }
   });
 
-  test("negative: a clean runs folder prints no skip line and counts 0", async () => {
+  test("negative: a clean runs folder exits 0, prints no skip line and counts 0", async () => {
     const home = homeWithBrokenRecord();
     try {
       rmSync(join(home, ".vantio", "runs", `${BROKEN}.json`));
-      const result = await runCli(["search", "openai", "--json"], home);
-      assert.equal(result.code, 0, result.stderr);
-      assert.equal(JSON.parse(result.stdout).skipped_records, 0);
-      assert.equal(skipLines(result.stderr, "search").length, 0);
+      for (const [cmd, args] of [
+        ["prove", ["prove", "--list", "--json"]],
+        ["prove", ["prove", "--json"]],
+        ["tail", ["tail", "--json"]],
+        ["search", ["search", "openai", "--json"]],
+        ["discover", ["discover", "--json"]],
+        ["coverage", ["coverage", "--json"]],
+        ["destinations", ["destinations", "--json"]],
+      ]) {
+        const result = await runCli(args, home);
+        assert.equal(result.code, 0, `${args.join(" ")}: ${result.stderr}`);
+        assert.equal(JSON.parse(result.stdout).skipped_records, 0, args.join(" "));
+        assert.equal(skipLines(result.stderr, cmd).length, 0, args.join(" "));
+      }
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

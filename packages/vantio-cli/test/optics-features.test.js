@@ -548,8 +548,8 @@ describe("vantio coverage, destinations, and export", () => {
     try {
       writeFileSync(join(fresh, ".vantio", "runs", "broken.json"), "{");
       const broken = await runCli(["coverage"], { HOME: fresh });
-      // VAN-404: the other records are still read.
-      assert.equal(broken.code, 0, broken.stderr);
+      // VAN-404: the other records are still read; exit 2 says one was skipped.
+      assert.equal(broken.code, 2, broken.stderr);
       assert.match(broken.stderr, /vantio coverage: skipped .*broken\.json: could not read the file/);
       const missing = await runCli(["coverage", "--allowlist=/no/such/allowlist.json"], { HOME: fresh });
       assert.equal(missing.code, 1);

@@ -32,15 +32,15 @@ Browser traffic, a second language runtime, and a subprocess that drops the wrap
 
 ## A bad file is skipped
 
-When a `.json` file in the runs folder cannot be read or is not valid JSON, for example a record cut short by a crash, the readers skip it and read the other runs. `vantio prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations`, and `export` print one stderr line per skipped file:
+When a `.json` file in the runs folder cannot be read or is not valid JSON, for example a record cut short by a crash, the readers skip it, read the other runs, and exit 2. `vantio prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations`, and `export` print one stderr line per skipped file:
 
 ```
 vantio search: skipped /home/me/.vantio/runs/0xabc.json: could not read the file (Unexpected end of JSON input)
 ```
 
-With `--json`, stdout stays the JSON document and `skipped_records` counts the file. A cut-short line in `mcp-observations.jsonl` is skipped and counted the same way. The MCP server skips the file, writes the same line, and counts it in `skipped_records`.
+Exit 2 means the command finished but left one or more files out. Exit 0 means nothing was skipped. With `--json`, stdout stays the JSON document, `skipped_records` counts the file, and the line goes to stderr only. `prove --json` and `tail --json` for the most recent run count the files skipped while picking it. A cut-short line in `mcp-observations.jsonl` is skipped and counted the same way. The MCP server skips the file, writes the same line, and counts it in `skipped_records`.
 
-The command exits 1 only when the bad file is a run you named: `prove --run`, `tail --run`, `search --run`, or either run of `diff`. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`.
+The command exits 1 instead when the bad file is a run you named: `prove --run`, `tail --run`, `search --run`, or either run of `diff`. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`.
 
 Move the bad file aside, or fix the JSON, to stop the line. Optics does not rebuild an empty store for you.
 

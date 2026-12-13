@@ -141,7 +141,7 @@ Options:
   --local             Same local history (accepted; this command is always local)
   -h, --help          Show this help
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio discover
@@ -183,7 +183,7 @@ Examples:
   vantio prove --format=md                   → Markdown to stdout
   vantio prove --format=html --out=report.html
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or the file named by --run or --from cannot be read or parsed. 2 completed (--list or the most recent run), but one or more run files could not be read or parsed and were skipped, one stderr line each.
 `;
 
 const SEARCH_HELP = `\
@@ -209,7 +209,7 @@ Options:
 Runs written by \`vantio demo\` are left out unless --include-demo is given or
 --run names one, and stderr names how many were left out.
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or the run named by --run cannot be read or parsed. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio search openai
@@ -249,7 +249,7 @@ Examples:
   vantio tail --run=0x1a2b3c4d
   vantio tail -f
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or the run named by --run cannot be read or parsed. 2 completed (the most recent run), but one or more run files could not be read or parsed and were skipped, one stderr line each.
 `;
 
 const DIFF_HELP = `\
@@ -1007,6 +1007,8 @@ function proofJson(log) {
     // VAN-611: how the program ended, as `vantio run` wrote it.
     exit_code: record.exit.code,
     exit_signal: record.exit.signal,
+    // VAN-404: run files skipped while picking the latest run. 0 with --run.
+    skipped_records: latestRunSkips,
     signed: false,
     unsigned_note: record.unsigned_note,
     trace_id: log.trace_id || null,
@@ -1128,7 +1130,7 @@ function listRuns(dir, asJson = false) {
           const loaded = readJsonFile(join(dir, f));
           if (loaded.unreadable || loaded.corrupt) {
             skippedRecords++;
-            process.stderr.write(skippedLine("prove", join(dir, f), unreadableKind(loaded.error)));
+            process.stderr.write(skippedLine("prove", join(dir, f), skipUnreadable(loaded.error)));
             return null;
           }
           const log = loaded.json;
@@ -1310,10 +1312,16 @@ function failUnreadable(cmd, path, err) {
   process.exit(1);
 }
 
-// VAN-404: a run file that cannot be read or is not valid JSON (for example a
-// record cut short by a crash) is skipped with one stderr line, and the other
-// runs are still read. Only a run the user named stops the command.
-function unreadableKind(err) {
+// VAN-404 (owner decision, option 3): a run file that cannot be read or is
+// not valid JSON (for example a record cut short by a crash) is skipped with
+// one stderr line, the other runs are still read, and the command exits 2. A
+// run the user named that cannot be read is still exit 1.
+const EXIT_SKIPPED = 2;
+// Records skipped while picking the latest run, for prove --json and tail --json.
+let latestRunSkips = 0;
+
+function skipUnreadable(err) {
+  if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
   const detail = err && err.message ? String(err.message).split("\n")[0] : "unknown error";
   return { kind: "unreadable", reason: `could not read the file (${detail})` };
 }
@@ -1337,12 +1345,14 @@ function findMostRecentRun(dir, onSkip = null) {
       // prove --list, search, discover and coverage skip it too. A file that
       // could not be read or parsed is skipped with one line (VAN-404).
       if (loaded.unreadable || loaded.corrupt) {
-        if (onSkip) onSkip(p, unreadableKind(loaded.error));
+        latestRunSkips++;
+        if (onSkip) onSkip(p, skipUnreadable(loaded.error));
         continue;
       }
       if (log?.vantio_run_log !== "1") continue;
       const kind = classifyRunRecord(log);
       if (!isReadable(kind)) {
+        latestRunSkips++;
         if (onSkip) onSkip(p, kind);
         continue;
       }
@@ -1492,7 +1502,7 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       if (loaded.unreadable || loaded.corrupt) {
         // VAN-404: one stderr line, even with --json; stdout stays the JSON.
         skippedRecords++;
-        process.stderr.write(skippedLine("discover", filePath, unreadableKind(loaded.error)));
+        process.stderr.write(skippedLine("discover", filePath, skipUnreadable(loaded.error)));
         continue;
       }
       const log = loaded.json;
@@ -1679,7 +1689,7 @@ function listValidRunEntries(dir, sinceMs = null, onSkip = null) {
     try {
       const loaded = readJsonFile(p);
       if (loaded.unreadable || loaded.corrupt) {
-        if (onSkip) onSkip(p, unreadableKind(loaded.error));
+        if (onSkip) onSkip(p, skipUnreadable(loaded.error));
         continue;
       }
       const log = loaded.json;
@@ -1882,6 +1892,8 @@ function printTailCalls(log, lines, asJson, showAll) {
       total_calls: counted.length,
       ...(hasNoHostField(log) ? { calls_without_host: noHost } : {}),
       shown: shown.length,
+      // VAN-404: run files skipped while picking the latest run. 0 with --run.
+      skipped_records: latestRunSkips,
       // From the whole run's counted calls, not from the rows shown, so that
       // `-n 1` says what prove, search and the run summary say.
       optics_status: rollupCalls(counted).opticsStatus,

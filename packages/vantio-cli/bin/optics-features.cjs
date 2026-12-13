@@ -128,7 +128,7 @@ Options:
   --include-demo           Also read runs written by vantio demo (left out by default)
   -h, --help               Show this help
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, or an allowlist or other named file that cannot be read or parsed. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio coverage
@@ -164,7 +164,7 @@ Options:
   --include-demo           Also read runs written by vantio demo (left out by default)
   -h, --help               Show this help
 
-Exit status: 0 completed, including no new destination. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including no new destination. 1 bad arguments, or an allowlist or other named file that cannot be read or parsed. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio destinations
@@ -222,7 +222,7 @@ before records carried an origin) is unknown. It is not read as real traffic,
 and export leaves it out unless --include-unknown is given. --follow applies
 the same rule to each live event and names what it left out on stderr.
 
-Exit status: 0 when every selected destination accepted the batch, including an empty batch that is not sent. 1 bad arguments, an unreadable file, or a destination that did not accept the batch.
+Exit status: 0 when every selected destination accepted the batch, including an empty batch that is not sent. 1 bad arguments, an unreadable named file, or a destination that did not accept the batch. 2 the batch was accepted, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio export --otlp=http://127.0.0.1:4318
@@ -558,7 +558,7 @@ function listRunLogs(roots) {
       if (loaded.error) {
         // VAN-404: one unreadable or cut-short record is skipped with one
         // line; the other records are still read.
-        skipped.push({ path, kind: unreadableKind(loaded.error) });
+        skipped.push({ path, kind: skipUnreadable(`could not read the file (${detailOf(loaded.error)})`) });
         continue;
       }
       const log = loaded.json;
@@ -581,9 +581,14 @@ function normalizeMcpRecord(record) {
   return { ...record, decision: { ...record.decision, action: "WOULD_FLAG" } };
 }
 
-// VAN-404: the reason a record that could not be read is skipped.
-function unreadableKind(err) {
-  return { kind: "unreadable", reason: `could not read the file (${detailOf(err)})` };
+// VAN-404 (owner decision, option 3): a record that could not be read is
+// skipped with one stderr line, the other records are still read, and the
+// command exits 2.
+const EXIT_SKIPPED = 2;
+
+function skipUnreadable(reason) {
+  if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
+  return { kind: "unreadable", reason };
 }
 
 function listMcpRecords(roots) {
@@ -609,7 +614,7 @@ function listMcpRecords(roots) {
         json = JSON.parse(lines[i]);
       } catch (err) {
         // A line cut short (VAN-404) is skipped; the other lines are read.
-        skipped.push({ path: `${path}:${i + 1}`, kind: { kind: "unreadable", reason: `could not read the line (${detailOf(err)})` } });
+        skipped.push({ path: `${path}:${i + 1}`, kind: skipUnreadable(`could not read the line (${detailOf(err)})`) });
         continue;
       }
       if (json && json.schema === "vantio.mcp_observation.v1") records.push(maskMcpRecord(normalizeMcpRecord(json)));
