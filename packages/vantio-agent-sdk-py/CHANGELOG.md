@@ -79,6 +79,6 @@ Packaging metadata correction only. No SDK behavior change.
 
 Packaging metadata only. PyPI long description and project URLs matched the public ladder then in effect. Continuous Assurance is named as the platform trust loop, not a fifth product. No SDK behavior change.
 
-> **Historical note:** this release originally listed Gate as a separate paid SKU. Gate is the
-> internal name for the Enforce function set inside Phantom Engine; it is not a current standalone
+> **Historical note:** this release originally listed Gate as a separate paid SKU. Gate was an
+> internal name for planned Phantom Engine controls (Roadmap); it is not a current standalone
 > public product.
