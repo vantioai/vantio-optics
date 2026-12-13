@@ -8,7 +8,7 @@ vantio --version
 python -c 'import vantio; print(vantio.__version__)'
 ```
 
-Expect CLI `0.3.27`. Expect Python `3.0.14` on a PyPI install. Python `3.1.0` means this git tree, not the published package.
+Expect CLI `0.3.27` and Python `3.1.2` when you installed the pinned versions in [INSTALLATION.md](INSTALLATION.md). Python `3.1.3` means you imported the source in this git tree, which is not published. Python `3.0.14` means you pinned that older release; its behavior is under [shield() on 3.0.14](PYTHON-GUIDE.md#shield-on-3014).
 
 ## No run file
 
@@ -28,11 +28,11 @@ Expect CLI `0.3.27`. Expect Python `3.0.14` on a PyPI install. Python `3.1.0` me
 
 Confirm the client is in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md). Then confirm the hostname. Then confirm the process was the wrapped one (`trace_id` printed on stderr at `vantio run` start: `run trace_id=…`).
 
-Browser traffic, a second language runtime, and a subprocess that drops the wrapper will not appear. Say `NOT_OBSERVED`. Do not say the call was blocked.
+Browser traffic, a second language runtime, and a subprocess that drops the wrapper will not appear. Say `NOT_OBSERVED`.
 
 ## Commands exit 1 on a bad file
 
-`vantio search`, `vantio discover`, and `vantio prove --list` exit 1 when a `.json` file in the reader directory is unreadable or is not valid JSON. One corrupt file blocks those commands. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`. The MCP reader skips corrupt files. The same directory does not have one error policy.
+`vantio search`, `vantio discover`, and `vantio prove --list` exit 1 when a `.json` file in the reader directory is unreadable or is not valid JSON. One corrupt file makes those commands exit 1. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`. The MCP reader skips corrupt files. The same directory does not have one error policy.
 
 Move the bad file aside, or fix the JSON, and retry. Optics does not rebuild an empty store for you.
 

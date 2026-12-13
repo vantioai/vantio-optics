@@ -24,13 +24,13 @@ async def run_agent():
     ...
 ```
 
-Or keep the script unchanged and start it with `vantio run python agent.py` after installing 3.1.1. Confirm a supported call appears in `vantio tail` before you treat the process as covered.
+Or keep the script unchanged and start it with `vantio run python agent.py` after installing 3.1.2. Confirm an in-scope call appears in `vantio tail` before you treat the process as covered.
 
 v2 files, if you still have them, are not migrated. The CLI accepts JSON objects that carry `vantio_run_log` `"1"` and does not convert older shapes.
 
 ## From Python 3.0.x to 3.1.1
 
-3.1.1 is the current PyPI release. Read [PYTHON-GUIDE.md](PYTHON-GUIDE.md) before you upgrade from 3.0.14. The 3.1.0 record, which 3.1.1 publishes without a further behavior change, differs from 3.0.14 in these ways:
+3.1.2 is the published PyPI release these pages describe. 3.1.1 remains on PyPI if you pin it. Read [PYTHON-GUIDE.md](PYTHON-GUIDE.md) before you upgrade from 3.0.14. The 3.1.0 record, which 3.1.1 publishes without a further behavior change, differs from 3.0.14 in these ways:
 
 - `ok` follows HTTP status (false for 400–599)
 - Extra outcome fields and `schema_status` on the Python run file

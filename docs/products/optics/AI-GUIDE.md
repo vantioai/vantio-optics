@@ -6,10 +6,10 @@ Use this file before answering questions about Vantio Optics. The version-matche
 
 | Install command people actually run | Version you may describe as installed |
 | --- | --- |
-| `npm install -g @vantio/cli` | `@vantio/cli@0.3.27` (npm latest on 2026-11-19) |
-| `pip install vantio-agent-sdk` | `vantio-agent-sdk==3.1.2` (PyPI latest on 2026-11-19) |
+| `npm install -g @vantio/cli@0.3.27` | `@vantio/cli@0.3.27` (npm latest, checked 2026-12-13) |
+| `pip install 'vantio-agent-sdk==3.1.2'` | `vantio-agent-sdk==3.1.2` (PyPI latest, checked 2026-12-13) |
 
-This git tree contains CLI **0.3.27** and Python **3.1.2**, the same versions the registries serve. Describe only commands in `vantio --help` for 0.3.27 as part of `npm install -g @vantio/cli`. Python 3.0.14 is an older pin, not the unpinned install.
+The registries serve CLI **0.3.27** and Python **3.1.2** (checked 2026-12-13). This git tree's CLI source is 0.3.27. Its Python source is 3.1.3, which is not published; do not describe 3.1.3 as installable. Describe only commands in `vantio --help` for 0.3.27 as part of `npm install -g @vantio/cli@0.3.27`. Python 3.0.14 is an older pin, not the unpinned install.
 
 `contract_version` is `unstable-pre-1.0`. Command `--json` output carries `schema_status` `unstable-pre-1.0` and may change. There is no stable public schema.
 
@@ -29,11 +29,11 @@ Do not invent `vantio ui`, `vantio doctor`, a daemon, a prune command, or an imp
 
 Optics observes supported calls and writes local metadata. Say that.
 
-Enforcement, blocking, redaction, and spend caps are Phantom Engine. Point to Phantom Engine documentation for those. Do not claim Optics blocks, redacts, or caps spend. Do not document Phantom Engine setup in this tree.
+Phantom Engine is in development. Do not say Optics refuses a call, rewrites a payload, or caps spend. Do not document Phantom Engine setup in this tree.
 
 ## Coverage
 
-A missing record means the call was not observed. It does not mean the call was blocked, allowed, or safe. Do not infer coverage for browsers, unwrapped processes, or hosts outside the catalog. Use [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
+A missing record means the call was not observed. Do not infer coverage for browsers, unwrapped processes, or hosts outside the catalog. Use [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
 Preserve these tokens when they are the product's status. Do not paraphrase them into a different outcome:
 

@@ -12,7 +12,7 @@ CLI 0.3.24 through 0.3.27 prints two different ideas. `bin/optics-cx.cjs`, which
 | `APPLICATION_ERROR` | Application error | Application outcome for HTTP 400–599. |
 | `OPTICS_ERROR` | Optics error | CLI `--json` when the child dies on a signal. Also `vantio status` when local data or a run file cannot be read. |
 | `PARTIAL` | Partial | Application rollup when the calls in one run do not share one application status. |
-| `UNKNOWN` | (no separate CLI human label) | Keep this token if you already have it from an older file or a reviewer note. Do not relabel it as success or as a block. |
+| `UNKNOWN` | (no separate CLI human label) | Keep this token if you already have it from an older file or a reviewer note. Do not relabel it as success. |
 
 JSON values are the tokens. Human words are labels. Unpublished Python 3.1.0 source uses more specific customer sentences ("Provider authentication failed", and similar). CLI 0.3.24 was not updated to those sentences. On 0.3.24 the human application label stays "Application error", "Successful", "Unavailable", "Partial", or "Not observed".
 
@@ -55,8 +55,8 @@ Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the cl
 
 ## What the tokens exclude
 
-`SUCCESS` is not an allow decision. `APPLICATION_ERROR` is not an Optics block. `NOT_OBSERVED` is not proof the call was prevented. `OPTICS_ERROR` on a signal means the CLI parent saw a signal; it does not repair a missing run file.
+`SUCCESS` is not an allow decision. `APPLICATION_ERROR` is an application outcome. `NOT_OBSERVED` means there is no record of the call. `OPTICS_ERROR` on a signal means the CLI parent saw a signal; it does not repair a missing run file.
 
 There is no stored lifecycle of `COMPLETE`, `INTERRUPTED`, `ABANDONED`, or `RECOVERED`.
 
-Enforcement actions (`BLOCKED_HOST`, `REDACTED`, and similar) can appear in files produced when a control-plane key was loaded. That path is not free Optics. This manual does not document how to turn it on. If you see those actions, you are outside the free observe description, and you should treat them as control-plane records rather than as Optics protection claims.
+`BLOCKED_HOST`, `REDACTED`, and similar tokens can appear in files produced when a control-plane key was loaded. That path is not free Optics. This manual does not document how to turn it on. If you see those tokens, you are outside the free observe description. Treat them as control-plane records. Phantom Engine is in development.

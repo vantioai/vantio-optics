@@ -1,6 +1,6 @@
 # Contributing to Vantio Optics
 
-Vantio Optics is Linux security for AI: see what AI is doing on your Linux systems. This repository holds the public Optics packages.
+Vantio Optics keeps local records of AI calls. This repository holds the public Optics packages.
 
 | Path | Package |
 | --- | --- |
@@ -10,7 +10,7 @@ Vantio Optics is Linux security for AI: see what AI is doing on your Linux syste
 | `packages/vantio-optics-mcp` | `@vantio/optics-mcp` on npm, `0.1.2`. |
 | `extensions/vantio-optics` | Editor extension. Not an npm package. |
 
-Phantom Engine stays outside this repository. Do not add enforcement, kernel code, or lab material here. Product page: https://vantio.ai/phantom-engine.
+Phantom Engine is in development and stays outside this repository. Do not add kernel code or lab material here.
 
 ## Cloud agents
 

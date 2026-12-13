@@ -7,7 +7,7 @@ Use the row for the package you installed. Checked on 2026-10-21.
 | Package | When a ping is sent |
 | --- | --- |
 | `@vantio/cli@0.3.27` (npm latest) | Only when `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off, including when opt-in is set. |
-| `vantio-agent-sdk==3.1.2` (PyPI latest) | Same opt-in rule as the CLI. The 3.1.1 and 3.1.2 wheels have the same `vantio/_telemetry.py`, which matches this tree. |
+| `vantio-agent-sdk==3.1.2` (PyPI latest) | Same opt-in rule as the CLI. These pages describe the published 3.1.2 release and do not claim this git tree matches that wheel. |
 | `vantio-agent-sdk==3.0.14` (older pin) | `shield()` sends unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. That release does not consult `VANTIO_TELEMETRY`. |
 
 `vantio status` prints the CLI posture for the current environment: `off`, `opt-in`, or `disabled`. It does not show whether a previous ping succeeded.
@@ -37,7 +37,7 @@ Timeout: 3 seconds. Errors are discarded. The agent is not failed when the ping 
 
 ## Older release: Python 3.0.14
 
-This is not the package `pip install vantio-agent-sdk` returns. Pin `==3.0.14` to get it. The current release is 3.1.1, described above.
+This is not the package `pip install vantio-agent-sdk` returns. Pin `==3.0.14` to get it. The current release is 3.1.2, described above.
 
 `shield()` (decorator or `async with`) calls `send_run_telemetry_once` on entry. That function sends when `is_telemetry_disabled()` is false. In 3.0.14 that function is false unless `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
 
@@ -53,9 +53,9 @@ DO_NOT_TRACK=1 python agent.py
 
 The automatic `shield()` ping is one `run` event per process. It is sent before HTTP observations are recorded, so `callCount` is 0 and `hosts` is empty.
 
-## Published Python 3.1.1 and this tree
+## Published Python 3.1.2
 
-The `shield()` call site uses the same gate as the CLI: the ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1` still force it off. The 3.1.1 wheel's telemetry module matches this tree. PyPI latest on 2026-09-27 was 3.0.14. That is no longer the latest release. Do not describe 3.0.14 as the unpinned install.
+The `shield()` call site uses the same gate as the CLI: the ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1` still force it off. These pages describe the published 3.1.2 release. They do not claim this git tree matches that wheel. PyPI latest on 2026-09-27 was 3.0.14. That is no longer the latest release. Do not describe 3.0.14 as the unpinned install.
 
 ## Payload
 
@@ -79,6 +79,6 @@ The ping does not include prompts, completions, request or response bodies, API 
 
 ## What telemetry is not
 
-A successful ping does not prove a run log was written. A missing ping does not prove a call was blocked. `vantio status` reports posture only.
+A successful ping does not prove a run log was written. A missing ping does not prove the local log has no record. `vantio status` reports posture only.
 
 Setting `VANTIO_INGEST_URL` changes the ping's base URL when a ping is sent. On the CLI, a `VANTIO_INGEST_URL` that points at the public host does not turn on policy loading. Policy loading is outside this manual. See [PRIVACY-AND-SECURITY.md](PRIVACY-AND-SECURITY.md).
