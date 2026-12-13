@@ -1,6 +1,6 @@
 # Contributing to Vantio Optics
 
-Vantio Optics is Linux security for AI: see what AI is doing on your Linux systems. This repository holds the public Optics packages.
+Vantio Optics records the supported calls AI agents make on your Linux systems. This repository holds the public Optics packages.
 
 | Path | Package |
 | --- | --- |

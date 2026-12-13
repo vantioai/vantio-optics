@@ -48,7 +48,7 @@ Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the cl
 | --- | --- |
 | Install version | `vantio --version` from the installed package. |
 | Registry latest | Filled only with `--check-registry`. Otherwise "not checked". A failed lookup is `UNAVAILABLE`. |
-| Telemetry | `off`, `opt-in`, or `disabled` for the CLI environment. See [TELEMETRY.md](TELEMETRY.md). This line does not describe Python 3.0.14 `shield()` behavior. |
+| Telemetry | `off`, `opt-in`, or `disabled` for the CLI environment. See [TELEMETRY.md](TELEMETRY.md). This line does not describe Python 3.0.14 `shield()` behavior. The ping's `hosts` field is described there. |
 | Local data | Byte size of `~/.vantio`, skipping symbolic links. Unreadable data is `OPTICS_ERROR`. A missing directory is `NOT_OBSERVED`. |
 | Run logs | `SUCCESS` when at least one valid run file exists and none scanned as corrupt. `OPTICS_ERROR` if any file is unreadable or invalid JSON. `NOT_OBSERVED` when the directory is missing or has no valid runs. |
 | Provider SDKs | `SUCCESS` if that package resolves from the current directory, otherwise `UNSUPPORTED`. |

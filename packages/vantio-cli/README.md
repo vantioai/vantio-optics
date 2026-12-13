@@ -277,7 +277,7 @@ Prompts, completions, header values, and query strings are not export fields.
 
 | Variable | Description |
 |---|---|
-| `VANTIO_TELEMETRY` | Set to `1` to opt **in** to usage telemetry (disabled by default) |
+| `VANTIO_TELEMETRY` | Set to `1` to opt **in** to usage telemetry (disabled by default). The ping includes the `hosts` field. |
 | `VANTIO_TELEMETRY_DISABLED` | Set to `1` to explicitly disable telemetry (overrides `VANTIO_TELEMETRY=1`) |
 | `DO_NOT_TRACK` | Set to `1` to disable telemetry (overrides `VANTIO_TELEMETRY=1`) |
 | `VANTIO_RUN_RECORD_INTERVAL_MS` | Milliseconds between updates of the running record of a program that has not exited. Default `5000`. Values below `1000` become `1000`. `0` or `off` writes only the final record. |
@@ -292,7 +292,7 @@ Prompts, completions, header values, and query strings are not export fields.
 
 ## Usage telemetry
 
-**Disabled by default.** Vantio does not transmit any usage data unless you explicitly opt in.
+**Disabled by default.** Vantio does not transmit any usage data unless you explicitly opt in. When you opt in, the ping includes the `hosts` field: the LLM hostnames contacted.
 
 To opt in:
 
@@ -325,9 +325,9 @@ DO_NOT_TRACK=1 vantio run node agent.js
 
 **Trigger:** First intercepted LLM call in a `vantio run` session (not on install, help, version, or zero-call runs).
 
-**Never sent:** prompts, completions, request/response bodies, API keys, environment variables, source code, internal paths, user content, or any PII.
+**Never sent:** prompts, completions, request/response bodies, API keys, environment variables, source code, internal paths, user content, or any PII. The `hosts` field above is sent.
 
-Telemetry is disabled by default. Set VANTIO_TELEMETRY=1 to opt in. VANTIO_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1 override.
+Telemetry is disabled by default. Set VANTIO_TELEMETRY=1 to opt in. VANTIO_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1 override. An opted-in ping includes the `hosts` field.
 
 **Note:** The `anonymousId` field name in the wire format is retained for server compatibility. The local identifier file is `~/.vantio/telemetry-id`.
 

@@ -9,4 +9,4 @@ vantio run node agent.js
 
 Optional `shield()` for a single trace id — see [framework-integrations.md](../../../docs/framework-integrations.md).
 
-Enforcement is Phantom Engine, not this example.
+Control over what agents can reach is Phantom Engine (Roadmap), not this example.

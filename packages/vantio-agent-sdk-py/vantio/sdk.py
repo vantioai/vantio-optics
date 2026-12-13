@@ -282,12 +282,12 @@ def fetch_policy(
     Optics does not fetch a policy and does not send the API key.
 
     This writes a loud line and returns a permissive :class:`VantioPolicy`.
-    Enforcement is provided by Phantom Engine.
+    Optics does not stop the call.
     """
     del api_key, ingest_url, timeout
     sys.stderr.write(
         "[ ∅ VANTIO ] fetch_policy does not load a policy and does not send VANTIO_API_KEY. "
-        "Enforcement is provided by Phantom Engine. Optics stays observational.\n"
+        "Optics does not stop the call.\n"
     )
     return VantioPolicy()
 

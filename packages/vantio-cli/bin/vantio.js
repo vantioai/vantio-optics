@@ -14,6 +14,7 @@ const {
   VOCABULARY,
   PROVIDER_SDKS,
   humanStatus,
+  opticsLabelFor,
   displayCall,
   hasNoHostField,
   logCountedCalls,
@@ -703,7 +704,7 @@ function generateHtmlReport(log) {
       <div class="metric"><div class="metric-value">${totalCalls.toLocaleString()}</div><div class="metric-label">Total calls</div></div>
       <div class="metric"><div class="metric-value">${totalBytes > 0 ? formatBytes(totalBytes) : "—"}</div><div class="metric-label">Total bytes</div></div>
       <div class="metric"><div class="metric-value">${hosts.length}</div><div class="metric-label">Unique hosts</div></div>
-      <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.opticsStatus))}</div><div class="metric-label">Optics status</div></div>
+      <div class="metric"><div class="metric-value">${escHtml(opticsLabelFor(rollup.opticsStatus, rollup.applicationStatus))}</div><div class="metric-label">Optics status</div></div>
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.applicationStatus))}</div><div class="metric-label">Application outcome</div></div>
     </div>
 
@@ -819,7 +820,7 @@ ${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration |
 | Total calls | **${totalCalls.toLocaleString()}** |
 | Total bytes | ${totalBytes > 0 ? totalBytes.toLocaleString() : "—"} |
 | Unique hosts | ${hosts.length} |
-| Optics status | ${humanStatus(rollup.opticsStatus)} |
+| Optics status | ${opticsLabelFor(rollup.opticsStatus, rollup.applicationStatus)} |
 | Application outcome | ${humanStatus(rollup.applicationStatus)} |
 
 Hosts: ${hosts.map((h) => `\`${h}\``).join(", ") || "—"}

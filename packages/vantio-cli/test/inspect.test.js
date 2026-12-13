@@ -198,7 +198,9 @@ describe("vantio inspect — search / tail / diff", () => {
       // Stored enforcement labels stay out of free Optics output.
       // The trace ID is printed in full so it can be pasted into prove/diff.
       assert.doesNotMatch(stdout, /BLOCKED|REDACTED|DRY_RUN/);
-      assert.match(stdout, /Successful/);
+      // VAN-641: calls with no HTTP status do not show the success word.
+      assert.doesNotMatch(stdout, /Successful/);
+      assert.match(stdout, /Observed/);
       assert.match(stdout, /0xccc333inspect03/);
 
       const lines = stdout.split("\n");

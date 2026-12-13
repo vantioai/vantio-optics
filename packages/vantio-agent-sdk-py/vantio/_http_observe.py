@@ -270,15 +270,19 @@ def _is_control_plane_dest(hostname: str, port: Optional[str]) -> bool:
         return False
 
 
+_API_KEY_NOTICE = "[ ∅ VANTIO ] VANTIO_API_KEY is set. Optics call recording does not use or send it.\n"
+
+
 def _load_policy() -> None:
-    """Optics does not fetch policy and does not send VANTIO_API_KEY for enforcement."""
+    """Reset the host lists. Optics does not fetch a policy.
+
+    The only check on VANTIO_API_KEY is whether it is set. The notice says that
+    and nothing more: call recording does not use or send the key (VAN-641).
+    """
     _reset_policy()
     key = os.environ.get("VANTIO_API_KEY") or ""
     if key.strip():
-        sys.stderr.write(
-            "[ ∅ VANTIO ] VANTIO_API_KEY is set. Enforcement is provided by Phantom Engine. "
-            "Optics is observational and this call is not blocked.\n"
-        )
+        sys.stderr.write(_API_KEY_NOTICE)
     return
 
 

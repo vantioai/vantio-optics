@@ -63,7 +63,7 @@ await shield(async () => {
 });
 ```
 
-Requires `VANTIO_CLOUD_INGEST=true` and `VANTIO_API_KEY` to be set. Non-fatal — telemetry failures never crash your agent.
+Requires `VANTIO_CLOUD_INGEST=true` and `VANTIO_API_KEY` to be set. Non-fatal — ingest failures never crash your agent.
 
 ---
 
