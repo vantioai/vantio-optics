@@ -44,11 +44,11 @@ When the hostname is in the supported provider catalog, the record names that pr
 
 A trace with no supported call does not write a run log. The empty view is Optics status `Not observed` and observed outcome `No supported AI call observed`.
 
-Telemetry is unchanged: it stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` still override that opt-in. Phantom Engine and Enterprise APIs stay separately provisioned. Free Optics still needs no account and no API key.
+Telemetry is unchanged: it stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` still override that opt-in. The ping's `hosts` field is described under [Telemetry](#telemetry). Phantom Engine and Enterprise APIs stay separately provisioned. Free Optics still needs no account and no API key.
 
 ## 3.0.15 — telemetry wording
 
-Anonymous usage telemetry stays off unless you set `VANTIO_TELEMETRY=1`. The wire payload is unchanged from 3.0.14. Free Optics still needs no account and no API key.
+Anonymous usage telemetry stays off unless you set `VANTIO_TELEMETRY=1`. The wire payload is unchanged from 3.0.14, including the `hosts` field. Free Optics still needs no account and no API key.
 
 ## 3.0.14 — packaging metadata only
 
@@ -202,7 +202,7 @@ Free Optics runs on this machine with no account and no API key. These three var
 
 | Variable | Description |
 |---|---|
-| `VANTIO_TELEMETRY` | Set to `1` to send one anonymous usage ping per process. The ping stays off unless this is set. |
+| `VANTIO_TELEMETRY` | Set to `1` to send one anonymous usage ping per process. The ping stays off unless this is set. The ping includes the `hosts` field. |
 | `VANTIO_TELEMETRY_DISABLED` | Set to `1` to keep the ping off even when `VANTIO_TELEMETRY=1`. |
 | `DO_NOT_TRACK` | Set to `1` to keep the ping off even when `VANTIO_TELEMETRY=1`. |
 
@@ -218,7 +218,7 @@ The variables below are for a separately provisioned Phantom Engine or Enterpris
 
 ## Telemetry
 
-Telemetry is disabled by default. Set `VANTIO_TELEMETRY=1` to opt in. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` override that opt-in.
+Telemetry is disabled by default. Set `VANTIO_TELEMETRY=1` to opt in. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` override that opt-in. A ping that is sent includes the `hosts` field, described below.
 
 The automatic ping runs once per process, on the first `shield()` entry, before HTTP observations are recorded. On that ping, `callCount` is 0 and `hosts` is empty. Calling `shield()` again in the same process does not send a second ping.
 
@@ -235,7 +235,7 @@ The local Optics record stores:
 - Process ID and timestamp
 - A trace ID linking calls in the same `shield()` / `vantio run python` wrap
 
-That local record is not the telemetry ping. The ping's fields are listed in the telemetry section above.
+That local record is not the telemetry ping. The ping's fields, including `hosts`, are listed in the telemetry section above.
 
 Prompts, completions, and request content are never stored.
 
@@ -244,7 +244,7 @@ Prompts, completions, and request content are never stored.
 ## Zero dependencies
 
 Core tracing requires only the Python standard library (`contextvars`, `asyncio`, `hashlib`,
-`hmac`, `re`). Cloud ingest and anonymous telemetry use `urllib.request` and `threading`.
+`hmac`, `re`). Cloud ingest and anonymous telemetry (including its `hosts` field) use `urllib.request` and `threading`.
 No aiohttp, no httpx, no requests.
 
 MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom](https://vantio.ai/phantom) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)

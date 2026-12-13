@@ -321,7 +321,7 @@ describe("local observe does not use the public cloud routes", () => {
       });
       assert.equal(code, 0);
       assert.doesNotMatch(stdout, /\/api\/v1\/config/);
-      assert.match(stderr, /Enforcement is provided by Phantom Engine/);
+      assert.match(stderr, /VANTIO_API_KEY is set\. Optics call recording does not use or send it\./);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -370,7 +370,9 @@ describe("local proof still works with no config", () => {
       assert.match(body, />503</);
       assert.match(body, /Optics status/);
       assert.match(body, /Application outcome/);
-      assert.match(body, /Successful/);
+      // VAN-641: an HTTP 503 run never shows the success word.
+      assert.doesNotMatch(body, /Successful/);
+      assert.match(body, /Observed/);
       assert.match(body, /Application error/);
       assert.doesNotMatch(body, /Blocked|BLOCKED|REDACTED|DRY_RUN/);
       const md = await runCli(["prove", "--from", logPath, "--format=md"], { HOME: home });

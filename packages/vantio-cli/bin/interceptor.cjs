@@ -13,8 +13,8 @@
 //
 // Supported outbound calls are recorded locally: destination, process, size,
 // timing, and status. Optics does not block, delay, rewrite, or wait on policy.
-// Enforcement is provided by Phantom Engine. A VANTIO_API_KEY does not fetch
-// policy and is not sent for enforcement.
+// This file reads VANTIO_API_KEY only to print the notice below. It does not
+// send the key anywhere and does not fetch a policy with it.
 
 "use strict";
 
@@ -34,6 +34,7 @@ const {
   applicationStatusFromHttp,
   countedCalls,
   humanStatus,
+  opticsLabelFor,
   rollupCalls,
 } = require("./optics-cx.cjs");
 const {
@@ -66,11 +67,11 @@ function isPublicCloudHost(raw) {
   }
 }
 const PUBLIC_CLOUD_HOST = isPublicCloudHost(INGEST_URL);
-// Optics is observational. A key in the environment is not an enforcement credential.
+// The check is only whether the variable is set. The notice says that and
+// nothing more: this file does not use or send the key (VAN-641).
+const API_KEY_NOTICE = "[ ∅ VANTIO ] VANTIO_API_KEY is set. Optics call recording does not use or send it.\n";
 if (process.env.VANTIO_API_KEY) {
-  process.stderr.write(
-    "[ ∅ VANTIO ] VANTIO_API_KEY is set. Enforcement is provided by Phantom Engine. Optics is observational and this call is not blocked.\n"
-  );
+  process.stderr.write(API_KEY_NOTICE);
 }
 // Stable for the life of this process (set by `vantio run` into child env).
 const RUN_TRACE_ID = process.env.VANTIO_TRACE_ID || randomUUID();
@@ -316,9 +317,11 @@ function logFreeObservation(info) {
     }));
     return;
   }
+  // The JSON line keeps the SUCCESS token. The human line says "Successful"
+  // only for a 2xx or 3xx response (VAN-641).
   const lines = [
     "",
-    `${c.dim}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus(opticsStatus)}`,
+    `${c.dim}[ ∅ VANTIO ]${c.reset} Optics status: ${opticsLabelFor(opticsStatus, applicationStatus)}`,
     `  Application outcome: ${humanStatus(applicationStatus)}`,
     `  http_status: ${httpStatus == null ? "none" : httpStatus}`,
   ];
@@ -660,7 +663,7 @@ globalThis.fetch = function vantioFetch(input, init) {
           timestamp_ns: Date.now() * 1e6, bytes_severed: 0, bytes_observed: n,
           request_bytes: n, mediation: "undici_ws", plane: "optics_gate",
         });
-        log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname} — tunnel frames`);
+        log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("OBSERVED")} — ${hostname} — tunnel frames`);
       }
     }
 
@@ -988,7 +991,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         timestamp_ns: Date.now() * 1e6, bytes_severed: 0,
         mediation: "node_http", plane: "optics_gate",
       });
-      log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname} — Node ${scheme}.request`);
+      log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("OBSERVED")} — ${hostname} — Node ${scheme}.request`);
 
       const startedMs = Date.now();
       let req;
@@ -1169,7 +1172,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         timestamp_ns: Date.now() * 1e6, bytes_severed: 0,
         mediation: "node_ws", plane: "optics_gate",
       });
-      log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname} — WebSocket`);
+      log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("OBSERVED")} — ${hostname} — WebSocket`);
 
       const ws = launchHttpHandled(() => (protocols !== undefined ? new Orig(url, protocols) : new Orig(url)));
       try { wrapWsSend(ws, hostname); } catch { /* fail open */ }
@@ -1283,7 +1286,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       } catch { /* ignore */ }
       _calls.push(record);
       reportH2(hostname, "OBSERVED");
-      log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname} — Node http2.request`);
+      log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("OBSERVED")} — ${hostname} — Node http2.request`);
 
       const startedMs = Date.now();
       const stream = origRequest(headers, options);
@@ -1406,7 +1409,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       timestamp_ns: Date.now() * 1e6, bytes_severed: 0,
       mediation: "node_net", plane: "optics_gate",
     });
-    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname} — Node net.connect`);
+    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("OBSERVED")} — ${hostname} — Node net.connect`);
     return orig.apply(socket, args);
   }
 
@@ -2024,7 +2027,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       mediation: meta.mediation, plane: "optics_gate",
       redactions: 0,
     });
-    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("SUCCESS")} — ${hostname || "host unknown"} — ${meta.label}`);
+    log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("OBSERVED")} — ${hostname || "host unknown"} — ${meta.label}`);
   }
 
   function applyCliGate(tool, argv, options) {

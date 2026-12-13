@@ -72,7 +72,9 @@ CLI: the ping is off until `VANTIO_TELEMETRY=1`.
 
 Published Python `shield()`: the ping is on until `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
 
-`vantio run python` without entering `shield()` does not send the Python ping. Details: [TELEMETRY.md](TELEMETRY.md).
+`vantio run python` without entering `shield()` does not send the Python ping.
+
+A ping that is sent carries the `hosts` field: customer LLM endpoint hostnames. On the CLI ping it is the hostname of the first recorded call. On the Python `shield()` ping it is empty. Details: [TELEMETRY.md](TELEMETRY.md).
 
 ## `vantio discover` is not every process
 

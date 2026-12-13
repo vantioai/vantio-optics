@@ -335,7 +335,7 @@ vantio run python agent.py
 
 `vantio run python` without that package prints a warning and does not intercept. Python 3.10 or newer is required by the published package.
 
-`shield()` inside the process is the other entry point. On published 3.1.1, the usage ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. See [TELEMETRY.md](TELEMETRY.md).
+`shield()` inside the process is the other entry point. On published 3.1.1, the usage ping stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. When that ping is sent, its `hosts` field is empty, because it is sent before any call is observed. See [TELEMETRY.md](TELEMETRY.md).
 
 A Python run log is written only when at least one in-scope call was recorded. A silent Python process can leave no file.
 
@@ -459,7 +459,7 @@ The package version is 0.1.2. The server constructor in this source tree reports
 - It does not create a SQLite database.
 - It does not enroll a Linux system in Phantom Engine.
 - It does not turn on telemetry for the CLI. CLI telemetry stays off until `VANTIO_TELEMETRY=1`.
-- It does not change the telemetry gate. Published CLI 0.3.24 and Python 3.1.1 stay off until `VANTIO_TELEMETRY=1`. See [TELEMETRY.md](TELEMETRY.md).
+- It does not change the telemetry gate. Published CLI 0.3.24 and Python 3.1.1 stay off until `VANTIO_TELEMETRY=1`. A ping that is sent carries the `hosts` field (customer LLM endpoint hostnames). See [TELEMETRY.md](TELEMETRY.md).
 
 Removal steps: [UPGRADE-ROLLBACK-UNINSTALL.md](UPGRADE-ROLLBACK-UNINSTALL.md).
 
@@ -621,7 +621,7 @@ async with shield() as ctx:
 
 `get_current_trace_id()` returns the active id inside `shield()`, and `None` outside it.
 
-On 3.0.14, entering `shield()` sends the usage ping unless you set `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. Set one of those when you need the published SDK to stay silent.
+On 3.0.14, entering `shield()` sends the usage ping unless you set `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. That ping's `hosts` field is empty, because it is sent before any call is observed. Set one of those when you need the published SDK to stay silent.
 
 While `shield()` or the process wrap is active, 3.0.14 observes in-scope calls made through:
 
@@ -665,7 +665,7 @@ In the 3.1.0 record published as 3.1.1:
 - `socket.connect`, `connect_ex`, `create_connection`, and a distinct `SSLSocket.connect` store `duration_ms` measured around the real connect.
 - Catalog hostnames can replace provider `"other"`. Other hosts stay upstream wording in those customer lines.
 - `http.client` and `pycurl` still do not store an HTTP status on the success path. Outcome stays `UNAVAILABLE` with the line `Provider outcome unavailable`.
-- Telemetry matches the CLI opt-in rule.
+- Telemetry matches the CLI opt-in rule. The `shield()` ping's `hosts` field is empty.
 
 CLI customer-line text for those outcomes is deferred. `@vantio/cli@0.3.27` still says "Application outcome" and "Application error". It was not reopened for the 3.1.0 wording.
 
@@ -802,7 +802,7 @@ File name: the trace id, characters outside `[A-Za-z0-9_-]` replaced with `_`, t
 
 ## Write
 
-Calls sit in memory for the life of the process. Python appends under a thread lock. Node relies on the single thread of the event loop and hooks `Array.push` so the telemetry gate can see the first call. Nothing writes the run file per call.
+Calls sit in memory for the life of the process. Python appends under a thread lock. Node relies on the single thread of the event loop and hooks `Array.push` so the telemetry gate can see the first call. That call's hostname is the value of the ping's `hosts` field. Nothing writes the run file per call.
 
 At exit (Node `process` exit, Python `atexit` / `uninstall`) the process serializes the full list once.
 
@@ -986,7 +986,7 @@ Published Python 3.0.14 can store `ok` true on a 4xx or 5xx response when the cl
 | --- | --- |
 | Install version | `vantio --version` from the installed package. |
 | Registry latest | Filled only with `--check-registry`. Otherwise "not checked". A failed lookup is `UNAVAILABLE`. |
-| Telemetry | `off`, `opt-in`, or `disabled` for the CLI environment. See [TELEMETRY.md](TELEMETRY.md). This line does not describe Python 3.0.14 `shield()` behavior. |
+| Telemetry | `off`, `opt-in`, or `disabled` for the CLI environment. See [TELEMETRY.md](TELEMETRY.md). This line does not describe Python 3.0.14 `shield()` behavior. The ping's `hosts` field is described there. |
 | Local data | Byte size of `~/.vantio`, skipping symbolic links. Unreadable data is `OPTICS_ERROR`. A missing directory is `NOT_OBSERVED`. |
 | Run logs | `SUCCESS` when at least one valid run file exists and none scanned as corrupt. `OPTICS_ERROR` if any file is unreadable or invalid JSON. `NOT_OBSERVED` when the directory is missing or has no valid runs. |
 | Provider SDKs | `SUCCESS` if that package resolves from the current directory, otherwise `UNSUPPORTED`. |
@@ -1087,7 +1087,7 @@ FILE: TELEMETRY.md
 
 # Telemetry
 
-Optics can send one optional usage ping to Vantio. The ping is separate from the local run log. The local run log stays on the machine. The ping is product telemetry, not customer evidence.
+Optics can send one optional usage ping to Vantio. The ping carries a `hosts` field: customer LLM endpoint hostnames, at most 50. See [Payload](#payload). The ping is separate from the local run log. The local run log stays on the machine. The ping is product telemetry, not customer evidence.
 
 Use the row for the package you installed. Checked on 2026-10-21.
 
@@ -1248,7 +1248,9 @@ CLI: the ping is off until `VANTIO_TELEMETRY=1`.
 
 Published Python `shield()`: the ping is on until `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
 
-`vantio run python` without entering `shield()` does not send the Python ping. Details: [TELEMETRY.md](TELEMETRY.md).
+`vantio run python` without entering `shield()` does not send the Python ping.
+
+A ping that is sent carries the `hosts` field: customer LLM endpoint hostnames. On the CLI ping it is the hostname of the first recorded call. On the Python `shield()` ping it is empty. Details: [TELEMETRY.md](TELEMETRY.md).
 
 ## `vantio discover` is not every process
 
@@ -1298,7 +1300,7 @@ v2 files, if you still have them, are not migrated. The CLI accepts JSON objects
 
 - `ok` follows HTTP status (false for 400–599)
 - Extra outcome fields and `schema_status` on the Python run file
-- Telemetry becomes opt-in (`VANTIO_TELEMETRY=1`), matching the CLI
+- Telemetry becomes opt-in (`VANTIO_TELEMETRY=1`), matching the CLI. The `shield()` ping's `hosts` field stays empty
 - Socket connect duration is measured around the real connect
 
 CLI 0.3.24 will still display application outcome from the HTTP status and will still ignore `ok`. You do not need a CLI upgrade to read a 3.1.0 file's status code. You do need to avoid assuming 3.1.0 fields exist on a 3.0.14 file.

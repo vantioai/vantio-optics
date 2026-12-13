@@ -41,6 +41,15 @@ function humanStatus(token) {
   return HUMAN[token] || String(token || "Unavailable");
 }
 
+// Human label for the Optics status of a call or a run. The token stays
+// SUCCESS in records and JSON. The word "Successful" is shown only next to a
+// successful application outcome, so an HTTP 4xx or 5xx, a failed call, or a
+// call with no status never reads as successful. Optics observed it (VAN-641).
+function opticsLabelFor(opticsStatus, applicationStatus) {
+  if (opticsStatus === "SUCCESS" && applicationStatus !== "SUCCESS") return humanStatus("OBSERVED");
+  return humanStatus(opticsStatus);
+}
+
 function normalizeHttpStatus(status) {
   if (status == null || status === "") return null;
   const n = typeof status === "number" ? status : Number(String(status).trim());
@@ -85,7 +94,7 @@ function displayCall(call) {
     httpStatus,
     opticsStatus,
     applicationStatus,
-    opticsLabel: humanStatus(opticsStatus),
+    opticsLabel: opticsLabelFor(opticsStatus, applicationStatus),
     applicationLabel: humanStatus(applicationStatus),
   };
 }
@@ -142,6 +151,7 @@ module.exports = {
   HUMAN,
   PROVIDER_SDKS,
   humanStatus,
+  opticsLabelFor,
   normalizeHttpStatus,
   applicationStatusFromHttp,
   opticsStatusForRecordedCall,

@@ -261,7 +261,7 @@ export interface FetchPolicyOptions {
  * Optics does not fetch a policy and does not send VANTIO_API_KEY.
  *
  * This function warns and returns a permissive copy of DEFAULT_POLICY with
- * enforce and redact_pii false. Enforcement is provided by Phantom Engine.
+ * enforce and redact_pii false. Optics does not stop the call.
  * The returned object is a fresh copy and safe to mutate.
  */
 export async function fetchPolicy(
@@ -271,7 +271,7 @@ export async function fetchPolicy(
   void apiKey;
   void opts;
   console.warn(
-    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Enforcement is provided by Phantom Engine. Optics stays observational.",
+    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Optics does not stop the call.",
   );
   return { ...DEFAULT_POLICY, enforce: false, redact_pii: false };
 }
