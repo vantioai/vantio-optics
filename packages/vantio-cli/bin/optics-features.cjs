@@ -3341,10 +3341,15 @@ function liveObservationOtelSpanSeed(event) {
   const trace = event.trace_id || `${event.program}\n${event.destination}`;
   const kind = event.kind || "observation";
   const seq = event.live_seq ?? event.time ?? "";
+  // Two calls to one destination in the same millisecond have the same time.
+  // live_seq distinguishes lines the current writers emit. The line's place
+  // in the journal (file id and byte offset) keeps older lines apart when
+  // live_seq is missing; re-reading the same line gives the same id.
+  const where = event && event.lineKey ? `\n${event.lineKey}` : "";
   if (event.live_writer != null && event.live_writer !== "") {
-    return `${trace}\n${kind}\n${event.live_writer}\n${seq}\n${event.destination}`;
+    return `${trace}\n${kind}\n${event.live_writer}\n${seq}\n${event.destination}${where}`;
   }
-  return `${trace}\n${kind}\n${seq}\n${event.destination}`;
+  return `${trace}\n${kind}\n${seq}\n${event.destination}${where}`;
 }
 
 function liveToExportEvent(event) {
@@ -3427,7 +3432,7 @@ function readLiveChunk(path, offset, ino, maxEvents) {
           let at = offset;
           const end = Number(old.size);
           while (at < end && events.length < limit) {
-            const used = readLiveLines(ofd, at, end, events, limit);
+            const used = readLiveLines(ofd, at, end, events, limit, oldId);
             if (used === 0) break;
             at += used;
           }
@@ -3441,7 +3446,7 @@ function readLiveChunk(path, offset, ino, maxEvents) {
     if (size < start) start = 0;
     let at = start;
     while (at < size && events.length < limit) {
-      const used = readLiveLines(fd, at, size, events, limit);
+      const used = readLiveLines(fd, at, size, events, limit, id);
       if (used === 0) break;
       at += used;
     }
@@ -3456,7 +3461,7 @@ function readLiveChunk(path, offset, ino, maxEvents) {
 // Parses complete lines of fd[start, end), at most LIVE_READ_BYTES at a time
 // and until `events` holds `limit` items. Returns the bytes consumed: up to
 // and including the last newline byte used.
-function readLiveLines(fd, start, end, events, limit) {
+function readLiveLines(fd, start, end, events, limit, ino) {
   const length = Math.min(end - start, LIVE_READ_BYTES);
   const buf = Buffer.alloc(length);
   let got = 0;
@@ -3469,11 +3474,18 @@ function readLiveLines(fd, start, end, events, limit) {
   let newline = buf.indexOf(0x0a, 0);
   while (newline >= 0 && newline < got && events.length < (limit || Infinity)) {
     const line = buf.toString("utf8", consumed, newline).trim();
+    const lineStart = start + consumed;
     consumed = newline + 1;
     newline = buf.indexOf(0x0a, consumed);
     if (!line) continue;
     try {
-      events.push(maskLiveEvent(JSON.parse(line)));
+      const event = maskLiveEvent(JSON.parse(line));
+      // VAN-710: where the line is, for a distinct span id. Not enumerable,
+      // so it is never printed or exported.
+      if (event && typeof event === "object" && ino != null) {
+        Object.defineProperty(event, "lineKey", { value: `${ino}:${lineStart}`, enumerable: false });
+      }
+      events.push(event);
     } catch (err) {
       events.push({ error: err, raw: maskText(line.slice(0, 80)) });
     }
