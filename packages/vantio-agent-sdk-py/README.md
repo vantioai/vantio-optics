@@ -2,9 +2,9 @@
 
 **Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics does not block, redact, or cap spend on its own.
 
-Optics helps you see supported calls. Phantom Engine is in development (Roadmap). For [Enterprise](https://vantio.ai/enterprise), contact Vantio.
+Optics helps you see supported calls. Phantom Engine is in development (Roadmap). Enterprise is Roadmap.
 
-> **Optics** (Free) · **Phantom Engine** (in development, Roadmap) · **Enterprise** (Contact Vantio)
+> **Optics** (Free) · **Phantom Engine** (in development, Roadmap) · **Enterprise** (Roadmap)
 
 ```bash
 pip install 'vantio-agent-sdk==3.1.2'
@@ -247,4 +247,4 @@ Core tracing requires only the Python standard library (`contextvars`, `asyncio`
 `hmac`, `re`). Cloud ingest and anonymous telemetry use `urllib.request` and `threading`.
 No aiohttp, no httpx, no requests.
 
-MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom](https://vantio.ai/phantom) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)
+MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom-engine](https://vantio.ai/phantom-engine) (Roadmap) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)
