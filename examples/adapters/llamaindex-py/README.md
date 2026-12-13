@@ -16,4 +16,4 @@ async def ask(q: str):
     return await llm.acomplete(q)
 ```
 
-Fence: observe. Enforcement is Phantom Engine on Linux systems you enroll, and that product is not in this repository. Python `shield()` in the current PyPI release records urllib and, when installed, httpx — which LlamaIndex uses. Pin `vantio-agent-sdk==3.1.1` (checked 2026-10-21).
+Fence: observe. Control over what agents can reach is Phantom Engine (Roadmap), and that product is not in this repository. Python `shield()` in the current PyPI release records urllib and, when installed, httpx — which LlamaIndex uses. Pin `vantio-agent-sdk==3.1.1` (checked 2026-10-21).

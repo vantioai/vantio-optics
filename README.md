@@ -1,10 +1,10 @@
 # Vantio Optics
 
-**Linux security for AI.**
+**Observability for AI on Linux.**
 
-See what AI is doing on your Linux systems. That includes your own AI acting on its own or in swarms, and outside AI with malicious intent coming in.
+See which supported calls your AI agents make on your Linux systems.
 
-Optics records destination, process, size, and timing for supported calls. Prompts and completions are not stored. Optics does not block, redact, or enforce. When you need enforcement on Linux systems you enroll, pair Optics with [Phantom Engine](https://vantio.ai/phantom-engine).
+Optics records destination, process, size, and timing for supported calls. Prompts and completions are not stored. Optics does not block, redact, or enforce. Control over what agents can reach is [Phantom Engine](https://vantio.ai/phantom-engine) (Roadmap).
 
 Free Optics needs no account and no API key.
 

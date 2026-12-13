@@ -2,7 +2,7 @@
 
 **Vantio Optics** MCP server — read-only **Observe** for AI and editors.
 
-This MCP lists local run logs, inspects traffic metadata, exports proofs, and discovers destinations. It **cannot** enforce policy. When you need to block, redact, or cap spend on the wrapped path, upgrade to **Vantio Phantom Engine**. When you need protection on Linux systems you enroll, Phantom Engine covers both Enforce and Control.
+This MCP lists local run logs, inspects traffic metadata, exports proofs, and discovers destinations. It **cannot** enforce policy. It does not block, redact, or cap spend. Control over what agents can reach is **Vantio Phantom Engine** (Roadmap).
 
 > Blind by design: no prompts or completions. Fence: observe only.
 
@@ -65,7 +65,7 @@ Local checkout:
 ## Upgrade path
 
 1. **Optics** (free, this MCP) — observe only
-2. **Phantom Engine** (Contact Vantio) — Observe, Enforce, and Control in one purchase
+2. **Phantom Engine** (Roadmap, contact Vantio) — control over what agents can reach. Its live enforcement is not proven.
 3. **Enterprise** (Contact Vantio) — governance add-on
 
 https://vantio.ai/pricing

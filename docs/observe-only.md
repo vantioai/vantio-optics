@@ -28,20 +28,20 @@ This doc is the Free-tier fence: what Optics does, what it explicitly does not d
 
 ---
 
-## What Optics does not do → Phantom Engine Enforce
+## What Optics does not do → Phantom Engine (Roadmap)
 
 If it can **change or block** behavior in production, it is **not** Free:
 
 | Out of scope for Optics | Product |
 |-------------------------|---------|
-| Block by hostname | **Vantio Phantom Engine** (Enforce) |
-| PII redaction | Phantom Engine (Enforce) |
-| Spend / size caps | Phantom Engine (Enforce) |
-| Dry-run → hard enforce | Phantom Engine (Enforce) |
-| Policy-as-code publish / rollout | Phantom Engine (Enforce) |
-| Blocking CI gates | Phantom Engine |
+| Block by hostname | **Vantio Phantom Engine** (Roadmap) |
+| PII redaction | Phantom Engine (Roadmap) |
+| Spend / size caps | Phantom Engine (Roadmap) |
+| Dry-run → hard enforce | Phantom Engine (Roadmap) |
+| Policy-as-code publish / rollout | Phantom Engine (Roadmap) |
+| Blocking CI gates | Phantom Engine (Roadmap) |
 
-**Fence:** if it can say **no** in production → **Vantio Phantom Engine**.
+**Fence:** if it can say **no** in production, it is not Optics. That is **Vantio Phantom Engine** (Roadmap).
 
 Phantom Engine Enforce workflow: **Rules that stick** — author policy, dry-run, enforce, ledger. Applies where the agent is wired; does not close raw sockets or SDK omission on its own.
 
@@ -51,9 +51,9 @@ Phantom Engine Enforce workflow: **Rules that stick** — author policy, dry-run
 
 ---
 
-## What Optics does not cover → Vantio Phantom Engine (Contact Vantio)
+## What Optics does not cover → Vantio Phantom Engine (Roadmap, contact Vantio)
 
-If you need protection on machines you own when a process skips the app wrap:
+If you need coverage on machines you own when a process skips the app wrap (Roadmap):
 
 | Out of scope for Optics alone | Product |
 |-------------------------------|---------|
@@ -63,7 +63,7 @@ If you need protection on machines you own when a process skips the app wrap:
 | CIDR / enrolled-cgroup egress policy | Phantom Engine |
 | Append-oriented audit ledger (Enterprise) | Vantio Enterprise |
 
-**Fence:** Phantom Engine protects Linux systems you enroll — Observe, Enforce, and Control together, one purchase. It does not claim coverage for AI that never runs on that system.
+**Fence:** Phantom Engine is Roadmap. It is designed for Linux systems you enroll. Its live enforcement is not proven. It does not claim coverage for AI that never runs on that system.
 
 Enterprise workflow: **Rogue Reconciliation** — correlate app and Linux system evidence when they diverge.
 
