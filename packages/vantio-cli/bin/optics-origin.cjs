@@ -175,6 +175,22 @@ function splitByOrigin(logs, options) {
   return { kept, demo_runs_skipped: demo, unknown_origin_runs_skipped: unknown };
 }
 
+// VAN-600 (full test run 2): a view that rolls calls up (the prove Summary,
+// discover, the end of `vantio run`) never reads SUCCESS for a record whose
+// completeness is partial or unknown. It reads PARTIAL, the same token as
+// `run --json`. Any other rollup token is kept.
+function summaryOpticsStatus(rollupStatus, completeness) {
+  if (rollupStatus !== "SUCCESS") return rollupStatus;
+  return completeness && completeness.state === "complete" ? "SUCCESS" : "PARTIAL";
+}
+
+// The completeness wording prove uses, as one line: "Completeness: unknown
+// (program ended by SIGKILL; ...)". Null for a complete record.
+function completenessLine(completeness) {
+  if (!completeness || completeness.state === "complete") return null;
+  return `Completeness: ${completenessText(completeness)}`;
+}
+
 module.exports = {
   DEMO_HOST,
   DEMO_PROGRAM,
@@ -184,6 +200,7 @@ module.exports = {
   REPORT_TITLE,
   UNSIGNED_NOTE,
   ZERO_CALLS_TEXT,
+  completenessLine,
   describeLines,
   describeRecord,
   isDemoRun,
@@ -193,4 +210,5 @@ module.exports = {
   runOrigin,
   scopeLabel,
   splitByOrigin,
+  summaryOpticsStatus,
 };
