@@ -28,6 +28,7 @@
     "vantio-optics-mcp": "bin/vantio-optics-mcp.js"
   },
   "files": [
+    "LICENSE",
     "README.md",
     "bin",
     "schemas",
