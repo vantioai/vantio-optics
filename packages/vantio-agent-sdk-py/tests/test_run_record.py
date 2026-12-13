@@ -80,6 +80,58 @@ def _wait(fn, what: str, timeout: float = 10.0):
         time.sleep(0.02)
 
 
+class _TestClock:
+    """Stands in for the time module inside obs. Only monotonic() is the test's."""
+
+    def __init__(self) -> None:
+        self._ms = 1_000_000
+
+    def monotonic(self) -> float:
+        return self._ms / 1000.0
+
+    def advance(self, seconds: float) -> None:
+        self._ms += round(seconds * 1000)
+
+    def __getattr__(self, name: str):
+        return getattr(time, name)
+
+
+class _TestTimers:
+    """Stands in for the threading module inside obs. A Timer runs only when fired."""
+
+    def __init__(self, clock: _TestClock) -> None:
+        self._clock = clock
+        self.pending: list[tuple[float, object]] = []
+
+    def Timer(self, interval: float, function):  # noqa: N802 - the threading name
+        timers = self
+
+        class _Held:
+            daemon = True
+
+            def start(self) -> None:
+                timers.pending.append((timers._clock.monotonic() + interval, function))
+
+            def cancel(self) -> None:
+                timers.pending = [p for p in timers.pending if p[1] is not function]
+
+        return _Held()
+
+    def fire_due(self) -> None:
+        """Run each held-back write whose time has come, as its timer thread would."""
+        now = self._clock.monotonic()
+        while True:
+            due = [p for p in self.pending if p[0] <= now + 1e-9]
+            if not due:
+                return
+            self.pending = [p for p in self.pending if p not in due]
+            for _, function in due:
+                function()
+
+    def __getattr__(self, name: str):
+        return getattr(threading, name)
+
+
 class RunRecordTests(unittest.TestCase):
     KEYS = (
         "VANTIO_HOME",
@@ -269,32 +321,118 @@ class RunRecordTests(unittest.TestCase):
                 self.assertNotIn("run_state", final)
                 self.assertEqual([c.get("path") for c in final["calls"]], ["/v1/one"])
 
-    def test_new_hosts_inside_the_gap_share_one_write(self) -> None:
+    def _gap_harness(self, trace: str):
+        """Run the running-record writer on a test clock (VAN-708).
+
+        obs reads time.monotonic() and starts a threading.Timer for a
+        held-back write. Both are replaced inside obs only: the clock moves
+        when the test says so, and a held-back write runs when the test fires
+        it. No result depends on how the OS schedules threads.
+        """
         os.environ["VANTIO_RUN_RECORD_INTERVAL_MS"] = "3600000"
-        obs.install("rr-7")
+        obs.install(trace)
         obs.start_running_record()
-        stamps = []
+        clock = _TestClock()
+        timers = _TestTimers(clock)
+        writes: list[tuple[float, list[str]]] = []
+        record = str(self.runs / f"{trace}.json")
         real = os.replace
 
         def counted(src, dst, *args, **kwargs):
-            stamps.append(time.monotonic())
-            return real(src, dst, *args, **kwargs)
+            done = real(src, dst, *args, **kwargs)
+            if str(dst) == record:
+                calls = (self._record(trace) or {}).get("calls", [])
+                writes.append((clock.monotonic(), [c.get("hostname") for c in calls]))
+            return done
 
-        with mock.patch.object(obs.os, "replace", counted):
-            started = time.monotonic()
-            for i in range(40):
-                rec = {"hostname": f"host-{i}.invalid", "action": "OBSERVED", "mediation": "python_urllib"}
-                obs._calls.append(rec)
-                obs._note_running(rec)
-                time.sleep(0.025)
-            took = time.monotonic() - started
-            _wait(lambda: len((self._record("rr-7") or {}).get("calls", [])) == 40, "the held-back write")
-            time.sleep(0.3)  # a second held-back write would land in this time
-        self.assertLess(took, 1.5)
-        self.assertGreaterEqual(len(stamps), 3, "new hosts are still written while the program runs")
-        self.assertLessEqual(len(stamps), 4 * (int(took) + 1) + 1, f"{len(stamps)} writes in {took:.2f} s")
-        gaps = [b - a for a, b in zip(stamps, stamps[1:])]
-        self.assertGreaterEqual(min(gaps), 0.2, f"two writes {min(gaps) * 1000:.0f} ms apart")
+        # A test timer that was never fired must not reach the next test.
+        self.addCleanup(setattr, obs, "_run_flush", None)
+        for patch in (
+            mock.patch.object(obs, "time", clock),
+            mock.patch.object(obs, "threading", timers),
+            mock.patch.object(obs.os, "replace", counted),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        def new_host(name: str) -> None:
+            rec = {"hostname": name, "action": "OBSERVED", "mediation": "python_urllib"}
+            obs._calls.append(rec)
+            obs._note_running(rec)
+
+        return clock, timers, writes, new_host
+
+    def _assert_gap(self, writes) -> None:
+        gaps = [b[0] - a[0] for a, b in zip(writes, writes[1:])]
+        if gaps:
+            self.assertGreaterEqual(min(gaps), obs._RUN_MIN_GAP_S - 1e-9,
+                                    f"two writes {min(gaps) * 1000:.0f} ms apart")
+
+    def test_new_hosts_inside_the_gap_share_one_write(self) -> None:
+        clock, timers, writes, new_host = self._gap_harness("rr-7")
+        # 40 new hosts, 25 ms apart. The held-back write's timer runs only
+        # after the host of the same moment, as a late timer thread would.
+        for i in range(40):
+            if i:
+                clock.advance(0.025)
+            new_host(f"host-{i}.invalid")
+            timers.fire_due()
+        took = clock.monotonic() - writes[0][0]
+        clock.advance(1.0)
+        timers.fire_due()
+        self.assertEqual(timers.pending, [], "no second held-back write")
+        self._assert_gap(writes)
+        self.assertGreaterEqual(len(writes), 3, "new hosts are still written while the program runs")
+        self.assertLessEqual(len(writes), 4 * (int(took) + 1) + 1, f"{len(writes)} writes in {took:.2f} s")
+        self.assertEqual(len(writes[-1][1]), 40, "the last write has every host")
+        obs.uninstall()
+
+    def test_a_late_held_back_write_keeps_the_gap(self) -> None:
+        clock, timers, writes, new_host = self._gap_harness("rr-9")
+        new_host("a.invalid")
+        self.assertEqual(len(writes), 1, "the first new host is written at once")
+        clock.advance(0.125)
+        new_host("b.invalid")
+        self.assertEqual(len(writes), 1, "a host inside the gap is held back")
+        self.assertEqual(len(timers.pending), 1)
+        # The gap is over, but the held-back write's timer has not run yet
+        # (a busy machine). A new host comes now, then the timer runs.
+        clock.advance(0.25)
+        new_host("c.invalid")
+        timers.fire_due()
+        self._assert_gap(writes)
+        self.assertEqual(len(writes), 2, "one write for b and c")
+        self.assertEqual(writes[-1][1], ["a.invalid", "b.invalid", "c.invalid"])
+        clock.advance(1.0)
+        timers.fire_due()
+        self._assert_gap(writes)
+        self.assertLessEqual(len(writes), 3)
+        self.assertEqual(timers.pending, [])
+        obs.uninstall()
+
+    def test_new_hosts_outside_the_gap_get_their_own_write(self) -> None:
+        clock, timers, writes, new_host = self._gap_harness("rr-10")
+        for i, name in enumerate(("a.invalid", "b.invalid", "c.invalid")):
+            if i:
+                clock.advance(0.25)
+            new_host(name)
+            self.assertEqual(len(writes), i + 1, f"{name} is written at once")
+            self.assertEqual(timers.pending, [], "nothing is held back")
+        self.assertEqual([w[1] for w in writes],
+                         [["a.invalid"], ["a.invalid", "b.invalid"], ["a.invalid", "b.invalid", "c.invalid"]])
+        # After a held-back write, a host 250 ms later is written at once too.
+        clock.advance(0.125)
+        new_host("d.invalid")
+        self.assertEqual(len(writes), 3)
+        clock.advance(0.125)
+        timers.fire_due()
+        self.assertEqual(len(writes), 4)
+        clock.advance(0.25)
+        new_host("e.invalid")
+        self.assertEqual(len(writes), 5, "a host after the gap is not held back")
+        self.assertEqual(writes[-1][1][-1], "e.invalid")
+        self.assertEqual(timers.pending, [])
+        self._assert_gap(writes)
         obs.uninstall()
 
     def test_shield_style_install_has_no_running_record(self) -> None:
