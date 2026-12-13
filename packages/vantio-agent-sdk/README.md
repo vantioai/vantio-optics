@@ -121,7 +121,7 @@ Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a sep
 No code changes for Node — use the CLI:
 
 ```bash
-npx @vantio/cli run node agent.js
+npx -y @vantio/cli@0.3.27 run node agent.js
 ```
 
 Python needs [`vantio-agent-sdk`](https://pypi.org/project/vantio-agent-sdk) on that interpreter. Prefixing `vantio run python` does not intercept by itself.

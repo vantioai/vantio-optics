@@ -36,7 +36,7 @@ Inside the wrapped Node process the interceptor patches:
 - bytes after `undici.upgrade` / CONNECT
 - `child_process` spawn/exec of `curl`, `wget`, `httpie`, and `aria2c`, including `env` / `timeout` / `nice` prefixes, `curl -K` `url=`, `curl -F` size from stat, `wget -i` URL lists, and stdin size when stdin is a file
 
-Browsers stay outside this wrap. A library that opens a socket from a native addon, or a child that drops `NODE_OPTIONS`, is outside the wrap. Those calls are not observed. Optics does not block them.
+Browsers stay outside this wrap. A library that opens a socket from a native addon, or a child that drops `NODE_OPTIONS`, is outside the wrap. Those calls are not observed.
 
 In-scope hosts: [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 

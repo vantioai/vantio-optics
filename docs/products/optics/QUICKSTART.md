@@ -8,7 +8,7 @@ Versions, checked on 2026-12-09: the published packages are `@vantio/cli@0.3.27`
 
 ```bash
 # Example status: illustrative
-npm install -g @vantio/cli
+npm install -g @vantio/cli@0.3.27
 vantio --version
 ```
 

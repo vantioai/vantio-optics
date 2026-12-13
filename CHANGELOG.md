@@ -20,13 +20,15 @@ npm and PyPI now serve versions published on 2026-10-21 after the checks below:
 
 `@vantio/agent-sdk` 0.2.4 and `@vantio/optics-mcp` 0.1.2 are unchanged.
 
-## Current registry releases
+## Registry releases checked on 2026-10-21 (superseded)
+
+The headings below were the registry latest on 2026-10-21. npm latest is now `@vantio/cli` 0.3.27 and PyPI latest is `vantio-agent-sdk` 3.1.2 (checked 2026-12-13).
 
 ### `@vantio/cli` 0.3.24
 
 npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-09-26T04:49:18.489Z`. License MIT. Node.js `>=18.3.0`.
 
-The tarball metadata has registry signatures and no provenance attestation. This repository does not keep a separate changelog file beside the CLI. Do not treat the 0.3.26 source in `packages/vantio-cli` as the npm package. `npm install -g @vantio/cli` installs 0.3.24.
+The tarball metadata has registry signatures and no provenance attestation. This repository does not keep a separate changelog file beside the CLI. Do not treat the 0.3.26 source in `packages/vantio-cli` as the npm package. On 2026-10-21, `npm install -g @vantio/cli` installed 0.3.24. Pin `@vantio/cli@0.3.27` today.
 
 ### `@vantio/agent-sdk` 0.2.4
 
@@ -34,7 +36,7 @@ npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-
 
 ### `@vantio/optics-mcp` 0.1.2
 
-npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-08-23T01:07:59.870Z`. License MIT. Node.js `>=18.3.0`. The source version matches 0.1.2. It reads local run logs and does not enforce.
+npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-08-23T01:07:59.870Z`. License MIT. Node.js `>=18.3.0`. The source version matches 0.1.2. It reads local run logs.
 
 ### `vantio-agent-sdk` 3.1.1
 
@@ -48,7 +50,7 @@ The package changelog in this tree records 3.1.1 as a publication of the 3.1.0 b
 - A run log written by the wheel sets `vantio_run_log` to `"1"`, `schema_version` to `2`, `schema_status` to `unstable-pre-1.0`, and `workflow` to `sight_loop`.
 - `vantio/_http_observe.py` does not match this tree. This tree is 3.1.2 and that file is larger.
 
-`vantio-agent-sdk==3.0.14` is still on PyPI. It is not the latest release. Pin `==3.1.1` for the current one.
+`vantio-agent-sdk==3.0.14` is still on PyPI. It is not the latest release. Pin `==3.1.2` for the current one.
 
 ## In this tree, not on a registry
 
