@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join } from "node:path";
 import { homedir, hostname } from "node:os";
-import { mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, statSync, existsSync, watch } from "node:fs";
+import { closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync, rmSync, readdirSync, statSync, existsSync, watch, writeSync } from "node:fs";
 import { randomUUID }    from "node:crypto";
 
 const require = createRequire(import.meta.url);
@@ -34,6 +34,8 @@ const {
   liveJournalOffset,
   noteWrappedSocket,
   primaryHome,
+  readRecordFile,
+  procSampleIntervalMs,
   recordWrappedRun,
   describeRunState,
   runRecordIntervalMs,
@@ -59,6 +61,9 @@ const {
   describeRecord,
   runOrigin,
   scopeLabel,
+  completenessLine,
+  reportCompleteness,
+  summaryOpticsStatus,
 } = require("./optics-origin.cjs");
 const { runtimeOfName, scriptRuntime } = require("./run-shebang.cjs");
 const { policyCommand } = require("./policy-suggest.cjs");
@@ -144,7 +149,7 @@ Options:
   --local             Same local history (accepted; this command is always local)
   -h, --help          Show this help
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio discover
@@ -195,7 +200,7 @@ Examples:
   vantio prove --format=html --out=report.html
   vantio prove --from=run.json --observation-digest
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or the file named by --run or --from cannot be read or parsed. 2 completed (--list or the most recent run), but one or more run files could not be read or parsed and were skipped, one stderr line each.
 `;
 
 const SEARCH_HELP = `\
@@ -221,7 +226,7 @@ Options:
 Runs written by \`vantio demo\` are left out unless --include-demo is given or
 --run names one, and stderr names how many were left out.
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or the run named by --run cannot be read or parsed. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio search openai
@@ -261,7 +266,7 @@ Examples:
   vantio tail --run=0x1a2b3c4d
   vantio tail -f
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or the run named by --run cannot be read or parsed. 2 completed (the most recent run), but one or more run files could not be read or parsed and were skipped, one stderr line each.
 `;
 
 const DIFF_HELP = `\
@@ -554,6 +559,10 @@ function runCommand(rest) {
     const counted = finalLog ? logCountedCalls(finalLog) : [];
     if (!values.json) {
       if (finalLog && counted.length === 0) process.stderr.write(`[ ∅ VANTIO ] ${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}\n`);
+      // VAN-600: one final line when the record is partial or unknown, in
+      // prove's wording. A complete record prints nothing more.
+      const line = finalLog ? completenessLine(describeRecord(finalLog, Date.now(), runStateOf).completeness) : null;
+      if (line) process.stderr.write(`[ ∅ VANTIO ] ${line}. Optics status: ${humanStatus("PARTIAL")}.\n`);
       return;
     }
     const rollup = rollupCalls(counted);
@@ -648,11 +657,13 @@ function runCommand(rest) {
   let runningFlush = null;
   let finished = false;
 
+  // VAN-709: the interval is written into the record (sampler_interval_ms).
+  const sampleIntervalMs = procSampleIntervalMs();
   const sampler = child.pid && process.platform === "linux"
     ? createWrapSampler({
       procRoot: "/proc",
       rootPid: child.pid,
-      intervalMs: 20,
+      intervalMs: sampleIntervalMs,
       // A hook loaded through a shebang does not see a native child (an npm
       // launcher that starts a native binary). Its new destinations still
       // print live from /proc. Node and Python processes print their own.
@@ -697,6 +708,8 @@ function runCommand(rest) {
       ppid: process.pid,
       startedAt,
       procSampling: Boolean(sampler),
+      samplerIntervalMs: sampler ? sampleIntervalMs : null,
+      runtime: nodeRuntime ? "node" : (pythonRuntime ? "python" : null),
       processes: sampled.processes,
       connections: sampled.connections,
     };
@@ -820,6 +833,25 @@ function escHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
+// A count from a run file is shown as a number only when it is one.
+function countText(n) {
+  return typeof n === "number" && Number.isFinite(n) ? n.toLocaleString() : String(n ?? "—");
+}
+
+// Markdown text: a line break becomes a space, and each mark that can start
+// inline markup, an HTML tag, or a table cell is escaped. Every backslash is
+// escaped too, so an escaped pipe can never be turned back into a cell edge.
+function mdText(s) {
+  return String(s ?? "").replace(/[\r\n]+/g, " ").replace(/[\\`*_[\]<>|~&!]/g, (ch) => `\\${ch}`);
+}
+
+// A code span only for text that needs no escaping; anything else is escaped text.
+function mdCode(s) {
+  const text = String(s ?? "").replace(/[\r\n]+/g, " ");
+  if (text && text.trim() === text && /^[^`|\\]*$/.test(text)) return `\`${text}\``;
+  return mdText(text);
+}
+
 function formatBytes(n) {
   if (n < 1024) return n.toLocaleString() + " B";
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
@@ -872,7 +904,7 @@ function generateHtmlReport(log) {
   const pid        = escHtml(log.pid         || "—");
   const startedAt  = escHtml(log.started_at  || "—");
   const genAt      = escHtml(log.generated_at || new Date().toISOString());
-  const durationMs = durationText(log, "unknown");
+  const durationMs = escHtml(durationText(log, "unknown"));
   const cliVer     = escHtml(versionText(log));
   const recordRows = describeLines(describeRecord(log, Date.now(), runStateOf))
     .map(([k, v]) => `      <dt>${escHtml(k)}</dt>  <dd>${escHtml(v)}</dd>`).join("\n");
@@ -886,7 +918,7 @@ function generateHtmlReport(log) {
           <td>${escHtml(view.opticsLabel)}</td>
           <td>${escHtml(view.applicationLabel)}</td>
           <td class="num">${escHtml(http)}</td>
-          <td class="num">${view.bytes != null ? Number(view.bytes).toLocaleString() : "—"}</td>
+          <td class="num">${escHtml(view.bytes != null ? Number(view.bytes).toLocaleString() : "—")}</td>
           <td class="mono">${escHtml(view.ts || "—")}</td>
         </tr>`;
   }).join("\n");
@@ -955,15 +987,15 @@ ${recordRows}
 
     <h2>Summary</h2>
     <div class="metrics">
-      <div class="metric"><div class="metric-value">${totalCalls.toLocaleString()}</div><div class="metric-label">Total calls</div></div>
-      <div class="metric"><div class="metric-value">${totalBytes == null ? "unknown" : (totalBytes > 0 ? formatBytes(totalBytes) : "—")}</div><div class="metric-label">Total bytes</div></div>
-      <div class="metric"><div class="metric-value">${hosts.length}</div><div class="metric-label">Unique hosts</div></div>
+      <div class="metric"><div class="metric-value">${escHtml(countText(totalCalls))}</div><div class="metric-label">Total calls</div></div>
+      <div class="metric"><div class="metric-value">${escHtml(totalBytes == null ? "unknown" : (totalBytes > 0 ? formatBytes(Number(totalBytes)) : "—"))}</div><div class="metric-label">Total bytes</div></div>
+      <div class="metric"><div class="metric-value">${escHtml(hosts.length)}</div><div class="metric-label">Unique hosts</div></div>
       <div class="metric"><div class="metric-value">unknown</div><div class="metric-label">Cost (no token counts recorded)</div></div>
-      <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.opticsStatus))}</div><div class="metric-label">Optics status</div></div>
+      <div class="metric"><div class="metric-value">${escHtml(humanStatus(summaryOpticsStatus(rollup.opticsStatus, reportCompleteness(log, Date.now(), runStateOf))))}</div><div class="metric-label">Optics status</div></div>
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.applicationStatus))}</div><div class="metric-label">Application outcome</div></div>
     </div>
 
-    <h2>Call log (${calls.length.toLocaleString()} call${calls.length === 1 ? "" : "s"})</h2>
+    <h2>Call log (${escHtml(countText(calls.length))} call${calls.length === 1 ? "" : "s"})</h2>
     ${calls.length === 0
       ? `<p style="color:#888;font-size:.875rem">${escHtml(ZERO_CALLS_TEXT)} ${escHtml(NO_RECORD_NOTE)}</p>`
       : `<table>
@@ -986,11 +1018,22 @@ ${rows}
 </html>`;
 }
 
+// VAN-600: the prove Summary row. A record that is not complete reads
+// Partial with prove's completeness wording, never Successful.
+function summaryStatusText(log, rollup) {
+  const completeness = reportCompleteness(log, Date.now(), runStateOf);
+  const status = summaryOpticsStatus(rollup.opticsStatus, completeness);
+  const line = status === rollup.opticsStatus ? null : completenessLine(completeness);
+  return line ? `${humanStatus(status)}: ${line.replace(/^Completeness: /, "completeness ")}` : humanStatus(status);
+}
+
 function proofJson(log) {
   const calls = Array.isArray(log.calls) ? log.calls : [];
   const counted = logCountedCalls(log);
   const rollup = rollupCalls(counted);
   const record = describeRecord(log, Date.now(), runStateOf);
+  // VAN-600: PARTIAL, not SUCCESS, when the record is not complete.
+  const opticsStatus = summaryOpticsStatus(rollup.opticsStatus, record.completeness);
   return withSchema({
     command: "prove",
     title: record.title,
@@ -1000,6 +1043,8 @@ function proofJson(log) {
     // VAN-611: how the program ended, as `vantio run` wrote it.
     exit_code: record.exit.code,
     exit_signal: record.exit.signal,
+    // VAN-404: run files skipped while picking the latest run. 0 with --run.
+    skipped_records: latestRunSkips,
     signed: false,
     unsigned_note: record.unsigned_note,
     trace_id: log.trace_id || null,
@@ -1009,7 +1054,7 @@ function proofJson(log) {
     duration_ms: log.duration_ms ?? null,
     run_state: runStateName(log),
     cli_version: log.cli_version || null,
-    optics_status: rollup.opticsStatus,
+    optics_status: opticsStatus,
     application_status: rollup.applicationStatus,
     summary: {
       total_calls: log.summary?.total_calls ?? counted.length,
@@ -1018,7 +1063,7 @@ function proofJson(log) {
       ...(hasNoHostField(log) ? { calls_without_host: calls.length - counted.length } : {}),
       // No token counts are recorded, so the cost is unknown (VAN-583).
       est_spend_usd: null,
-      optics_status: rollup.opticsStatus,
+      optics_status: opticsStatus,
       application_status: rollup.applicationStatus,
       ...(counted.length === 0 ? { note: ZERO_CALLS_TEXT } : {}),
     },
@@ -1040,15 +1085,14 @@ function generateMarkdownReport(log) {
   const hosts      = Array.isArray(summary.hosts) ? summary.hosts
                      : [...new Set(counted.map((c) => c.hostname))];
   const rollup     = rollupCalls(counted);
+  const recordRows = describeLines(describeRecord(log, Date.now(), runStateOf))
+    .map(([k, v]) => `| ${mdText(k)} | ${mdText(v)} |`).join("\n");
 
   const rows = calls.map((c, i) => {
     const view = displayCall(c);
     const http = view.httpStatus != null ? view.httpStatus : "—";
-    return `| ${i + 1} | \`${view.hostname || "—"}\` | ${view.opticsLabel} | ${view.applicationLabel} | ${http} | ${view.bytes != null ? Number(view.bytes).toLocaleString() : "—"} | \`${view.ts || "—"}\` |`;
+    return `| ${i + 1} | ${mdCode(view.hostname || "—")} | ${mdText(view.opticsLabel)} | ${mdText(view.applicationLabel)} | ${mdText(http)} | ${mdText(view.bytes != null ? Number(view.bytes).toLocaleString() : "—")} | ${mdCode(view.ts || "—")} |`;
   }).join("\n");
-
-  const recordRows = describeLines(describeRecord(log, Date.now(), runStateOf))
-    .map(([k, v]) => `| ${k} | ${v} |`).join("\n");
 
   return `# ${REPORT_TITLE}
 
@@ -1058,7 +1102,7 @@ function generateMarkdownReport(log) {
 
 **Privacy notice:** This report contains hostnames, byte counts, process IDs,
 trace IDs, Optics status, and Application outcome. Prompts and completions are never stored.
-CLI ${versionText(log)}.
+CLI ${mdText(versionText(log))}.
 
 ---
 
@@ -1074,12 +1118,12 @@ ${recordRows}
 
 | Field | Value |
 |-------|-------|
-| Trace ID | \`${log.trace_id || "—"}\` |
-| Run started | \`${log.started_at || "—"}\` |
-| Generated | \`${log.generated_at || new Date().toISOString()}\` |
-${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration | \`${durationText(log, "unknown")}\` |
-| Process ID | \`${log.pid || "—"}\` |
-| CLI version | \`@vantio/cli ${versionText(log)}\` |
+| Trace ID | ${mdCode(log.trace_id || "—")} |
+| Run started | ${mdCode(log.started_at || "—")} |
+| Generated | ${mdCode(log.generated_at || new Date().toISOString())} |
+${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration | ${mdCode(durationText(log, "unknown"))} |
+| Process ID | ${mdCode(log.pid || "—")} |
+| CLI version | ${mdCode(`@vantio/cli ${versionText(log)}`)} |
 
 ---
 
@@ -1087,18 +1131,18 @@ ${runStateNote(log) ? `| Run state | ${runStateNote(log)} |\n` : ""}| Duration |
 
 | Metric | Value |
 |--------|-------|
-| Total calls | **${totalCalls.toLocaleString()}** |
-| Total bytes | ${totalBytes == null ? "unknown" : (totalBytes > 0 ? totalBytes.toLocaleString() : "—")} |
+| Total calls | **${mdText(countText(totalCalls))}** |
+| Total bytes | ${mdText(totalBytes == null ? "unknown" : (totalBytes > 0 ? countText(totalBytes) : "—"))} |
 | Unique hosts | ${hosts.length} |
 | Cost | unknown (no token counts are recorded) |
-| Optics status | ${humanStatus(rollup.opticsStatus)} |
+| Optics status | ${summaryStatusText(log, rollup)} |
 | Application outcome | ${humanStatus(rollup.applicationStatus)} |
 
-Hosts: ${hosts.map((h) => `\`${h}\``).join(", ") || "—"}
+Hosts: ${hosts.map((h) => mdCode(h)).join(", ") || "—"}
 
 ---
 
-## Call log (${calls.length} call${calls.length === 1 ? "" : "s"})
+## Call log (${mdText(String(calls.length))} call${calls.length === 1 ? "" : "s"})
 
 | # | Host | Optics status | Application outcome | HTTP | Bytes | Timestamp |
 |---|------|---------------|---------------------|------|-------|-----------|
@@ -1106,24 +1150,31 @@ ${rows || "| — | — | — | — | — | — | — |"}
 ${calls.length === 0 ? `\n${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}\n` : ""}${noHost > 0 ? `\n${noHostNote(noHost)}\n` : ""}
 ---
 
-*Generated by [Vantio AI](https://vantio.ai) · @vantio/cli ${versionText(log)}*
+*Generated by [Vantio AI](https://vantio.ai) · @vantio/cli ${mdText(versionText(log))}*
 *Report contains no prompts, completions, or content · [Privacy policy](https://vantio.ai/privacy)*
 `;
 }
 
 function listRuns(dir, asJson = false) {
   let entries = [];
+  let skippedRecords = 0;
   try {
     entries = readdirSync(dir)
       .filter((f) => f.endsWith(".json"))
       .map((f) => {
         try {
           const loaded = readJsonFile(join(dir, f));
-          if (loaded.unreadable || loaded.corrupt) failUnreadable("prove", join(dir, f), loaded.error);
+          if (loaded.unreadable || loaded.corrupt) {
+            skippedRecords++;
+            process.stderr.write(skippedLine("prove", join(dir, f), skipUnreadable(loaded.error)));
+            return null;
+          }
           const log = loaded.json;
           const kind = classifyRunRecord(log);
           if (kind.kind === "other") return null;
           if (!isReadable(kind)) {
+            skippedRecords++;
+            markSkipped();
             process.stderr.write(skippedLine("prove", join(dir, f), kind));
             return null;
           }
@@ -1148,7 +1199,7 @@ function listRuns(dir, asJson = false) {
       generated_at: log.generated_at || null,
       run_state: runStateName(log),
     }));
-    process.stdout.write(JSON.stringify(withSchema({ command: "prove", list: true, count: runs.length, runs }), null, 2) + "\n");
+    process.stdout.write(JSON.stringify(withSchema({ command: "prove", list: true, count: runs.length, skipped_records: skippedRecords, runs }), null, 2) + "\n");
     return;
   }
 
@@ -1206,10 +1257,13 @@ function findRunByPrefix(dir, prefix, cmd = "prove") {
   return { path: join(dir, matches[0]), empty: false };
 }
 
-function readJsonFile(path) {
+// Run files are read only when they are regular files, not through a symlink.
+// An explicit --from path is the operator's choice: a symlink or a pipe is read.
+function readJsonFile(path, options) {
+  const explicit = Boolean(options && options.explicit);
   let text;
   try {
-    text = readFileSync(path, "utf8");
+    text = readRecordFile(path, { nofollow: !explicit, explicit });
   } catch (err) {
     return { unreadable: true, error: err };
   }
@@ -1218,6 +1272,66 @@ function readJsonFile(path) {
     return { json: maskRunLog(JSON.parse(text)) };
   } catch (err) {
     return { corrupt: true, error: err };
+  }
+}
+
+// An --out path that names one of this process's own open descriptors.
+function ownDescriptor(path) {
+  if (path === "/dev/stdout") return 1;
+  if (path === "/dev/stderr") return 2;
+  const match = /^(?:\/dev\/fd|\/proc\/self\/fd)\/(\d+)$/.exec(String(path));
+  return match ? Number(match[1]) : null;
+}
+
+// Write all of text to fd. A pipe set to non-blocking by another process can
+// answer EAGAIN when it is full; wait briefly and go on (at most 30 s).
+function writeAllSync(fd, text) {
+  const buf = Buffer.from(text, "utf8");
+  const deadline = Date.now() + 30000;
+  let off = 0;
+  while (off < buf.length) {
+    try {
+      off += writeSync(fd, buf, off, buf.length - off);
+    } catch (err) {
+      if (!err || err.code !== "EAGAIN" || Date.now() > deadline) throw err;
+      try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); } catch { /* retry at once */ }
+    }
+  }
+}
+
+// The report is written for the owner only and never through a symlink onto a
+// file. /dev/stdout, /dev/stderr and /dev/fd/N write to that descriptor. A
+// symlink to a pipe, a terminal or another device is followed, because
+// writing there cannot replace a file. Only a regular file is made 0600, so
+// --out=/dev/null does not change /dev/null.
+function writeOwnerOnly(path, text) {
+  const own = process.platform === "win32" ? null : ownDescriptor(path);
+  if (own != null) {
+    writeAllSync(own, text);
+    return;
+  }
+  const nofollow = fsConstants.O_NOFOLLOW || 0;
+  let fd;
+  try {
+    fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | nofollow, 0o600);
+  } catch (err) {
+    if (!err || err.code !== "ELOOP" || !nofollow) throw err;
+    // A symlink. Open what it names without O_CREAT or O_TRUNC, so nothing is
+    // created or cut, and write only when it is not a regular file.
+    const linked = openSync(path, fsConstants.O_WRONLY);
+    try {
+      if (fstatSync(linked).isFile()) throw err;
+      writeAllSync(linked, text);
+    } finally {
+      closeSync(linked);
+    }
+    return;
+  }
+  try {
+    if (fstatSync(fd).isFile()) fchmodSync(fd, 0o600);
+    writeFileSync(fd, text, "utf8");
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -1235,6 +1349,27 @@ function failUnreadable(cmd, path, err) {
   process.exit(1);
 }
 
+// VAN-404 (owner decision, option 3): a run file that cannot be read or is
+// not valid JSON (for example a record cut short by a crash) is skipped with
+// one stderr line, the other runs are still read, and the command exits 2. A
+// run the user named that cannot be read is still exit 1.
+const EXIT_SKIPPED = 2;
+// Records skipped while picking the latest run, for prove --json and tail --json.
+let latestRunSkips = 0;
+
+// Any skipped run file sets exit 2: one that cannot be read, and one that
+// does not match its schema or is newer (VAN-593). Zach, Dec 3: non-zero
+// "when anything was skipped".
+function markSkipped() {
+  if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
+}
+
+function skipUnreadable(err) {
+  markSkipped();
+  const detail = err && err.message ? String(err.message).split("\n")[0] : "unknown error";
+  return { kind: "unreadable", reason: `could not read the file (${detail})` };
+}
+
 // A record that does not match its schema, or is from a newer schema, is
 // skipped with one line through onSkip (VAN-593).
 function findMostRecentRun(dir, onSkip = null) {
@@ -1248,20 +1383,27 @@ function findMostRecentRun(dir, onSkip = null) {
       // Prefer the JSON's generated_at timestamp for stable ordering (mtime can
       // be the same when fixtures are written in quick succession in tests).
       let t = 0;
-      try {
-        const log = JSON.parse(readFileSync(p, "utf8"));
-        // A JSON file that is not a run log is never the latest run (VAN-415).
-        // prove --list, search, discover and coverage skip it too.
-        const kind = classifyRunRecord(log);
-        if (kind.kind === "other") continue;
-        if (!isReadable(kind)) {
-          if (onSkip) onSkip(p, kind);
-          continue;
-        }
-        if (log?.generated_at) t = new Date(log.generated_at).getTime();
-        else if (log?.started_at) t = new Date(log.started_at).getTime();
-      } catch { /* fall through to mtime */ }
-      if (!t) t = statSync(p).mtimeMs;
+      const loaded = readJsonFile(p);
+      const log = loaded.json;
+      // A JSON file that is not a run log is never the latest run (VAN-415).
+      // prove --list, search, discover and coverage skip it too. A file that
+      // could not be read or parsed is skipped with one line (VAN-404).
+      if (loaded.unreadable || loaded.corrupt) {
+        latestRunSkips++;
+        if (onSkip) onSkip(p, skipUnreadable(loaded.error));
+        continue;
+      }
+      if (log?.vantio_run_log !== "1") continue;
+      const kind = classifyRunRecord(log);
+      if (!isReadable(kind)) {
+        latestRunSkips++;
+        markSkipped();
+        if (onSkip) onSkip(p, kind);
+        continue;
+      }
+      if (log?.generated_at) t = new Date(log.generated_at).getTime();
+      else if (log?.started_at) t = new Date(log.started_at).getTime();
+      if (!t) t = lstatSync(p).mtimeMs;
       if (t > newestTime) { newestTime = t; newest = p; }
     } catch { /* skip */ }
   }
@@ -1320,7 +1462,7 @@ async function proveCommand(args) {
     process.stderr.write(`[ ∅ VANTIO ] Using most recent run log: ${runsDirLabel()}/${logPath.split(/[\\/]/).pop()}\n`);
   }
 
-  const loaded = readJsonFile(logPath);
+  const loaded = readJsonFile(logPath, { explicit: Boolean(values.from) });
   if (loaded.unreadable || loaded.corrupt) failUnreadable("prove", logPath, loaded.error);
   const log = loaded.json;
   if (!log || typeof log !== "object" || Array.isArray(log)) {
@@ -1393,7 +1535,7 @@ async function proveCommand(args) {
 
   function writeProof(outPath) {
     try {
-      writeFileSync(outPath, report, "utf8");
+      writeOwnerOnly(outPath, report);
     } catch (err) {
       const detail = err && err.message ? String(err.message).split("\n")[0] : "could not write the report";
       process.stderr.write(`vantio prove: could not write ${outPath}: ${detail}\n`);
@@ -1434,19 +1576,34 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
   // unless asked; runs of unknown origin are kept and counted apart.
   let demoRunsSkipped = 0;
   let unknownOriginRuns = 0;
+  // VAN-600: runs whose record is not complete (prove's rule), and how many
+  // of those ended by a signal. Their calls are listed, but not as SUCCESS.
+  let partialRuns = 0;
+  let unknownCompletenessRuns = 0;
+  let signalEndedRuns = 0;
   const hostNeedle = hostFilter ? String(hostFilter).toLowerCase() : "";
+  // VAN-641: the calls behind the host rows, so the JSON rollup reads their
+  // HTTP status. A host whose calls got HTTP 500 is not SUCCESS.
+  const listedCalls = [];
   for (const f of files) {
     const filePath = join(runsDir(), f);
     try {
-      const s = statSync(filePath);
+      const s = lstatSync(filePath);
       if (s.mtimeMs < cutoff) continue;
       const loaded = readJsonFile(filePath);
-      if (loaded.unreadable || loaded.corrupt) failUnreadable("discover", filePath, loaded.error);
+      if (loaded.unreadable || loaded.corrupt) {
+        // VAN-404: one stderr line, even with --json; stdout stays the JSON.
+        skippedRecords++;
+        process.stderr.write(skippedLine("discover", filePath, skipUnreadable(loaded.error)));
+        continue;
+      }
       const log = loaded.json;
       const kind = classifyRunRecord(log);
       if (kind.kind !== "other" && !isReadable(kind)) {
         skippedRecords++;
-        if (!asJson) process.stderr.write(skippedLine("discover", filePath, kind));
+        markSkipped();
+        // One stderr line, also with --json; stdout stays the JSON (VAN-404).
+        process.stderr.write(skippedLine("discover", filePath, kind));
         continue;
       }
       if (log?.vantio_run_log !== "1" || !Array.isArray(log.calls)) continue;
@@ -1460,6 +1617,10 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       const state = runStateName(log);
       if (state === "running") runningRuns++;
       else if (state === "unfinished") unfinishedRuns++;
+      const completeness = reportCompleteness(log, Date.now(), runStateOf);
+      if (completeness.state === "partial") partialRuns++;
+      else if (completeness.state === "unknown") unknownCompletenessRuns++;
+      if (completeness.state !== "complete" && typeof log.exit_signal === "string" && log.exit_signal) signalEndedRuns++;
       const ts = log.generated_at ? new Date(log.generated_at).getTime() : 0;
       // A log from before option A is read as main read it: a call with no
       // host is a row named `unknown`, and there is no no-host count.
@@ -1476,6 +1637,7 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
         rec.bytes += call.bytes || 0;
         if (!rec.last_seen || ts > rec.last_seen) rec.last_seen = ts;
         hostMap.set(h, rec);
+        listedCalls.push(call);
       }
     } catch { /* skip corrupt files */ }
   }
@@ -1491,8 +1653,11 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       skipped_records: skippedRecords,
       demo_runs_skipped: demoRunsSkipped,
       unknown_origin_runs: unknownOriginRuns,
-      optics_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
-      application_status: hosts.length ? "SUCCESS" : "NOT_OBSERVED",
+      partial_runs: partialRuns,
+      completeness_unknown_runs: unknownCompletenessRuns,
+      signal_ended_runs: signalEndedRuns,
+      optics_status: !hosts.length ? "NOT_OBSERVED" : partialRuns + unknownCompletenessRuns ? "PARTIAL" : "SUCCESS",
+      application_status: hosts.length ? rollupCalls(listedCalls.map((call) => ({ status: displayCall(call).httpStatus }))).applicationStatus : "NOT_OBSERVED",
       // With --host the list is one host's rows, so this count is left out.
       ...(hostNeedle ? {} : { calls_without_host: noHostCalls }),
       hosts: hosts.map((h) => ({
@@ -1517,6 +1682,9 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
   if (runningRuns) process.stdout.write(`  ${runningRuns} run(s) still running. Their calls so far are included.\n`);
   if (unfinishedRuns) {
     process.stdout.write(`  ${unfinishedRuns} run(s) unfinished: no update for a while, so the program may have crashed or been killed. Their last update is included.\n`);
+  }
+  if (partialRuns + unknownCompletenessRuns) {
+    process.stdout.write(`  ${partialRuns + unknownCompletenessRuns} run(s) with completeness partial (${partialRuns}) or unknown (${unknownCompletenessRuns}), ${signalEndedRuns} ended by a signal. Their recorded calls are included; calls made after a hook's last write are not in the record. Optics status: ${humanStatus("PARTIAL")}.\n`);
   }
 
   if (hosts.length === 0) {
@@ -1625,11 +1793,15 @@ function listValidRunEntries(dir, sinceMs = null, onSkip = null) {
     const p = join(dir, f);
     try {
       const loaded = readJsonFile(p);
-      if (loaded.unreadable || loaded.corrupt) failUnreadable("search", p, loaded.error);
+      if (loaded.unreadable || loaded.corrupt) {
+        if (onSkip) onSkip(p, skipUnreadable(loaded.error));
+        continue;
+      }
       const log = loaded.json;
       const kind = classifyRunRecord(log);
       if (kind.kind === "other") continue;
       if (!isReadable(kind)) {
+        markSkipped();
         if (onSkip) onSkip(p, kind);
         continue;
       }
@@ -1729,7 +1901,8 @@ async function searchCommand(args) {
     const sinceMs = values.since ? parseSincePeriod(values.since) : null;
     entries = listValidRunEntries(dir, sinceMs, (p, kind) => {
       skippedRecords++;
-      if (!values.json) process.stderr.write(skippedLine("search", p, kind));
+      // VAN-404: an unreadable file is named on stderr even with --json.
+      process.stderr.write(skippedLine("search", p, kind));
     });
   }
   // VAN-516 / VAN-611: the origin rule, as in discover. A run named by --run
@@ -1825,6 +1998,8 @@ function printTailCalls(log, lines, asJson, showAll) {
       total_calls: counted.length,
       ...(hasNoHostField(log) ? { calls_without_host: noHost } : {}),
       shown: shown.length,
+      // VAN-404: run files skipped while picking the latest run. 0 with --run.
+      skipped_records: latestRunSkips,
       // From the whole run's counted calls, not from the rows shown, so that
       // `-n 1` says what prove, search and the run summary say.
       optics_status: rollupCalls(counted).opticsStatus,
