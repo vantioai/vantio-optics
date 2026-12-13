@@ -34,6 +34,8 @@ const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, parseA
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
 const { canonicalIp, discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
+const { isSpanId, isTraceId, parseTraceparent, randomSpanId, randomTraceId } = require("./optics-trace-context.cjs");
+const semconv = require("./optics-otel-semconv.cjs");
 const { maskLiveEvent, maskMcpRecord, maskRunLog, maskStoredPath, maskText } = require("./optics-mask.cjs");
 const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
 
@@ -189,8 +191,13 @@ used for other hosts. Optics does not start a collector. --follow keeps a
 bounded buffer and retries a failed send. A one-shot export still exits
 non-zero when a destination does not accept the batch.
 
-The Optics trace id is kept on the event. The OTLP traceId is a 32-hex digest
-of that id, because an Optics trace id is not a W3C trace id.
+OTLP sends one span per recorded call. Each run is one trace with a root span,
+and its calls are child spans. A run recorded by this version has random W3C
+trace and span ids. A valid TRACEPARENT in the run's environment, or a valid
+traceparent header on the call, is reused, so the spans join the app's trace.
+An older record gets ids derived from its Optics trace id. The Optics trace id
+is kept as vantio.trace_id. Attributes follow the OpenTelemetry GenAI and MCP
+conventions, which are still in Development upstream.
 
 Every event is marked verified: false (OTLP: vantio.verified=false), with
 verification "unsigned", or "unverifiable" when it carries a signature that
@@ -658,8 +665,31 @@ function observationFromCall(log, call, seq, localHost) {
     time,
     mediation: cleanToken(call && call.mediation, 64),
     provider: cleanToken(call && call.provider, 64),
+    scheme: cleanToken(call && call.scheme, 16),
+    port: Number.isInteger(call && call.port) && call.port > 0 && call.port < 65536 ? call.port : null,
+    otel: otelFromRecord(log, call),
     // VAN-598: only whether the call carried a signature. The value is not kept.
     has_signature: hasSignatureValue(call && call.signature) ? true : undefined,
+  };
+}
+
+// VAN-594: W3C ids written by the interceptor. Each id is kept only when it is
+// valid hex of the right width and not all zeros. A record from before this
+// change has none, and the export derives ids for it as before.
+function otelFromRecord(log, call) {
+  const run = log && typeof log.otel === "object" && log.otel ? log.otel : {};
+  const parent = call && typeof call.otel_parent === "object" && call.otel_parent ? call.otel_parent : {};
+  const header = isTraceId(parent.trace_id) && isSpanId(parent.span_id)
+    ? { trace_id: parent.trace_id, span_id: parent.span_id }
+    : null;
+  return {
+    run_trace_id: isTraceId(run.trace_id) ? run.trace_id : null,
+    run_span_id: isSpanId(run.span_id) ? run.span_id : null,
+    run_parent_span_id: isTraceId(run.trace_id) && isSpanId(run.parent_span_id) ? run.parent_span_id : null,
+    span_id: isSpanId(call && call.span_id) ? call.span_id : null,
+    header,
+    run_started_at: cleanToken(log && log.started_at, 64),
+    run_ended_at: cleanToken(log && log.generated_at, 64),
   };
 }
 
@@ -1395,7 +1425,34 @@ function attributesOf(pairs) {
   return pairs.map(([key, value]) => attribute(key, value)).filter(Boolean);
 }
 
+// VAN-594: one trace per run, with a root span; each call is a child span. A
+// call whose own request carried a valid traceparent is a child of that span
+// instead. Records without interceptor ids keep the derived ids used before.
+function otelIdsFor(observation) {
+  const otel = observation.otel || {};
+  const legacyTrace = otelHex(observation.trace_id || `${observation.program}\n${observation.seq}`, 32);
+  const legacySpan = otelHex(`${observation.trace_id}\nobservation\n${observation.seq}`, 16);
+  if (observation.kind !== "connection") {
+    return { trace_id: legacyTrace, span_id: legacySpan, parent_span_id: null, run: null };
+  }
+  const runTrace = otel.run_trace_id || legacyTrace;
+  const runSpan = otel.run_span_id || otelHex(`${runTrace}\nrun`, 16);
+  return {
+    trace_id: otel.header ? otel.header.trace_id : runTrace,
+    span_id: otel.span_id || legacySpan,
+    parent_span_id: otel.header ? otel.header.span_id : runSpan,
+    run: {
+      trace_id: runTrace,
+      span_id: runSpan,
+      parent_span_id: otel.run_parent_span_id || null,
+      started_at: otel.run_started_at || null,
+      ended_at: otel.run_ended_at || null,
+    },
+  };
+}
+
 function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAlready) {
+  const ids = otelIdsFor(observation);
   const authority = authorityFor(observation, allowlist);
   const key = pairKey(observation);
   const flagged = alertKeys.has(key) && !flaggedAlready.has(key);
@@ -1417,8 +1474,14 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     no_host: observation.no_host ? true : undefined,
     authority,
     trace_id: observation.trace_id,
-    otel_trace_id: otelHex(observation.trace_id || `${observation.program}\n${observation.seq}`, 32),
-    otel_span_id: otelHex(`${observation.trace_id}\nobservation\n${observation.seq}`, 16),
+    otel_trace_id: ids.trace_id,
+    otel_span_id: ids.span_id,
+    otel_parent_span_id: ids.parent_span_id,
+    otel_run: ids.run,
+    source_kind: observation.kind,
+    tool_name: observation.kind === "mcp_tool" && observation.tool_name_retained ? observation.destination : null,
+    scheme: observation.scheme || null,
+    port: observation.port == null ? null : observation.port,
     flag: flagged ? "new_destination" : null,
     flag_label: flagged ? "New destination" : null,
     mediation: observation.mediation,
@@ -1430,6 +1493,8 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
 }
 
 function exportEventFromAlert(alert, observation) {
+  // The alert log record points at the span of the call that it is about.
+  const ids = observation ? otelIdsFor(observation) : null;
   return {
     schema: EXPORT_SCHEMA,
     kind: "new_destination",
@@ -1444,8 +1509,8 @@ function exportEventFromAlert(alert, observation) {
     optics_status: "SUCCESS",
     authority: alert.authority,
     trace_id: alert.trace_id,
-    otel_trace_id: otelHex(alert.trace_id || `${alert.program}\n${alert.destination}`, 32),
-    otel_span_id: otelHex(`${alert.trace_id}\nnew_destination\n${alert.destination}`, 16),
+    otel_trace_id: ids ? ids.trace_id : otelHex(alert.trace_id || `${alert.program}\n${alert.destination}`, 32),
+    otel_span_id: ids ? ids.span_id : otelHex(`${alert.trace_id}\nnew_destination\n${alert.destination}`, 16),
     flag: "new_destination",
     flag_label: "New destination",
     mediation: observation ? observation.mediation : null,
@@ -1493,27 +1558,132 @@ function resourceAttributes(resource) {
   ]);
 }
 
+function attributeValue(value) {
+  if (typeof value === "boolean") return { boolValue: value };
+  if (typeof value === "number") return { intValue: String(value) };
+  return { stringValue: String(value) };
+}
+
+function pairsToAttributes(pairs) {
+  return pairs.filter(([, value]) => value != null).map(([key, value]) => ({ key, value: attributeValue(value) }));
+}
+
+// Semantic-convention fields of one exported call (VAN-594). Shared by the
+// span and the log record.
+function semconvPairs(event) {
+  if (event.source_kind === "mcp_tool") {
+    const method = event.method || null;
+    const tool = method === "tools/call" ? event.tool_name : null;
+    return [
+      ["mcp.method.name", method],
+      ["gen_ai.operation.name", method === "tools/call" ? "execute_tool" : null],
+      ["gen_ai.tool.name", tool],
+    ];
+  }
+  const provider = semconv.providerName(event.provider);
+  const port = event.port != null ? event.port : semconv.defaultPort(event.scheme);
+  return [
+    ["server.port", event.no_host ? null : port],
+    ...semconv.httpMethodPairs(event.method),
+    ["url.path", semconv.maskUrlPath(event.path)],
+    ["gen_ai.provider.name", provider],
+    ["gen_ai.operation.name", provider ? semconv.operationName(event.path) : null],
+    ["gen_ai.request.model", provider ? semconv.requestModel(event.path) : null],
+    ["error.type", event.http_status != null && event.http_status >= 400 ? String(event.http_status) : null],
+  ];
+}
+
 function eventAttributes(event) {
   // VAN-394: a call with no known host has no `server.address`. It is marked
   // `vantio.no_host`, and it is left out of the byte metric (see otlpPayloads).
-  const attributes = attributesOf([
-    ["server.address", event.no_host ? null : event.destination],
+  // An MCP tool record names a tool, not a host, so it has no `server.address`.
+  const mcp = event.source_kind === "mcp_tool";
+  const attributes = pairsToAttributes([
+    ["server.address", event.no_host || mcp ? null : event.destination],
+    ...semconvPairs(event),
+    ["http.response.status_code", event.http_status],
     ["vantio.program", event.program],
     ["vantio.trace_id", event.trace_id],
     ["vantio.authority", event.authority],
     ["vantio.flag", event.flag],
-    ["http.request.method", event.method],
-    ["url.path", event.path],
-    ["http.response.status_code", event.http_status],
     ["vantio.bytes", event.bytes],
-    ["gen_ai.provider.name", event.provider],
+    ["vantio.provider", event.provider],
     ["vantio.mediation", event.mediation],
+    ["vantio.destination", mcp ? event.destination : null],
+    ["vantio.no_host", event.no_host ? true : null],
   ]);
-  if (event.no_host) attributes.push({ key: "vantio.no_host", value: { boolValue: true } });
   const check = exportVerification(event);
   attributes.push({ key: "vantio.verified", value: { boolValue: check.verified } });
   attributes.push({ key: "vantio.verification", value: { stringValue: check.verification } });
   return attributes;
+}
+
+function spanName(event) {
+  if (event.source_kind === "mcp_tool" && event.method) {
+    return (event.method === "tools/call" && event.tool_name ? `${event.method} ${event.tool_name}` : event.method).slice(0, 128);
+  }
+  const provider = semconv.providerName(event.provider);
+  const operation = provider ? semconv.operationName(event.path) : null;
+  if (operation) {
+    const model = semconv.requestModel(event.path);
+    return (model ? `${operation} ${model}` : operation).slice(0, 128);
+  }
+  return (event.no_host ? `${event.method || "connect"} (no host)` : `${event.method || "connect"} ${event.destination}`).slice(0, 128);
+}
+
+function laterTime(left, right) {
+  if (!left) return right || null;
+  if (!right) return left;
+  return Date.parse(right) > Date.parse(left) ? right : left;
+}
+
+function earlierTime(left, right) {
+  if (!left) return right || null;
+  if (!right) return left;
+  return Date.parse(right) < Date.parse(left) ? right : left;
+}
+
+// One root span per run that has at least one exported call.
+function runRootSpans(observations) {
+  const roots = new Map();
+  for (const event of observations) {
+    const run = event.otel_run;
+    if (!run) continue;
+    const key = `${run.trace_id}\n${run.span_id}`;
+    const row = roots.get(key) || {
+      run,
+      program: event.program,
+      trace_id: event.trace_id,
+      pid: event.pid,
+      start: run.started_at,
+      end: run.ended_at,
+    };
+    row.start = earlierTime(row.start, event.time);
+    row.end = laterTime(row.end, event.time);
+    roots.set(key, row);
+  }
+  return [...roots.values()].map((row) => {
+    const span = {
+      traceId: row.run.trace_id,
+      spanId: row.run.span_id,
+      name: `vantio run ${row.program || "unknown"}`.slice(0, 128),
+      kind: 1,
+      startTimeUnixNano: unixNano(row.start),
+      endTimeUnixNano: unixNano(row.end || row.start),
+      attributes: pairsToAttributes([
+        ["vantio.program", row.program],
+        ["vantio.trace_id", row.trace_id],
+        ["process.pid", row.pid],
+        // The export writes the root span itself. It carries no signature,
+        // so it is unverified like every other exported span (VAN-598).
+        ["vantio.verified", false],
+        ["vantio.verification", exportVerification(null).verification],
+      ]),
+      status: { code: 0 },
+    };
+    if (row.run.parent_span_id) span.parentSpanId = row.run.parent_span_id;
+    return span;
+  });
 }
 
 function hasSignatureValue(value) {
@@ -1533,10 +1703,10 @@ function otlpPayloads(events, resource) {
   const observations = events.filter((event) => event.kind === "observation");
   const spans = observations.map((event) => {
     const start = unixNano(event.time);
-    return {
+    const span = {
       traceId: event.otel_trace_id,
       spanId: event.otel_span_id,
-      name: (event.no_host ? `${event.method || "connect"} (no host)` : `${event.method || "connect"} ${event.destination}`).slice(0, 128),
+      name: spanName(event),
       kind: 3,
       startTimeUnixNano: start,
       endTimeUnixNano: start,
@@ -1545,7 +1715,11 @@ function otlpPayloads(events, resource) {
         code: event.http_status == null ? 0 : (event.http_status >= 400 ? 2 : 1),
       },
     };
+    if (event.otel_parent_span_id) span.parentSpanId = event.otel_parent_span_id;
+    return span;
   });
+  // Call spans come first, so an existing reader of spans[0] still sees a call.
+  spans.push(...runRootSpans(observations));
   const totals = new Map();
   for (const event of observations) {
     if (event.bytes == null || event.no_host) continue;
@@ -1579,11 +1753,16 @@ function otlpPayloads(events, resource) {
     spanId: event.otel_span_id,
   }));
   const resourceBlock = { attributes: resourceAttributes(resource || {}) };
+  const scope = {
+    name: "vantio.optics",
+    version: CLI_VERSION || "unknown",
+    attributes: pairsToAttributes(semconv.scopeAttributes()),
+  };
   return {
     traces: {
       resourceSpans: [{
         resource: resourceBlock,
-        scopeSpans: [{ scope: { name: "vantio.optics" }, spans }],
+        scopeSpans: [{ scope, schemaUrl: semconv.SCHEMA_URL, spans }],
       }],
     },
     metrics: {
@@ -2371,6 +2550,20 @@ function wrappedScope(prior, procSampling) {
   };
 }
 
+// VAN-594: the run's W3C ids in a record `vantio run` writes. A record a
+// runtime hook already wrote keeps its own ids. Otherwise a valid TRACEPARENT
+// is reused and an invalid one is ignored, as in the Node and Python writers.
+function wrappedRunOtel(existing, env) {
+  const prior = existing && existing.otel && typeof existing.otel === "object" ? existing.otel : null;
+  if (prior && isTraceId(prior.trace_id) && isSpanId(prior.span_id)) return prior;
+  const parent = parseTraceparent(env && env.TRACEPARENT);
+  return {
+    trace_id: parent ? parent.trace_id : randomTraceId(),
+    span_id: randomSpanId(),
+    parent_span_id: parent ? parent.span_id : null,
+  };
+}
+
 function recordWrappedRun(input) {
   const traceId = input.traceId;
   const path = runLogFile(traceId);
@@ -2430,6 +2623,11 @@ function recordWrappedRun(input) {
       ppid: Number.isInteger(conn.ppid) ? conn.ppid : null,
       program: cleanToken(conn.program, 256),
     });
+  }
+  // VAN-594: a call seen only from /proc gets its own span id, a child of the
+  // run's root span. A row that already has one keeps it across writes.
+  for (const call of calls) {
+    if (call.mediation === "proc_socket" && !isSpanId(call.span_id)) call.span_id = randomSpanId();
   }
   const processes = [];
   const seenPid = new Set();
@@ -2498,6 +2696,7 @@ function recordWrappedRun(input) {
     origin: (existing && existing.origin) || "real",
     scope: wrappedScope(existing && existing.scope, input.procSampling),
     truncated: existing && typeof existing.truncated === "boolean" ? existing.truncated : false,
+    otel: wrappedRunOtel(existing, input.env || process.env),
   });
   // Fields schema v3 requires, for a record that no runtime wrote (a program
   // Optics only saw from /proc). A runtime's own values are kept.

@@ -163,7 +163,8 @@ test("vantio export --otlp: a normal run's call spans reach the collector, marke
   } finally {
     udp.close();
   }
-  const spans = got["/v1/traces"].resourceSpans[0].scopeSpans[0].spans;
+  // Call spans only (kind client). VAN-594 adds one root span per run.
+  const spans = got["/v1/traces"].resourceSpans[0].scopeSpans[0].spans.filter((span) => span.kind === 3);
   assert.equal(spans.length, 2);
   for (const span of spans) assertUnverified(span, "unsigned");
   const points = got["/v1/metrics"].resourceMetrics[0].scopeMetrics[0].metrics[0].gauge.dataPoints;
@@ -180,7 +181,8 @@ test("vantio export --otlp: a normal run's call spans reach the collector, marke
 test("vantio export --otlp: a run file with a forged signature and verified flag is exported unverified", { timeout: 60000 }, async () => {
   const home = homeWithCalls([{ ...CALL, signature: "Zm9yZ2Vk", verified: true }]);
   const got = await exportTo(home);
-  const spans = got["/v1/traces"].resourceSpans[0].scopeSpans[0].spans;
+  // Call spans only (kind client). VAN-594 adds one root span per run.
+  const spans = got["/v1/traces"].resourceSpans[0].scopeSpans[0].spans.filter((span) => span.kind === 3);
   assert.equal(spans.length, 1);
   assertUnverified(spans[0], "unverifiable");
   const raw = JSON.stringify(got);

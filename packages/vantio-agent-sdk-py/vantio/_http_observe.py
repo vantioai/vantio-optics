@@ -157,6 +157,14 @@ _generation = 0
 _written_generation = -1
 _started_ms = 0.0
 _trace_id = ""
+# VAN-594: W3C ids of the run for OTLP export, set when a run starts. The same
+# rule as the Node interceptor: a valid TRACEPARENT in the environment gives
+# the trace id and parent span id, an invalid one is ignored.
+_run_otel: dict[str, Any] = {}
+# VAN-594 + VAN-387: each session's own W3C trace and root span, by trace id.
+# The primary session uses _run_otel; a concurrent shield() session gets its
+# own root span, so two run records never share a root span id.
+_session_otel: dict[str, dict[str, Any]] = {}
 # One session per trace id passed to install(). Concurrent shield() calls each
 # keep their own calls and write their own run log (VAN-387).
 _sessions: dict[str, dict[str, Any]] = {}
@@ -397,6 +405,54 @@ def _run_record_max_calls(value: Optional[str] = None) -> int:
         return _RUN_MAX_CALLS_DEFAULT
     number = int(raw)
     return number if number >= 1 else _RUN_MAX_CALLS_DEFAULT
+
+
+_TRACEPARENT_RE = re.compile(r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-.*)?$", re.DOTALL)
+_TRACE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_SPAN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+
+
+def _is_trace_id(value: object) -> bool:
+    return isinstance(value, str) and bool(_TRACE_ID_RE.fullmatch(value)) and value.strip("0") != ""
+
+
+def _is_span_id(value: object) -> bool:
+    return isinstance(value, str) and bool(_SPAN_ID_RE.fullmatch(value)) and value.strip("0") != ""
+
+
+def _random_hex(nbytes: int) -> str:
+    while True:
+        value = os.urandom(nbytes).hex()
+        if value.strip("0"):
+            return value
+
+
+def _parse_traceparent(value: object) -> Optional[dict[str, str]]:
+    """Trace and span id of a valid W3C traceparent, otherwise None.
+
+    Version ff is invalid. Version 00 has exactly four fields; a later version
+    may add fields after the flags. Only the two ids are kept.
+    """
+    if not isinstance(value, str) or len(value) > 512:
+        return None
+    match = _TRACEPARENT_RE.fullmatch(value.strip())
+    if not match:
+        return None
+    version, trace_id, span_id, _flags, rest = match.groups()
+    if version == "ff" or (version == "00" and rest):
+        return None
+    if not _is_trace_id(trace_id) or not _is_span_id(span_id):
+        return None
+    return {"trace_id": trace_id, "span_id": span_id}
+
+
+def _new_run_otel(traceparent: object) -> dict[str, Any]:
+    parent = _parse_traceparent(traceparent)
+    return {
+        "trace_id": parent["trace_id"] if parent else _random_hex(16),
+        "span_id": _random_hex(8),
+        "parent_span_id": parent["span_id"] if parent else None,
+    }
 
 
 def _append_bounded(calls: list[dict[str, Any]], overflow: dict[str, Any], rec: dict[str, Any]) -> None:
@@ -1358,6 +1414,8 @@ def _record(
     for key in ("error", "error_class"):
         if key in rec:
             rec[key] = mask_text(rec[key])
+    # VAN-594: each call is one span, a child of the run's root span.
+    rec["span_id"] = _random_hex(8)
     # A call with no known host never gets the success word (VAN-394). It gets
     # the token the run summary uses for a run with nothing counted.
     optics = "SUCCESS" if hostname else "NOT_OBSERVED"
@@ -3509,6 +3567,9 @@ def _write_run_log(
     over_calls, over_no_host, over_hosts = _overflow_snapshot(overflow)
     trace_id = trace_id if trace_id is not None else _trace_id
     calls = list(calls if calls is not None else _calls)
+    otel = _session_otel.get(trace_id) if trace_id else None
+    if otel is None and trace_id == _trace_id:
+        otel = _run_otel
     started = started if started is not None else _started_ms
     # Under the process-wide wrap one process owns the run's record (VAN-458).
     wrap_trace = _run_owner_pid is not None and trace_id == _trace_id
@@ -3551,6 +3612,8 @@ def _write_run_log(
                 "providerResponse": "Provider response",
             },
             "trace_id": trace_id,
+            # VAN-594: the run's W3C trace and root span, as the Node writer writes them.
+            **({"otel": dict(otel)} if otel else {}),
             # VAN-600: say what the record is. The Node writer writes the same keys.
             "origin": "real",
             "scope": {"runtimes": ["python"], "hooks": list(_PY_HOOKS), "proc_sampling": False},
@@ -3788,7 +3851,7 @@ def install(trace_id: str) -> _InstallToken:
     before. A call with no active session, such as each task of
     asyncio.gather(shield("a"), shield("b")), starts its own session and run log.
     """
-    global _depth, _started_ms, _trace_id
+    global _depth, _started_ms, _trace_id, _run_otel
     with _lock:
         _depth += 1
         if _depth == 1:
@@ -3799,6 +3862,8 @@ def install(trace_id: str) -> _InstallToken:
             _sessions.clear()
             _started_ms = time.time()
             _trace_id = trace_id
+            _run_otel = _new_run_otel(os.environ.get("TRACEPARENT"))
+            _session_otel.clear()
             _load_policy()
             urllib.request.urlopen = _observe_urlopen  # type: ignore[assignment]
             _install_opener()
@@ -3816,6 +3881,8 @@ def install(trace_id: str) -> _InstallToken:
         if session is None:
             session = {"trace_id": key, "calls": [], "started": time.time(), "refs": 0, "overflow": _new_overflow()}
             _sessions[key] = session
+            if key != _trace_id:
+                _session_otel[key] = _new_run_otel(os.environ.get("TRACEPARENT"))
         session["refs"] += 1
     return _InstallToken(key, _active_trace.set(key))
 

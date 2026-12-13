@@ -64,6 +64,25 @@ Not released. Merging does not publish.
 - `vantio discover --json` takes `application_status` from the recorded HTTP statuses: `APPLICATION_ERROR` for 400–599, `PARTIAL` when the calls differ. It said `SUCCESS` for any host with a call.
 - With `VANTIO_API_KEY` set, the CLI and the Python SDK print `VANTIO_API_KEY is set in this environment.` and nothing more.
 
+### `vantio export --otlp` and `--otlp-grpc` payload change (VAN-594)
+
+`packages/vantio-cli`. Not released. A collector that reads the earlier payload will see these changes:
+
+- Each run now also sends one root span (kind internal). Call spans (kind client) carry `parentSpanId`. Span counts per run go up by one.
+- Runs recorded by this tree have random W3C trace and span ids, so `traceId` is no longer a digest of the Optics trace id for them. A valid `TRACEPARENT`, or a valid `traceparent` header on the call, is reused. Older records keep the digest ids. `otel_trace_id` in `--jsonl`, `--syslog`, and `--webhook` events follows the same rule.
+- `url.path` is masked: id-like segments, and the segment after `projects`, become `{id}`.
+- `gen_ai.provider.name` uses the OpenTelemetry well-known value (for example `gcp.gemini`, `aws.bedrock`, `azure.ai.openai`, `x_ai`) and is not sent for `unknown`, `other`, or `local`. `vantio.provider` keeps the Optics label.
+- `http.request.method` is `_OTHER` for a method that is not an HTTP method (`REQUEST`, `CURL`, `WS`), with `http.request.method_original`.
+- MCP tool spans send `mcp.method.name`, `gen_ai.tool.name`, and `gen_ai.operation.name` instead of `http.request.method` and `server.address`. The tool name is also `vantio.destination`.
+- Span names follow the conventions for calls they recognize, for example `chat`, `generate_content gemini-2.0-flash`, or `tools/call read_file`.
+- New attributes: `server.port`, `gen_ai.operation.name`, `gen_ai.request.model` (only when the URL path names the model), `error.type`. The scope has a version, `schemaUrl` `https://opentelemetry.io/schemas/1.45.0`, and `vantio.semconv.*` attributes. The GenAI and MCP conventions are in Development status upstream.
+- The new-destination log record points at the span of the call it is about.
+- gRPC export now encodes `parentSpanId`, the scope version and attributes, `schemaUrl`, and boolean attributes such as `vantio.no_host`.
+- The root span carries `vantio.verified` `false` and `vantio.verification` `unsigned`, like every exported call span and log record (VAN-598).
+- The Python writer (`packages/vantio-agent-sdk-py`) writes `otel` and a call `span_id` by the Node rule: a valid `TRACEPARENT` is reused, an invalid one is ignored. It does not read a call's `traceparent` header.
+- `vantio run` gives a call seen only from `/proc` a `span_id` under the run's `otel`, and writes `otel` when no runtime hook did.
+- Run record schema v3 minor 2 lists `otel`, call `span_id` and call `otel_parent` (optional).
+
 ### Unreleased: reports never read complete when Optics could not see the whole run (VAN-611, source only)
 
 - Completeness is `unknown`, with the reason, when the program was ended by a signal, the record's origin is unknown, or `/proc` sampling was the only source. Every report format and the MCP `optics_prove` add a Program exit row; `prove --json` adds `exit_code` and `exit_signal`.

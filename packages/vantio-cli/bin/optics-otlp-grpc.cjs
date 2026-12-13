@@ -48,6 +48,7 @@ function fieldFixed64(field, value) {
 }
 
 function anyValue(value) {
+  if (typeof value === "boolean") return fieldVarint(2, value ? 1 : 0);
   if (typeof value === "number" && Number.isFinite(value)) return fieldVarint(3, Math.trunc(value));
   return fieldString(1, value == null ? "" : value);
 }
@@ -61,6 +62,7 @@ function encodeAttribute(attr) {
   const value = attr.value || {};
   if (value.intValue != null && value.intValue !== "") return keyValue(attr.key, Number(value.intValue));
   if (value.stringValue != null) return keyValue(attr.key, value.stringValue);
+  if (typeof value.boolValue === "boolean") return keyValue(attr.key, value.boolValue);
   return Buffer.alloc(0);
 }
 
@@ -74,6 +76,7 @@ function encodeSpan(span) {
   const parts = [
     fieldBytes(1, Buffer.from(String(span.traceId || ""), "hex")),
     fieldBytes(2, Buffer.from(String(span.spanId || ""), "hex")),
+    span.parentSpanId ? fieldBytes(4, Buffer.from(String(span.parentSpanId), "hex")) : null,
     fieldString(5, span.name || "connect"),
     fieldVarint(6, span.kind == null ? 3 : span.kind),
     fieldFixed64(7, span.startTimeUnixNano || "0"),
@@ -84,10 +87,19 @@ function encodeSpan(span) {
   return concat(parts);
 }
 
+// InstrumentationScope: name 1, version 2, attributes 3.
+function encodeScope(scope) {
+  const parts = [fieldString(1, scope.name || "vantio.optics")];
+  if (scope.version) parts.push(fieldString(2, scope.version));
+  for (const attr of scope.attributes || []) parts.push(fieldBytes(3, encodeAttribute(attr)));
+  return concat(parts);
+}
+
 function encodeScopeSpans(scopeSpans) {
   const scope = scopeSpans.scope || {};
-  const parts = [fieldBytes(1, fieldString(1, scope.name || "vantio.optics"))];
+  const parts = [fieldBytes(1, encodeScope(scope))];
   for (const span of scopeSpans.spans || []) parts.push(fieldBytes(2, encodeSpan(span)));
+  if (scopeSpans.schemaUrl) parts.push(fieldString(3, scopeSpans.schemaUrl));
   return concat(parts);
 }
 
