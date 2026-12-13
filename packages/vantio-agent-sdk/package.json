@@ -1,7 +1,7 @@
 {
   "name": "@vantio/agent-sdk",
   "version": "0.2.4",
-  "description": "Vantio Optics Node SDK — shield() for Sight Loop observe. Metadata only; no prompts. Upgrade path to Phantom Engine and Enterprise.",
+  "description": "Vantio Optics Node SDK — shield() to observe supported LLM calls. Metadata only; no prompts.",
   "license": "MIT",
   "author": "Vantio AI, Inc.",
   "homepage": "https://vantio.ai/optics",
@@ -15,7 +15,6 @@
     "vantio",
     "vantio-optics",
     "optics",
-    "sight-loop",
     "ai",
     "agent",
     "sdk",
@@ -36,7 +35,7 @@
         "default": "./dist/esm/index.js"
       },
       "require": {
-        "types": "./dist/types/index.d.ts",
+        "types": "./dist/cjs/index.d.ts",
         "default": "./dist/cjs/index.js"
       }
     }

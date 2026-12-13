@@ -1,5 +1,5 @@
 """
-Vantio Optics Python SDK — Sight Loop observe via shield().
+Vantio Optics Python SDK: see what your AI agents send. Local, metadata only.
 Zero dependencies beyond stdlib. Optional observe of requests/httpx/aiohttp when installed.
 """
 from .sdk import (

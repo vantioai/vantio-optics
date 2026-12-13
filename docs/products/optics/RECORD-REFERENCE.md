@@ -8,7 +8,7 @@ Optics keeps one JSON object per trace id. The shape is `unstable-pre-1.0`. Node
 | --- | --- |
 | Node interceptor | `$VANTIO_HOME/runs` if `VANTIO_HOME` is set, otherwise `~/.vantio/runs` |
 | Python SDK | Same rule: `VANTIO_HOME` or `~/.vantio`, then `runs` |
-| CLI reader (`prove`, `search`, `tail`, `diff`, `discover`, `status`) | `~/.vantio/runs` only. `VANTIO_HOME` is ignored. |
+| CLI reader (`prove`, `search`, `tail`, `diff`, `discover`, `status`) | `$VANTIO_HOME/runs` when `VANTIO_HOME` is set and not blank, otherwise `~/.vantio/runs`. A blank value is treated as unset. |
 | `@vantio/optics-mcp@0.1.2` | Honors `VANTIO_HOME`, otherwise `~/.vantio/runs` |
 
 File name: the trace id, characters outside `[A-Za-z0-9_-]` replaced with `_`, truncated to 80 characters, plus `.json`. Writing the same trace id again replaces the file.
@@ -27,7 +27,20 @@ At exit (Node `process` exit, Python `atexit` / `uninstall`) the process seriali
 - Neither write takes a cross-process file lock. Two processes can replace the same path.
 - Any write exception is discarded. The agent exit continues. A full disk drops the file silently.
 
-Node writes on every exit hook, including zero calls. Python returns without writing when `calls` is empty or the trace id is missing.
+Node writes on every exit hook, including zero calls. Python returns without writing when the trace id is missing. In this source tree the Python process-wide wrap (`vantio run python`) also writes a record with zero calls; a short `shield()` block with no call still writes nothing.
+
+## Origin, scope and completeness (this source tree)
+
+| Field | Writers | Meaning |
+| --- | --- | --- |
+| `origin` | Node interceptor, Python SDK and `vantio run` write `"real"`. `vantio demo` writes `"demo"`. | A file with no `origin`, or any other value, reads as `unknown`. A file from `vantio demo` written before this field (program `vantio-demo`, only host `optics-demo.invalid`) reads as `demo`. Readers never read `unknown` as real traffic. |
+| `scope.runtimes`, `scope.hooks` | Node writes `["node"]` and its hook families. Python writes `["python"]` and its hook families. `vantio run` keeps them. | Hooks a writer installs. A library that is not installed is not hooked. Empty `runtimes` means no in-process hook wrote the file. |
+| `scope.proc_sampling` | `vantio run` sets it when it sampled `/proc` sockets. | With empty `runtimes`, `/proc` sampling was the only source. |
+| `exit_code`, `exit_signal` | `vantio run`, final record. | How the program ended. Every report shows it as Program exit, and `prove --json` has `exit_code` and `exit_signal`. |
+| `child_processes_unfinished` | `vantio run`, final record (VAN-709). Child processes or worker threads of the run that had not finished writing their calls. | Above 0 reads `partial`, with the reason. Calls the children finished writing are in `calls` with their `pid` and `program`. |
+| `sampler_interval_ms`, `sampling_gap` | `vantio run`, final record (VAN-709). The `/proc` sample interval, and `native_child` or `hook_not_confirmed` when it was above 20 ms and `/proc` was the only source for some process (else null). | A `sampling_gap` reads `partial` with the reason `sampling interval <n>ms`. |
+| `final_flush` | Node and Python hooks, final record only: `true` when the hook finished its last write at exit. A running record never has it. | A program ended by a signal other than `SIGKILL` can read `complete` only when this is `true`. |
+| `truncated`, `calls_dropped`, `calls_deferred` | Writers write `truncated: false` when they left no call out. | `prove` reads `partial` when `truncated` is `true` or a dropped or deferred count is above 0. It reads `complete` only when the run is finished, the program was not ended by a signal (`exit_signal`) or was ended by one other than `SIGKILL` after the hook recorded its final write (`final_flush: true`; the signal is shown), the origin is `real` or `demo`, a runtime hook attached (not `/proc` sampling alone), and `truncated` is `false`. Otherwise `unknown`, with the reason. |
 
 ## Read
 
@@ -39,9 +52,11 @@ Node writes on every exit hook, including zero calls. Python returns without wri
 | `vantio_run_log` is not `"1"` | CLI `loadRunLog` exits 1. Listings skip it. |
 | `schema_version` differs | Readers do not check it. A future file with the same marker is accepted. |
 
+Roadmap (source only, not in a published release): run record schema v3 adds a JSON Schema file and a check in every reader. See [run-record-schema.md](../../run-record-schema.md).
+
 `vantio prove --from <file>` renders a JSON object from that path. It does not require `vantio_run_log` on that render path, and it does not copy the file into `runs/`.
 
-There is no import command. `vantio prove` writes HTML (default, file `vantio-proof-<id>.html` in the current directory), Markdown (`--format=md`), or `--json` with `schema_status` `unstable-pre-1.0`. This source tree's `vantio export` appends JSON lines, sends OTLP/HTTP JSON, or POSTs a webhook. Published npm CLI 0.3.24 does not include `vantio export`.
+There is no import command. `vantio prove` writes HTML (default, file `vantio-observation-<id>.html` in the current directory), Markdown (`--format=md`), or `--json` with `schema_status` `unstable-pre-1.0`. This source tree's `vantio export` appends JSON lines, sends OTLP/HTTP JSON, or POSTs a webhook. Published npm CLI 0.3.24 does not include `vantio export`.
 
 Search, tail, and diff behavior: [NODE-GUIDE.md](NODE-GUIDE.md).
 
@@ -137,9 +152,7 @@ Hostname comes from URL parsing. Catalog checks lowercase the host. The stored c
 
 ## Demo and hand-written files
 
-`vantio demo` is an in-process stub: `POST /v1/chat/completions`, HTTP 200, host `optics-demo.invalid`, provider `openai`, bytes 0, action `OBSERVED`, duration 0, no network. The file is a normal run. There is no fixture flag in the current release.
-
-Next release: the file written by `vantio demo` also carries `"demo": true`. `discover` and `search` leave a run out by default when its program is `vantio-demo` and every call is to `optics-demo.invalid`. A demo file from an older CLI looks the same, so it is left out too. The `demo` field alone does not leave a run out: a real run that carries `"demo": true` stays in history. `--include-demo` shows those runs. `discover --json` adds `demo_runs_skipped` and a `demo` field on each host.
+`vantio demo` is an in-process stub: `POST /v1/chat/completions`, HTTP 200, host `optics-demo.invalid`, provider `openai`, bytes 0, action `OBSERVED`, duration 0, no network. The file is a normal run. There is no fixture flag.
 
 Tests in the repository write the same kind of file. Those tests are not part of the installed CLI.
 

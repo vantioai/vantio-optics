@@ -8,7 +8,7 @@ vantio --version
 python -c 'import vantio; print(vantio.__version__)'
 ```
 
-Expect CLI `0.3.27`. Expect Python `3.0.14` on a PyPI install. Python `3.1.0` means this git tree, not the published package.
+Expect CLI `0.3.27`. Expect Python `3.1.2` on an unpinned PyPI install. Python `3.1.3` means this git tree, not the published package.
 
 ## No run file
 
@@ -18,7 +18,7 @@ Expect CLI `0.3.27`. Expect Python `3.0.14` on a PyPI install. Python `3.1.0` me
 | `vantio run python` without `vantio-agent-sdk` on that interpreter | Warning on stderr. The agent continues. No calls are recorded. |
 | Python wrap with zero in-scope calls | Python writes nothing. An empty result is expected. |
 | Node wrap with zero in-scope calls | Node still writes a file with `calls: []` when the exit hook runs. |
-| `VANTIO_HOME` set | Writers use `$VANTIO_HOME/runs`. `vantio search`, `prove`, `tail`, `diff`, and `discover` read `~/.vantio/runs` only. The MCP reader uses `VANTIO_HOME`. Look in the directory the writer used. |
+| `VANTIO_HOME` set | Writers and the CLI readers (`vantio search`, `prove`, `tail`, `diff`, `discover`, `status`) use `$VANTIO_HOME/runs`. The MCP reader uses `VANTIO_HOME` too. Set the same `VANTIO_HOME` for the run and for the command that reads it. |
 | Process killed with `SIGKILL`, or the machine lost power | The exit hook did not run. There is no partial-recovery record. A missing file looks the same as a process that was never attached, except that a Node hook which did run writes even for zero calls. |
 | Host outside the catalog | The call is ignored. Add the host only if you intend to observe it: `VANTIO_EXTRA_LLM_HOSTS`. |
 
@@ -30,13 +30,19 @@ Confirm the client is in [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md). Then confirm 
 
 Browser traffic, a second language runtime, and a subprocess that drops the wrapper will not appear. Say `NOT_OBSERVED`. Do not say the call was blocked.
 
-## Commands exit 1 on a bad file
+## A bad file is skipped
 
-`vantio search`, `vantio discover`, and `vantio prove --list` exit 1 when a `.json` file in the reader directory is unreadable or is not valid JSON. One corrupt file blocks those commands. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`. The MCP reader skips corrupt files. The same directory does not have one error policy.
+When a `.json` file in the runs folder cannot be read or is not valid JSON, for example a record cut short by a crash, or is a run record that does not match its schema or is from a newer schema, the readers skip it, read the other runs, and exit 2. `vantio prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations`, and `export` print one stderr line per skipped file:
 
-Next release: `prove --list`, `discover`, `coverage`, `destinations`, `export`, `search` without `--run`, and `prove` and `tail` without `--run` skip the bad file instead of stopping. They print one warning line per skipped file on stderr, show the good runs, and exit 2 so scripts still notice. With `--json`, stdout stays valid JSON. A run you name with `--run`, `--from`, or `diff` still fails with exit 1.
+```
+vantio search: skipped /home/me/.vantio/runs/0xabc.json: could not read the file (Unexpected end of JSON input)
+```
 
-Move the bad file aside, or fix the JSON, and retry. Optics does not rebuild an empty store for you.
+Exit 2 means the command finished but left one or more files out. Exit 0 means nothing was skipped. With `--json`, stdout stays the JSON document, `skipped_records` counts the file, and the line goes to stderr only. `prove --json` and `tail --json` for the most recent run count the files skipped while picking it. A cut-short line in `mcp-observations.jsonl` is skipped and counted the same way. The MCP server skips the file, writes the same line, and counts it in `skipped_records`.
+
+The command exits 1 instead when the bad file is a run you named: `prove --run`, `tail --run`, `search --run`, or either run of `diff`. `vantio status` keeps scanning and sets run optics status to `OPTICS_ERROR`.
+
+Move the bad file aside, or fix the JSON, to stop the line. Optics does not rebuild an empty store for you.
 
 `loadRunLog` also exits 1 when `vantio_run_log` is not `"1"`. Readers do not check `schema_version`.
 
@@ -72,7 +78,7 @@ Durations use the wall clock (`Date.now` on Node, `time.time` on Python). A step
 
 CLI: the ping is off until `VANTIO_TELEMETRY=1`.
 
-Published Python `shield()`: the ping is on until `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
+Published Python 3.1.x `shield()`: the ping is off until `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` keeps it off. Only the older 3.0.14 pin sends unless one of those two is set.
 
 `vantio run python` without entering `shield()` does not send the Python ping. Details: [TELEMETRY.md](TELEMETRY.md).
 

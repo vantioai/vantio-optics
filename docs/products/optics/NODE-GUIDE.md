@@ -1,6 +1,6 @@
 # Node guide
 
-This page is `@vantio/cli@0.3.27`. The CLI in this source tree is that frozen version.
+This page is `@vantio/cli@0.3.27`. The CLI in this source tree is the unpublished 0.4.0 candidate.
 
 ## Attach
 
@@ -17,7 +17,7 @@ Node runtimes are `node`, `npx`, `tsx`, and `ts-node` (and the `.exe` / `.cmd` f
 
 The CLI sets `VANTIO_TRACE_ID` to the parent's value, or to `0x` plus 16 hex characters. One id covers that `vantio run` process. There is no per-call span id.
 
-`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema_status` `unstable-pre-1.0`. A signal sets `opticsStatus` to `OPTICS_ERROR` on that stdout object. That field is not written inside the run file.
+`--summary` sets `VANTIO_SUMMARY=1` for the child and prints a summary on exit. `--json` sets `VANTIO_JSON=1` and, when the child exits, prints one JSON object on the CLI's stdout with `schema` `vantio.optics.cli.v1` and `schema_status` `unstable-pre-1.0`. The child's own stdout goes to stderr, so stdout holds only that object. A program ended by a signal sets `optics_status` to `PARTIAL` on that stdout object, and `completeness_reason` names the signal. `OPTICS_ERROR` means Optics wrote no run record. That field is not written inside the run file.
 
 `--audit` sets `VANTIO_AUDIT_MODE=1` on the child. It is not a column in the local proof.
 
@@ -36,7 +36,7 @@ Inside the wrapped Node process the interceptor patches:
 - bytes after `undici.upgrade` / CONNECT
 - `child_process` spawn/exec of `curl`, `wget`, `httpie`, and `aria2c`, including `env` / `timeout` / `nice` prefixes, `curl -K` `url=`, `curl -F` size from stat, `wget -i` URL lists, and stdin size when stdin is a file
 
-Browsers stay outside this wrap. A library that opens a socket from a native addon, or a child that drops `NODE_OPTIONS`, is outside the wrap. Those calls are not observed. Optics does not block them.
+Browsers stay outside this wrap. A library that opens a socket from a native addon, or a child that drops `NODE_OPTIONS`, is outside the wrap. Those calls are not observed.
 
 In-scope hosts: [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
@@ -52,7 +52,7 @@ Provider labels on Node are a substring guess (`guessProvider`). A hostname that
 
 ## Commands that read Node logs
 
-These commands read `~/.vantio/runs`. They also read Python logs in that directory. They do not honor `VANTIO_HOME`.
+These commands read `$VANTIO_HOME/runs` when `VANTIO_HOME` is set and not blank, otherwise `~/.vantio/runs`. They also read Python logs in that directory.
 
 ```bash
 # Example status: illustrative
@@ -70,8 +70,6 @@ vantio diff 0xabc 0xdef
 
 `vantio search` scans every `.json` file in the reader directory. The query is a substring, not a regular expression. Filters: `--host`, `--provider`, `--action`, `--run`, `--since=24h|7d|30d`. Default is all time, unlike `discover`, whose default is 24 hours.
 
-Next release: `discover` and `search` leave runs written by `vantio demo` out by default. `--include-demo` shows them, and `discover` marks those rows `(demo)`. `search --run=<trace id>` still finds a demo run.
-
 `vantio diff` compares two runs: call-count delta, byte delta, hosts added, hosts removed, and hosts whose call or byte counts changed. It prefers `summary.by_host` when present. Python 3.0.14 logs omit `by_host`, so diff sums call rows.
 
 Exit status for these commands: 0 when the command finished, including an empty result. 1 for bad arguments, or for a file that exists but cannot be read or parsed.
@@ -80,7 +78,7 @@ Next release: `prove --list`, `discover`, `coverage`, `destinations`, `export`, 
 
 ## Coverage, destinations, and export
 
-These commands are in the CLI source in this repository. They are not in the published npm package `@vantio/cli@0.3.27`.
+These commands are in the CLI source in this repository and in the published npm package `@vantio/cli@0.3.27`. They are not in 0.3.24.
 
 `vantio coverage` reads local run logs and MCP observation lines and prints processes, connections, paths on the allowlist, and paths outside it. `--json` prints that view as JSON.
 
