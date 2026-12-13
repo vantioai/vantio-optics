@@ -45,7 +45,7 @@ test("children files: the tree is walked from the root, other processes are not 
     writeFileSync(join(root, "net", "tcp"), TCP_HEADER + tcpRow(4242));
     const snap = proc.sampleWrappedTree(root, 11, "203.0.113.50 example.test\n");
     assert.deepEqual(snap.processes.map((p) => `${p.pid}:${p.ppid}:${p.program}`).sort(), ["11:1:sh", "12:11:node"]);
-    assert.deepEqual(snap.connections, [{ pid: 12, ppid: 11, program: "node", destination: "example.test", port: 443 }]);
+    assert.deepEqual(snap.connections, [{ pid: 12, ppid: 11, program: "node", destination: "example.test", ip: "203.0.113.50", port: 443 }]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

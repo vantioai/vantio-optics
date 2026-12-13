@@ -1,6 +1,6 @@
 # Node guide
 
-This page is `@vantio/cli@0.3.27`. The CLI in this source tree is that frozen version.
+This page is `@vantio/cli@0.3.27`. The CLI in this source tree is the unpublished 0.4.0 candidate.
 
 ## Attach
 
@@ -36,7 +36,7 @@ Inside the wrapped Node process the interceptor patches:
 - bytes after `undici.upgrade` / CONNECT
 - `child_process` spawn/exec of `curl`, `wget`, `httpie`, and `aria2c`, including `env` / `timeout` / `nice` prefixes, `curl -K` `url=`, `curl -F` size from stat, `wget -i` URL lists, and stdin size when stdin is a file
 
-Browsers stay outside this wrap. A library that opens a socket from a native addon, or a child that drops `NODE_OPTIONS`, is outside the wrap. Those calls are not observed. Optics does not block them.
+Browsers stay outside this wrap. A library that opens a socket from a native addon, or a child that drops `NODE_OPTIONS`, is outside the wrap. Those calls are not observed.
 
 In-scope hosts: [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
@@ -52,7 +52,7 @@ Provider labels on Node are a substring guess (`guessProvider`). A hostname that
 
 ## Commands that read Node logs
 
-These commands read `~/.vantio/runs`. They also read Python logs in that directory. They do not honor `VANTIO_HOME`.
+These commands read `$VANTIO_HOME/runs` when `VANTIO_HOME` is set and not blank, otherwise `~/.vantio/runs`. They also read Python logs in that directory.
 
 ```bash
 # Example status: illustrative
@@ -76,7 +76,7 @@ Exit status for these commands: 0 when the command finished, including an empty 
 
 ## Coverage, destinations, and export
 
-These commands are in the CLI source in this repository. They are not in the published npm package `@vantio/cli@0.3.27`.
+These commands are in the CLI source in this repository and in the published npm package `@vantio/cli@0.3.27`. They are not in 0.3.24.
 
 `vantio coverage` reads local run logs and MCP observation lines and prints processes, connections, paths on the allowlist, and paths outside it. `--json` prints that view as JSON.
 

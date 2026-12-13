@@ -100,7 +100,7 @@ describe("public surfaces do not advertise accounts", () => {
   test("README and package metadata do not promise accounts, billing, or the missing config route", () => {
     const readme = readFileSync(README_PATH, "utf8");
     const pkg = JSON.parse(readFileSync(PKG_PATH, "utf8"));
-    assert.equal(pkg.version, "0.3.27");
+    assert.equal(pkg.version, "0.4.0");
     assert.equal(pkg.license, "MIT");
     assert.ok(pkg.files.includes("README.md"));
     assert.ok(pkg.files.includes("LICENSE"));
@@ -321,7 +321,7 @@ describe("local observe does not use the public cloud routes", () => {
       });
       assert.equal(code, 0);
       assert.doesNotMatch(stdout, /\/api\/v1\/config/);
-      assert.match(stderr, /Phantom Engine is in development \(Roadmap\)/);
+      assert.match(stderr, /VANTIO_API_KEY is set in this environment\.\n/); // VAN-641
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

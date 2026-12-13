@@ -4,9 +4,9 @@ Manual version 1. Product name: **Vantio Optics**.
 
 Optics is free, local-first observability for supported AI traffic. It records that a wrapped process called a destination, when, and how large the exchange was. Prompts and completions are absent from the record.
 
-Optics observes. Phantom Engine is the separate product that enforces. This manual stops at Optics.
+Optics observes. Phantom Engine is a separate Roadmap product and is not available to customers today. This manual stops at Optics.
 
-The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`, the same as this source tree. See [VERSION-METADATA.json](VERSION-METADATA.json).
+The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`. This source tree is CLI 0.4.0 (unpublished candidate) and Python 3.1.3. See [VERSION-METADATA.json](VERSION-METADATA.json).
 
 ## Who this is for
 
@@ -104,7 +104,7 @@ Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
 
 - Origin: `demo`, `real`, or `unknown`. A file with no `origin` field reads as unknown, and is not counted as real traffic.
 - Scope: the runtimes and hooks attached, and whether `/proc` sampling was the only source.
-- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` with the reason (the run is still running, the program was ended by a signal, the origin is unknown, `/proc` sampling was the only source, or the file does not say).
+- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` with the reason (the run is still running, the program was ended by a signal before the hook finished its final write or by `SIGKILL`, the origin is unknown, `/proc` sampling was the only source, or the file does not say).
 - Program exit: the exit code, or the signal that ended the program.
 - That the report is unsigned.
 
@@ -116,7 +116,7 @@ A run with no recorded call says "No supported calls were recorded." in Node and
 
 `@vantio/optics-mcp@0.1.2` lists and renders local logs over the Model Context Protocol. It does not block or redact. Its tools are `optics_list_runs`, `optics_get_run`, `optics_prove`, `optics_discover_local`, `optics_explain`, and `optics_upgrade_path`. The last tool points at Phantom Engine. This manual does not document Phantom Engine.
 
-The MCP reader follows `VANTIO_HOME`. `vantio discover`, `search`, `tail`, `diff`, and `prove` read `~/.vantio` only. `vantio coverage`, `vantio destinations`, and `vantio export` read both, and they keep the allowlist and seen-destination file under `VANTIO_HOME` when that variable is set.
+The MCP reader follows `VANTIO_HOME`. `vantio discover`, `search`, `tail`, `diff`, and `prove` read `$VANTIO_HOME/runs` when `VANTIO_HOME` is set and not blank, otherwise `~/.vantio/runs`. `vantio coverage`, `vantio destinations`, and `vantio export` read both, and they keep the allowlist and seen-destination file under `VANTIO_HOME` when that variable is set.
 
 ## Limits that belong in every evaluation
 

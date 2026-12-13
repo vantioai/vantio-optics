@@ -13,7 +13,9 @@
 // completeness complete | partial | unknown. Partial when the writer says it
 //              truncated, dropped or deferred calls. Unknown while the run
 //              is not finished, when the program was ended by a signal (a
-//              hook cannot write calls made after its last write), when the
+//              hook cannot write calls made after its last write) unless the
+//              hook recorded its final write (final_flush) and the signal is
+//              not SIGKILL, when the
 //              origin is unknown, when /proc sampling was the only source,
 //              or when the record does not say (VAN-600, VAN-611). Complete
 //              only when none of these hold.
@@ -79,24 +81,47 @@ function reportExit(log) {
   return { code, signal: exitSignal(log) };
 }
 
+// A hook that finished its final write at exit records final_flush: true.
+// Then a program ended by SIGTERM (or another catchable signal) after that
+// write left nothing out. SIGKILL never counts: nothing runs after it.
+function flushedBeforeSignal(log, signal) {
+  return log.final_flush === true && signal !== "SIGKILL";
+}
+
 function reportCompleteness(log, nowMs, runStateOf) {
   const src = log && typeof log === "object" ? log : {};
   const dropped = count(src.calls_dropped);
   const deferred = count(src.calls_deferred);
   const truncated = src.truncated === true;
-  const counts = { truncated, calls_dropped: dropped, calls_deferred: deferred };
+  // VAN-709: child processes of the run whose calls may not all be in it.
+  const children = count(src.child_processes_unfinished);
+  const counts = { truncated, calls_dropped: dropped, calls_deferred: deferred, child_processes_unfinished: children };
   if (truncated || dropped > 0 || deferred > 0) return Object.assign({ state: "partial" }, counts);
+  // VAN-709: a slower /proc sample where /proc was the only source for some
+  // process (a native child, or a hook that did not confirm it loaded).
+  if (typeof src.sampling_gap === "string" && src.sampling_gap) {
+    const ms = Number.isInteger(src.sampler_interval_ms) ? src.sampler_interval_ms : "unknown ";
+    return Object.assign({ state: "partial", reason: `sampling interval ${ms}ms` }, counts);
+  }
+  if (children > 0) {
+    return Object.assign({
+      state: "partial",
+      reason: `${children} child process${children === 1 ? "" : "es"} of the run had not finished writing ${children === 1 ? "its" : "their"} calls, so calls may be missing`,
+    }, counts);
+  }
   const unknown = (reason) => Object.assign({ state: "unknown", reason }, counts);
   const state = runStateOf ? runStateOf(src, nowMs).state : (src.run_state == null ? "finished" : "running");
   if (state !== "finished") return unknown(`run ${state}`);
   const signal = exitSignal(src);
-  if (signal) return unknown(`program ended by ${signal}; calls made after the hook's last write are not in the record`);
+  if (signal && !flushedBeforeSignal(src, signal)) {
+    return unknown(`program ended by ${signal}; calls made after the hook's last write are not in the record`);
+  }
   if (runOrigin(src) === "unknown") return unknown("the record does not say where it came from");
   if (reportScope(src).proc_sampling_only === true) {
     return unknown("/proc sampling only; no runtime hook attached, so calls between samples are not seen");
   }
   if (typeof src.truncated !== "boolean") return unknown("the record does not say whether calls were left out");
-  return Object.assign({ state: "complete" }, counts);
+  return Object.assign({ state: "complete" }, signal ? { signal } : {}, counts);
 }
 
 function scopeText(scope) {
@@ -109,9 +134,11 @@ function scopeText(scope) {
 
 function completenessText(c) {
   if (c.state === "partial") {
+    if (c.reason) return `partial (${c.reason})`;
     return `partial (truncated: ${c.truncated ? "yes" : "no"}, dropped: ${c.calls_dropped}, deferred: ${c.calls_deferred})`;
   }
   if (c.state === "unknown") return `unknown (${c.reason})`;
+  if (c.signal) return `complete (the writer says no recorded call was left out; the hook finished its final write before ${c.signal})`;
   return "complete (the writer says no recorded call was left out)";
 }
 
@@ -175,6 +202,22 @@ function splitByOrigin(logs, options) {
   return { kept, demo_runs_skipped: demo, unknown_origin_runs_skipped: unknown };
 }
 
+// VAN-600 (full test run 2): a view that rolls calls up (the prove Summary,
+// discover, the end of `vantio run`) never reads SUCCESS for a record whose
+// completeness is partial or unknown. It reads PARTIAL, the same token as
+// `run --json`. Any other rollup token is kept.
+function summaryOpticsStatus(rollupStatus, completeness) {
+  if (rollupStatus !== "SUCCESS") return rollupStatus;
+  return completeness && completeness.state === "complete" ? "SUCCESS" : "PARTIAL";
+}
+
+// The completeness wording prove uses, as one line: "Completeness: unknown
+// (program ended by SIGKILL; ...)". Null for a complete record.
+function completenessLine(completeness) {
+  if (!completeness || completeness.state === "complete") return null;
+  return `Completeness: ${completenessText(completeness)}`;
+}
+
 module.exports = {
   DEMO_HOST,
   DEMO_PROGRAM,
@@ -184,6 +227,7 @@ module.exports = {
   REPORT_TITLE,
   UNSIGNED_NOTE,
   ZERO_CALLS_TEXT,
+  completenessLine,
   describeLines,
   describeRecord,
   isDemoRun,
@@ -193,4 +237,5 @@ module.exports = {
   runOrigin,
   scopeLabel,
   splitByOrigin,
+  summaryOpticsStatus,
 };
