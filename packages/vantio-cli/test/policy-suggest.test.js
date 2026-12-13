@@ -1,51 +1,73 @@
-// VAN-541 and VAN-542: `vantio policy suggest` (preview) drafts an UNSIGNED
-// starter policy from Optics run files and merges runs from several
-// environments. The format is PROPOSED (vantio-phantom-engine PR #288).
+// VAN-643 (Contract A), folded with VAN-541 and VAN-542 (Roadmap preview).
+// `vantio policy suggest` compiles Optics run files from several
+// environments into ONE unsigned document,
+// vantio.optics.observed_policy_manifest.v1, with a source label on every
+// entry. It is not a Phantom Engine policy and nothing reads it as a rule.
 //
-// Every test goes through the real `vantio` entry point with a temporary HOME.
+// CLI tests go through the real `vantio` entry point with a temporary HOME.
+// Field rules are also checked on the module's own validator.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 const CLI_PATH = join(__dirname, "..", "bin", "vantio.js");
 const MODULE_PATH = join(__dirname, "..", "bin", "policy-suggest.cjs");
+const SCHEMA_PATH = join(__dirname, "..", "schemas", "run-record.v3.json");
+const suggest = require(MODULE_PATH);
 
 // Patterns, not real images.
 const IMAGE = `sha256:${"0123456789abcdef".repeat(4)}`;
 const OTHER_IMAGE = `sha256:${"fedcba9876543210".repeat(4)}`;
+const REQUIRED_GAPS = [
+  "socket_sampling_20ms_short_connections",
+  "single_writer_pid",
+  "no_file_open_sensor",
+  "no_dns_observation",
+  "no_browser_observation",
+];
 
 function tmp(prefix) {
-  return mkdtempSync(join(tmpdir(), `van541-${prefix}-`));
+  return mkdtempSync(join(tmpdir(), `van643-${prefix}-`));
 }
 
 function runCli(args, home) {
   const env = { ...process.env, HOME: home, VANTIO_TELEMETRY: "0", VANTIO_TELEMETRY_DISABLED: "1" };
   delete env.VANTIO_HOME;
-  const r = spawnSync(process.execPath, [CLI_PATH, ...args], {
-    encoding: "utf8",
-    env,
-    timeout: 20000,
-  });
+  const r = spawnSync(process.execPath, [CLI_PATH, ...args], { encoding: "utf8", env, timeout: 20000 });
   return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 function call(hostname, extra = {}) {
-  return { hostname, method: "POST", scheme: "https", path: "/v1/x", action: "OBSERVED", bytes: 10, ts: "2026-12-05T00:00:00Z", ...extra };
+  return { hostname, provider: "other", action: "OBSERVED", mediation: "node_https", ts: "2026-12-05T00:00:00Z", method: "POST", scheme: "https", path: "/v1/x", bytes: 10, ...extra };
 }
 
+// A schema v3 record that matches schemas/run-record.v3.json, origin real.
 function runLog(traceId, calls, extra = {}) {
+  const hosts = [...new Set(calls.map((c) => c.hostname).filter(Boolean))];
   return {
     vantio_run_log: "1",
-    schema_version: 2,
+    schema_version: 3,
+    plane: "optics",
+    data_note: "metadata only",
     trace_id: traceId,
+    program: "agent",
+    system_hostname: "host",
     started_at: "2026-12-05T00:00:00Z",
     generated_at: "2026-12-05T00:00:01Z",
+    duration_ms: 1000,
+    cli_version: "0.0.0-test",
+    origin: "real",
+    truncated: false,
     calls,
+    summary: { total_calls: calls.length, total_bytes: 0, calls_without_host: 0, hosts },
+    residual: { note: "none" },
     ...extra,
   };
 }
@@ -57,263 +79,302 @@ function writeRuns(dir, logs) {
 }
 
 function suggestJson(args, home) {
-  const r = runCli(["policy", "suggest", "--json", ...args], home);
-  return { ...r, json: r.stdout ? JSON.parse(r.stdout) : null };
+  const r = runCli(["policy", "suggest", ...args], home);
+  let json = null;
+  if (r.stdout) json = JSON.parse(r.stdout);
+  return { ...r, json };
 }
 
 function rowFor(json, host) {
-  return json.observations.find((o) => o.key.class === "reach" && o.key.host === host);
+  return json.entries.find((o) => o.key.class === "reach" && o.key.host === host);
 }
 
-describe("vantio policy suggest (preview)", () => {
-  test("top-level help lists policy suggest as preview and the command help says unsigned and not enforced", () => {
-    const home = tmp("help");
-    try {
-      const top = runCli(["--help"], home);
-      assert.equal(top.code, 0);
-      assert.match(top.stdout, /vantio policy suggest\s+\(preview\)/);
-      const help = runCli(["policy", "suggest", "--help"], home);
-      assert.equal(help.code, 0);
-      assert.match(help.stdout, /PROPOSED/);
-      assert.match(help.stdout, /UNSIGNED/);
-      assert.match(help.stdout, /not a complete allow list/);
-      assert.match(help.stdout, /NOT_PROVEN/);
-      assert.doesNotMatch(help.stdout, /\b(blocks|enforces|is enforced|protected)\b/i);
-    } finally { rmSync(home, { recursive: true, force: true }); }
+function inHome(prefix, fn) {
+  const home = tmp(prefix);
+  try { return fn(home); } finally { rmSync(home, { recursive: true, force: true }); }
+}
+
+function validManifest() {
+  return inHome("valid", (home) => {
+    const runs = writeRuns(join(home, "staging"), [runLog("0xv1", [call("api.example.test", { port: 443 })])]);
+    const r = suggestJson(["--target-environment", "staging", "--runs", runs, "--environment", "staging"], home);
+    assert.equal(r.code, 0, r.stderr);
+    return r.json;
+  });
+}
+
+describe("Contract A fields (vantio.optics.observed_policy_manifest.v1)", () => {
+  test("a manifest carries the schema id and every flag false", () => {
+    const m = validManifest();
+    assert.equal(m.schema, "vantio.optics.observed_policy_manifest.v1");
+    assert.equal(m.pe_loadable, false);
+    assert.equal(m.auto_promote, false);
+    assert.equal(m.auto_enforce_from_observation, false);
+    assert.equal(m.signed, false);
+    assert.equal(m.complete_allow_list, false);
+    assert.equal(m.live_enforcement, "NOT_PROVEN");
+    assert.equal(m.status, "roadmap-preview");
+    assert.deepEqual(suggest.manifestProblems(m), []);
   });
 
-  test("an empty run folder gives an empty starter with no default provider host", () => {
-    const home = tmp("empty");
-    try {
-      const runs = join(home, ".vantio", "runs");
-      mkdirSync(runs, { recursive: true });
-      const { code, json, stderr } = suggestJson(["--target-environment", "staging", "--environment", "staging"], home);
-      assert.equal(code, 0, stderr);
-      assert.deepEqual(json.agent_scope.spec.reach.endpoints, []);
-      assert.deepEqual(json.agent_scope.spec.reach.destinations, []);
-      assert.deepEqual(json.agent_scope.spec.touch.paths, []);
-      assert.deepEqual(json.agent_scope.spec.touch.executables, []);
-      assert.deepEqual(json.observations, []);
-      assert.equal(json.suggest.signed, false);
-      assert.equal(json.suggest.enforced, false);
-      assert.equal(json.suggest.complete_allow_list, false);
-      assert.equal(json.suggest.live_enforcement, "NOT_PROVEN");
-      assert.equal(json.format_status, "PROPOSED");
-      // YAML output: same emptiness, plus the plain-language header.
-      const yaml = runCli(["policy", "suggest", "--target-environment", "staging", "--environment", "staging"], home);
-      assert.equal(yaml.code, 0);
-      assert.match(yaml.stdout, /UNSIGNED starter made from observed calls/);
-      assert.match(yaml.stdout, /It is not a complete allow list/);
-      assert.match(yaml.stdout, /It is not signed and it is not enforced\. live_enforcement: NOT_PROVEN/);
-      assert.match(yaml.stdout, /endpoints: \[\]/);
-      assert.match(yaml.stdout, /executables: \[\]/);
-      assert.match(yaml.stdout, /observations: \[\]/);
-      assert.doesNotMatch(yaml.stdout, /openai|anthropic|:443|port: 80\b/i);
-      assert.doesNotMatch(yaml.stdout, /signature|envelope:/i);
-    } finally { rmSync(home, { recursive: true, force: true }); }
+  test("the validator refuses a wrong schema id and any flag that is not false", () => {
+    const m = validManifest();
+    const cases = [
+      ["schema", "vantio.optics.observed_policy_manifest.v2", /schema must be/],
+      ["schema", "vantio.ai/v1alpha1", /schema must be/],
+      ["pe_loadable", true, /pe_loadable must be false/],
+      ["pe_loadable", undefined, /pe_loadable must be false/],
+      ["auto_promote", true, /auto_promote must be false/],
+      ["auto_promote", "false", /auto_promote must be false/],
+      ["auto_enforce_from_observation", true, /auto_enforce_from_observation must be false/],
+      ["signed", true, /signed must be false/],
+      ["complete_allow_list", true, /complete_allow_list must be false/],
+      ["live_enforcement", "PROVEN", /live_enforcement must be NOT_PROVEN/],
+    ];
+    for (const [field, value, re] of cases) {
+      const bad = structuredClone(m);
+      if (value === undefined) delete bad[field]; else bad[field] = value;
+      assert.match(suggest.manifestProblems(bad).join("; "), re, `${field}=${String(value)}`);
+    }
+    // Every flag flipped at once: each one is named.
+    const all = { ...structuredClone(m), pe_loadable: true, auto_promote: true, auto_enforce_from_observation: true };
+    assert.equal(suggest.manifestProblems(all).length, 3);
   });
 
-  test("hosts and methods are taken from calls; no port is invented", () => {
-    const home = tmp("hosts");
-    try {
-      const runs = writeRuns(join(home, "staging"), [
-        runLog("0xaaa1", [call("API.Example.test", { method: "post" }), call("api.example.test", { method: "GET" }), call("files.example.test", { method: "PUT", scheme: "http" })]),
-      ]);
-      const { code, json, stderr } = suggestJson(["--target-environment", "staging", "--runs", runs, "--environment", "staging"], home);
-      assert.equal(code, 0, stderr);
-      const api = rowFor(json, "api.example.test");
-      assert.ok(api, "host is lowercased and merged");
-      assert.deepEqual(api.methods, ["GET", "POST"]);
-      assert.deepEqual(api.schemes, ["https"]);
-      assert.deepEqual(api.sources, ["0xaaa1"]);
-      assert.equal(api.key.port, "absent");
-      assert.equal(api.status, "promoted-port-absent");
-      const files = rowFor(json, "files.example.test");
-      assert.deepEqual(files.methods, ["PUT"]);
-      // Run files store no port, so nothing goes into spec.reach.endpoints.
-      assert.deepEqual(json.agent_scope.spec.reach.endpoints, []);
-      assert.doesNotMatch(JSON.stringify(json), /"port":\s*(80|443)\b/);
-    } finally { rmSync(home, { recursive: true, force: true }); }
+  test("the manifest records the catalog path and the HMAC path it read; an empty one fails", () => {
+    const m = validManifest();
+    assert.equal(m.read.catalog_path, "@vantio/cli/bin/llm-hosts.cjs");
+    assert.ok(existsSync(join(__dirname, "..", "bin", "llm-hosts.cjs")), "the recorded catalog is the module read");
+    assert.equal(m.read.hmac_path, "$VANTIO_HOME/mcp-observations.jsonl");
+    assert.equal(m.read.hmac_file, "absent");
+    assert.equal(m.read.hmac_records, 0);
+    assert.doesNotMatch(JSON.stringify(m.read), /\/home\/|\/root\/|\/Users\//, "no home folder is written");
+    for (const field of ["catalog_path", "hmac_path"]) {
+      for (const value of ["", "   ", undefined, null]) {
+        const bad = structuredClone(m);
+        if (value === undefined) delete bad.read[field]; else bad.read[field] = value;
+        assert.match(suggest.manifestProblems(bad).join("; "), new RegExp(`read\\.${field} must not be empty`), `${field}=${JSON.stringify(value)}`);
+      }
+    }
+    const noRead = structuredClone(m);
+    delete noRead.read;
+    assert.equal(suggest.manifestProblems(noRead).filter((p) => /must not be empty/.test(p)).length, 2);
   });
 
-  test("a stored integer port puts a target-environment host into spec.reach.endpoints", () => {
-    const home = tmp("port");
-    try {
-      const runs = writeRuns(join(home, "staging"), [runLog("0xaaa2", [call("api.example.test", { port: 8443 })])]);
-      const { code, json } = suggestJson(["--target", "staging", "--runs", runs, "--environment", "staging"], home);
-      assert.equal(code, 0);
-      assert.deepEqual(json.agent_scope.spec.reach.endpoints, [{ host: "api.example.test", port: 8443 }]);
-      assert.equal(rowFor(json, "api.example.test").status, "in-starter");
-    } finally { rmSync(home, { recursive: true, force: true }); }
+  test("the command refuses to write a manifest when a read path is empty", () => {
+    for (const io of [{ catalogPath: "" }, { hmacPath: "" }]) {
+      inHome("emptypath", (home) => {
+        const runs = writeRuns(join(home, "staging"), [runLog("0xp1", [call("api.example.test")])]);
+        const out = { text: "", err: "" };
+        const code = suggest.policyCommand(
+          ["suggest", "--target-environment", "staging", "--runs", runs, "--environment", "staging"],
+          { stdout: { write: (t) => { out.text += t; } }, stderr: { write: (t) => { out.err += t; } }, home, ...io },
+        );
+        assert.equal(code, 1, JSON.stringify(io));
+        assert.equal(out.text, "", "no manifest");
+        assert.match(out.err, /MANIFEST_REFUSED: .*must not be empty/);
+      });
+    }
   });
 
-  test("--sign and other signing requests exit non-zero and write nothing", () => {
-    const home = tmp("sign");
-    try {
-      const runs = writeRuns(join(home, "staging"), [runLog("0xaaa3", [call("api.example.test")])]);
+  test("gaps[] is mandatory, non-empty and names every known gap; missing, empty or short gaps fail", () => {
+    const m = validManifest();
+    const ids = m.gaps.map((g) => g.id);
+    for (const id of REQUIRED_GAPS) assert.ok(ids.includes(id), id);
+    for (const g of m.gaps) assert.ok(typeof g.detail === "string" && g.detail.length > 0, g.id);
+    const missing = structuredClone(m);
+    delete missing.gaps;
+    assert.match(suggest.manifestProblems(missing).join("; "), /gaps is missing/);
+    const empty = { ...structuredClone(m), gaps: [] };
+    assert.match(suggest.manifestProblems(empty).join("; "), /gaps is empty/);
+    const token = { ...structuredClone(m), gaps: [{ id: "x" }] };
+    assert.match(suggest.manifestProblems(token).join("; "), /gaps is missing socket_sampling_20ms_short_connections/);
+    for (const id of REQUIRED_GAPS) {
+      const short = { ...structuredClone(m), gaps: m.gaps.filter((g) => g.id !== id) };
+      assert.match(suggest.manifestProblems(short).join("; "), new RegExp(id), id);
+    }
+    const noId = { ...structuredClone(m), gaps: [...m.gaps, { detail: "no id" }] };
+    assert.match(suggest.manifestProblems(noId).join("; "), /without an id/);
+  });
+
+  test("forbidden payload keys come from the run record's own rule and are listed in the manifest", () => {
+    const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"));
+    // The observation surface the list is named from.
+    assert.match(schema.description, /Metadata only: never prompts, completions, bodies or header values/);
+    for (const key of ["prompt", "completion", "body", "headers", "query_string", "url", "authorization", "api_key"]) {
+      assert.ok(suggest.FORBIDDEN_PAYLOAD_KEYS.includes(key), key);
+    }
+    // None of them is a field the run record schema defines.
+    const defined = new Set([...Object.keys(schema.properties), ...Object.keys(schema.$defs.call.properties), ...Object.keys(schema.$defs.summary.properties)]);
+    for (const key of suggest.FORBIDDEN_PAYLOAD_KEYS) assert.equal(defined.has(key), false, `${key} is a schema field`);
+    const m = validManifest();
+    assert.deepEqual(m.forbidden_payload_keys, [...suggest.FORBIDDEN_PAYLOAD_KEYS]);
+    const noList = { ...structuredClone(m), forbidden_payload_keys: [] };
+    assert.match(suggest.manifestProblems(noList).join("; "), /forbidden_payload_keys must not be empty/);
+  });
+
+  test("negative: a manifest that carries any forbidden payload key fails, at any depth", () => {
+    const m = validManifest();
+    for (const key of suggest.FORBIDDEN_PAYLOAD_KEYS) {
+      const top = { ...structuredClone(m), [key]: "x" };
+      assert.match(suggest.manifestProblems(top).join("; "), new RegExp(`forbidden payload key '${key}'`), key);
+      const deep = structuredClone(m);
+      deep.entries[0][key] = "x";
+      assert.match(suggest.manifestProblems(deep).join("; "), new RegExp(`at \\$\\.entries\\[0\\]\\.${key}`), key);
+    }
+    const dashed = structuredClone(m);
+    dashed.entries[0]["Request-Body"] = "x";
+    assert.match(suggest.manifestProblems(dashed).join("; "), /forbidden payload key 'Request-Body'/);
+  });
+
+  test("negative: a manifest that carries a policy or signature key fails; the real one has none", () => {
+    const m = validManifest();
+    for (const key of suggest.FORBIDDEN_MANIFEST_KEYS) {
+      const bad = { ...structuredClone(m), [key]: {} };
+      assert.match(suggest.manifestProblems(bad).join("; "), new RegExp(`policy key '${key}'`), key);
+    }
+    const text = JSON.stringify(m);
+    assert.doesNotMatch(text, /"(apiVersion|kind|spec|allow|deny|rules|signature|envelope)"\s*:/);
+  });
+});
+
+describe("Contract A refusals (failUnreadable, forbidden keys, sign)", () => {
+  test("negative: a run file with a forbidden payload key is refused and no manifest is written", () => {
+    for (const [where, mutate] of [
+      ["call", (log) => { log.calls[0].prompt = "hello"; }],
+      ["top", (log) => { log.headers = { a: "b" }; }],
+      ["nested", (log) => { log.calls[0].meta = { response_body: "x" }; }],
+      ["case", (log) => { log.calls[0].URL = "https://api.example.test/?k=v"; }],
+    ]) {
+      inHome("forbid", (home) => {
+        const log = runLog("0xfk", [call("api.example.test")]);
+        mutate(log);
+        const runs = writeRuns(join(home, "staging"), [log]);
+        const out = join(home, "manifest.json");
+        const r = runCli(["policy", "suggest", "--target-environment", "staging", "--runs", runs, "--environment", "staging", "--out", out], home);
+        assert.equal(r.code, 1, where);
+        assert.match(r.stderr, /FORBIDDEN_PAYLOAD_KEY/, where);
+        assert.equal(r.stdout, "", where);
+        assert.equal(existsSync(out), false, where);
+        assert.doesNotMatch(r.stderr, /hello|k=v/, "the value is never echoed");
+      });
+    }
+  });
+
+  test("failUnreadable: broken JSON, a symlink, a FIFO, an unreadable file, or an invalid/newer record stops with no manifest", () => {
+    const cases = [
+      ["broken", (runs) => writeFileSync(join(runs, "broken.json"), "{not json"), /broken\.json/],
+      ["symlink", (runs, home) => {
+        const outside = join(home, "outside.json");
+        writeFileSync(outside, JSON.stringify(runLog("0xo9", [call("linked.example.test")])));
+        symlinkSync(outside, join(runs, "linked.json"));
+      }, /linked\.json: is a symbolic link/],
+      ["fifo", (runs) => spawnSync("mkfifo", [join(runs, "pipe.json")]), /pipe\.json: is not a regular file/],
+      ["invalid", (runs) => writeFileSync(join(runs, "bad.json"), JSON.stringify({ ...runLog("0xbad", []), plane: "other" })), /bad\.json: does not match/],
+      ["newer", (runs) => writeFileSync(join(runs, "new.json"), JSON.stringify({ ...runLog("0xnew", []), schema_version: 4 })), /new\.json: schema_version 4 is newer/],
+    ];
+    if (process.getuid && process.getuid() !== 0) {
+      cases.push(["mode000", (runs) => { const p = join(runs, "locked.json"); writeFileSync(p, "{}"); chmodSync(p, 0); }, /locked\.json/]);
+    }
+    for (const [name, setup, re] of cases) {
+      inHome(`unread-${name}`, (home) => {
+        const runs = writeRuns(join(home, "staging"), [runLog("0xgood", [call("good.example.test")])]);
+        const made = setup(runs, home);
+        if (name === "fifo" && made.status !== 0) return;
+        const out = join(home, "manifest.json");
+        const r = runCli(["policy", "suggest", "--target-environment", "staging", "--runs", runs, "--environment", "staging", "--out", out], home);
+        assert.equal(r.code, 1, `${name}: ${r.stderr}`);
+        assert.match(r.stderr, /UNREADABLE: could not read/, name);
+        assert.match(r.stderr, re, name);
+        assert.equal(r.stdout, "", name);
+        assert.equal(existsSync(out), false, name);
+      });
+    }
+  });
+
+  test("failUnreadable: --from a missing file or a file that is not a run log stops with no manifest", () => {
+    inHome("from", (home) => {
+      const other = join(home, "other.json");
+      writeFileSync(other, JSON.stringify({ not: "a run" }));
+      for (const path of [join(home, "missing.json"), other]) {
+        const r = runCli(["policy", "suggest", "--target-environment", "staging", "--from", path, "--environment", "staging"], home);
+        assert.equal(r.code, 1, path);
+        assert.match(r.stderr, /UNREADABLE/);
+        assert.equal(r.stdout, "");
+      }
+    });
+  });
+
+  test("failUnreadable: an HMAC file that is a symlink or has a broken line stops with no manifest; a good one is read and counted", () => {
+    inHome("hmac", (home) => {
+      const runs = writeRuns(join(home, "staging"), [runLog("0xh1", [call("api.example.test")])]);
+      const args = ["--target-environment", "staging", "--runs", runs, "--environment", "staging"];
+      const hmacFile = join(home, ".vantio", "mcp-observations.jsonl");
+      mkdirSync(dirname(hmacFile), { recursive: true });
+      writeFileSync(hmacFile, `${JSON.stringify({ schema: "vantio.mcp_observation.v1", tool_hmac: "ab".repeat(32) })}\n${JSON.stringify({ schema: "vantio.mcp_observation.v1" })}\n`);
+      const ok = suggestJson(args, home);
+      assert.equal(ok.code, 0, ok.stderr);
+      assert.equal(ok.json.read.hmac_file, "read");
+      assert.equal(ok.json.read.hmac_records, 1);
+      assert.doesNotMatch(ok.stdout, /abab/, "no HMAC value is copied");
+
+      writeFileSync(hmacFile, "{broken\n");
+      const broken = runCli(["policy", "suggest", ...args], home);
+      assert.equal(broken.code, 1);
+      assert.match(broken.stderr, /UNREADABLE: could not read \$VANTIO_HOME\/mcp-observations\.jsonl: line 1/);
+      assert.equal(broken.stdout, "");
+
+      rmSync(hmacFile);
+      const target = join(home, "elsewhere.jsonl");
+      writeFileSync(target, "");
+      symlinkSync(target, hmacFile);
+      const linked = runCli(["policy", "suggest", ...args], home);
+      assert.equal(linked.code, 1);
+      assert.match(linked.stderr, /symbolic link/);
+      assert.equal(linked.stdout, "");
+    });
+  });
+
+  test("--sign and other signing requests exit 1 and write nothing", () => {
+    inHome("sign", (home) => {
+      const runs = writeRuns(join(home, "staging"), [runLog("0xs3", [call("api.example.test")])]);
       const outDir = join(home, "out");
       mkdirSync(outDir);
       const cases = [
-        ["--sign"],
-        ["--sign=true"],
-        ["--signature", "x"],
-        ["--envelope"],
-        ["--out", join(outDir, "policy.signed.yaml")],
-        ["--out", join(outDir, "policy.sig")],
+        ["--sign"], ["--sign=true"], ["--signature", "x"], ["--envelope"], ["--private-key", "k"], ["--activate"],
+        ["--out", join(outDir, "policy.signed.json")], ["--out", join(outDir, "policy.sig")],
       ];
       for (const extra of cases) {
-        const r = runCli(["policy", "suggest", "--target-environment", "staging", "--runs", runs, "--environment", "staging", "--out", join(outDir, "starter.yaml"), ...extra], home);
-        assert.notEqual(r.code, 0, extra.join(" "));
+        const r = runCli(["policy", "suggest", "--target-environment", "staging", "--runs", runs, "--environment", "staging", "--out", join(outDir, "manifest.json"), ...extra], home);
+        assert.equal(r.code, 1, extra.join(" "));
         assert.match(r.stderr, /SUGGEST_REFUSES_SIGN/, extra.join(" "));
         assert.equal(r.stdout, "", extra.join(" "));
         assert.deepEqual(readdirSync(outDir), [], extra.join(" "));
       }
-    } finally { rmSync(home, { recursive: true, force: true }); }
+    });
   });
 
-  test("an --out path that is a symlink is refused and its target is untouched", () => {
-    const home = tmp("out");
-    try {
-      const runs = writeRuns(join(home, "staging"), [runLog("0xaaa4", [call("api.example.test")])]);
+  test("an --out path that is a symlink is refused and its target is untouched; a plain path gets the manifest", () => {
+    inHome("out", (home) => {
+      const runs = writeRuns(join(home, "staging"), [runLog("0xs4", [call("api.example.test")])]);
       const target = join(home, "victim.txt");
       writeFileSync(target, "keep\n");
-      const link = join(home, "starter.yaml");
+      const link = join(home, "manifest.json");
       symlinkSync(target, link);
-      const r = runCli(["policy", "suggest", "--target-environment", "staging", "--runs", runs, "--environment", "staging", "--out", link], home);
+      const base = ["policy", "suggest", "--target-environment", "staging", "--runs", runs, "--environment", "staging"];
+      const r = runCli([...base, "--out", link], home);
       assert.equal(r.code, 1);
       assert.match(r.stderr, /symbolic link/);
       assert.equal(readFileSync(target, "utf8"), "keep\n");
-      const dangling = join(home, "dangling.yaml");
-      symlinkSync(join(home, "not-there.yaml"), dangling);
-      const d = runCli(["policy", "suggest", "--target-environment", "staging", "--runs", runs, "--environment", "staging", "--out", dangling], home);
-      assert.equal(d.code, 1);
-      assert.equal(existsSync(join(home, "not-there.yaml")), false);
-      // A plain path is written.
-      const plain = join(home, "plain.yaml");
-      const ok = runCli(["policy", "suggest", "--target-environment", "staging", "--runs", runs, "--environment", "staging", "--out", plain], home);
+      const plain = join(home, "plain.json");
+      const ok = runCli([...base, "--out", plain], home);
       assert.equal(ok.code, 0, ok.stderr);
-      assert.match(readFileSync(plain, "utf8"), /kind: AgentScope/);
-    } finally { rmSync(home, { recursive: true, force: true }); }
+      assert.equal(JSON.parse(readFileSync(plain, "utf8")).schema, "vantio.optics.observed_policy_manifest.v1");
+    });
   });
 
-  test("multi-env merge: target entries and ci entries on the named digest are promoted; others stay visible", () => {
-    const home = tmp("merge");
-    try {
-      const staging = writeRuns(join(home, "staging"), [runLog("0xs1", [call("api.example.test")], { program: "/usr/local/bin/node" })]);
-      const ci = writeRuns(join(home, "ci"), [runLog("0xc1", [call("api.example.test"), call("ci-only.example.test")])]);
-      const dev = writeRuns(join(home, "dev"), [runLog("0xd1", [call("registry.example.test")], { program: "node" })]);
-      const { code, json, stderr } = suggestJson([
-        "--name", "node-coding-agent",
-        "--target-environment", "staging",
-        "--image", IMAGE,
-        "--runs", staging, "--environment", "staging",
-        "--runs", ci, "--environment", "ci", "--run-image", IMAGE,
-        "--runs", dev, "--environment", "dev",
-      ], home);
-      assert.equal(code, 0, stderr);
-      assert.equal(json.agent_scope.metadata.name, "node-coding-agent");
-
-      const api = rowFor(json, "api.example.test");
-      assert.deepEqual(api.environments, ["ci", "staging"]);
-      assert.equal(api.image, IMAGE);
-      assert.equal(api.status, "promoted-port-absent");
-
-      const ciOnly = rowFor(json, "ci-only.example.test");
-      assert.deepEqual(ciOnly.environments, ["ci"]);
-      assert.equal(ciOnly.status, "promoted-port-absent", "ci on the same digest is promoted");
-
-      const devOnly = rowFor(json, "registry.example.test");
-      assert.deepEqual(devOnly.environments, ["dev"]);
-      assert.equal(devOnly.image, "unbound");
-      assert.equal(devOnly.status, "unreviewed");
-      assert.match(devOnly.reason, /target environment staging did not see it/);
-
-      // The absolute program path from the target run is copied; a basename is not.
-      assert.deepEqual(json.agent_scope.spec.touch.executables, ["/usr/local/bin/node"]);
-      const base = json.observations.find((o) => o.key.class === "executable" && o.key.name === "node");
-      assert.equal(base.status, "unreviewed");
-      assert.match(base.reason, /basename only/);
-    } finally { rmSync(home, { recursive: true, force: true }); }
-  });
-
-  test("negative: a dev-only host is not promoted, and a ci entry on a different digest is not promoted", () => {
-    const home = tmp("neg");
-    try {
-      const ci = writeRuns(join(home, "ci"), [runLog("0xc2", [call("api.example.test", { port: 443 })], { program: "/usr/bin/git" })]);
-      const dev = writeRuns(join(home, "dev"), [runLog("0xd2", [call("dev-tool.example.test", { port: 443 })], { program: "/usr/bin/gdb" })]);
-      const base = ["--target-environment", "staging", "--runs", ci, "--environment", "ci", "--run-image", OTHER_IMAGE, "--runs", dev, "--environment", "dev"];
-
-      const mismatch = suggestJson([...base, "--image", IMAGE], home);
-      assert.equal(mismatch.code, 0, mismatch.stderr);
-      assert.deepEqual(mismatch.json.agent_scope.spec.reach.endpoints, []);
-      assert.deepEqual(mismatch.json.agent_scope.spec.touch.executables, []);
-      const ciRow = rowFor(mismatch.json, "api.example.test");
-      assert.equal(ciRow.status, "unreviewed");
-      assert.equal(ciRow.image, "unbound");
-      assert.match(ciRow.reason, /ci did not see it on --image/);
-      const devRow = rowFor(mismatch.json, "dev-tool.example.test");
-      assert.equal(devRow.status, "unreviewed");
-      assert.equal(mismatch.json.observations.length, 4, "every entry stays visible");
-
-      // No --image at all: ci cannot promote either.
-      const noImage = suggestJson(base, home);
-      assert.equal(noImage.code, 0);
-      assert.deepEqual(noImage.json.agent_scope.spec.reach.endpoints, []);
-      assert.equal(rowFor(noImage.json, "api.example.test").status, "unreviewed");
-
-      // Unbound ci run with a named --image: still not promoted.
-      const unbound = suggestJson(["--target-environment", "staging", "--image", IMAGE, "--runs", ci, "--environment", "ci"], home);
-      assert.equal(rowFor(unbound.json, "api.example.test").status, "unreviewed");
-
-      // Matching digest: the same ci entry is promoted, which shows the negative cases are the digest.
-      const match = suggestJson(["--target-environment", "staging", "--image", IMAGE, "--runs", ci, "--environment", "ci", "--run-image", IMAGE], home);
-      assert.deepEqual(match.json.agent_scope.spec.reach.endpoints, [{ host: "api.example.test", port: 443 }]);
-      assert.deepEqual(match.json.agent_scope.spec.touch.executables, ["/usr/bin/git"]);
-    } finally { rmSync(home, { recursive: true, force: true }); }
-  });
-
-  test("the demo host, non-OBSERVED calls and a non-v2 file never reach spec", () => {
-    const home = tmp("demo");
-    try {
-      const runs = writeRuns(join(home, "staging"), [
-        runLog("0xe1", [call("optics-demo.invalid", { port: 443 }), call("withheld.example.test", { port: 443, action: "BLOCKED" })]),
-        runLog("0xe2", [call("old.example.test", { port: 443 })], { schema_version: 1 }),
-      ]);
-      const { code, json } = suggestJson(["--target-environment", "staging", "--runs", runs, "--environment", "staging"], home);
-      assert.equal(code, 0);
-      assert.deepEqual(json.agent_scope.spec.reach.endpoints, []);
-      assert.equal(rowFor(json, "optics-demo.invalid").status, "unreviewed");
-      assert.equal(rowFor(json, "old.example.test").status, "unreviewed");
-      assert.equal(rowFor(json, "withheld.example.test"), undefined);
-      assert.equal(json.suggest.counts.calls_ignored_not_observed, 1);
-    } finally { rmSync(home, { recursive: true, force: true }); }
-  });
-
-  test("a bad run file is skipped with one stderr line and exit 2; symlinks and FIFOs are not read", () => {
-    const home = tmp("bad");
-    try {
-      const runs = writeRuns(join(home, "staging"), [runLog("0xf1", [call("good.example.test")])]);
-      writeFileSync(join(runs, "broken.json"), "{not json");
-      const outside = join(home, "outside.json");
-      writeFileSync(outside, JSON.stringify(runLog("0xf9", [call("linked.example.test")])));
-      symlinkSync(outside, join(runs, "linked.json"));
-      const fifo = spawnSync("mkfifo", [join(runs, "pipe.json")]);
-      writeFileSync(join(runs, "other.json"), JSON.stringify({ not: "a run" }));
-      const { code, json, stderr } = suggestJson(["--target-environment", "staging", "--runs", runs, "--environment", "staging"], home);
-      assert.equal(code, 2);
-      assert.match(stderr, /skipped .*broken\.json/);
-      assert.match(stderr, /skipped .*linked\.json: is a symbolic link/);
-      if (fifo.status === 0) assert.match(stderr, /skipped .*pipe\.json: is not a regular file/);
-      assert.doesNotMatch(stderr, /other\.json/);
-      assert.ok(rowFor(json, "good.example.test"));
-      assert.equal(rowFor(json, "linked.example.test"), undefined);
-      assert.equal(json.suggest.inputs[0].run_files, 1);
-    } finally { rmSync(home, { recursive: true, force: true }); }
-  });
-
-  test("an unknown environment label is refused and nothing is written", () => {
-    const home = tmp("env");
-    try {
+  test("an unknown environment label or a bad image is refused and nothing is written", () => {
+    inHome("env", (home) => {
       const runs = writeRuns(join(home, "prod"), [runLog("0xg1", [call("api.example.test")])]);
       const r = runCli(["policy", "suggest", "--target-environment", "staging", "--runs", runs, "--environment", "production"], home);
       assert.equal(r.code, 1);
@@ -325,13 +386,146 @@ describe("vantio policy suggest (preview)", () => {
       const img = runCli(["policy", "suggest", "--target-environment", "staging", "--image", "sha256:abc", "--runs", runs, "--environment", "staging"], home);
       assert.equal(img.code, 1);
       assert.match(img.stderr, /IMAGE_REFUSED/);
-    } finally { rmSync(home, { recursive: true, force: true }); }
+    });
+  });
+});
+
+describe("policy suggest merges environments into the Contract A manifest (VAN-541, VAN-542)", () => {
+  test("help says Roadmap preview, unsigned, not a policy, and names the flags and read paths", () => {
+    inHome("help", (home) => {
+      const top = runCli(["--help"], home);
+      assert.equal(top.code, 0);
+      assert.match(top.stdout, /vantio policy suggest\s+\(Roadmap preview\)/);
+      const help = runCli(["policy", "suggest", "--help"], home);
+      assert.equal(help.code, 0);
+      for (const re of [/Roadmap preview/, /UNSIGNED/, /vantio\.optics\.observed_policy_manifest\.v1/, /pe_loadable: false/, /auto_promote: false/, /auto_enforce_from_observation: false/, /NOT_PROVEN/, /not a complete allow list/, /llm-hosts\.cjs/, /mcp-observations\.jsonl/]) {
+        assert.match(help.stdout, re);
+      }
+      assert.doesNotMatch(help.stdout, /\b(blocks|enforces|is enforced|protected)\b/i);
+    });
   });
 
-  test("the module loads no network module and writes no signature field", () => {
-    const src = readFileSync(MODULE_PATH, "utf8");
-    assert.doesNotMatch(src, /require\(["']node:(https?|net|tls|dgram|dns|http2)["']\)/);
-    assert.doesNotMatch(src, /\bfetch\(/);
-    assert.doesNotMatch(src, /signature_b64|signature:\s*[^/]/);
+  test("an empty run folder gives a manifest with no entries and no default provider host", () => {
+    inHome("empty", (home) => {
+      mkdirSync(join(home, ".vantio", "runs"), { recursive: true });
+      const { code, json, stderr, stdout } = suggestJson(["--target-environment", "staging", "--environment", "staging"], home);
+      assert.equal(code, 0, stderr);
+      assert.deepEqual(json.entries, []);
+      assert.equal(json.read.runs[0].source, "~/.vantio/runs");
+      assert.ok(json.gaps.length > 0, "gaps stay non-empty on an empty run");
+      assert.doesNotMatch(stdout, /openai|anthropic/i);
+    });
+  });
+
+  test("hosts and methods come from calls; no port is invented; the catalog label is set", () => {
+    inHome("hosts", (home) => {
+      const runs = writeRuns(join(home, "staging"), [
+        runLog("0xaaa1", [call("API.Example.test", { method: "post" }), call("api.example.test", { method: "GET" }), call("api.openai.com", { port: 443 })]),
+      ]);
+      const { code, json, stderr } = suggestJson(["--target-environment", "staging", "--runs", runs, "--environment", "staging"], home);
+      assert.equal(code, 0, stderr);
+      const api = rowFor(json, "api.example.test");
+      assert.deepEqual(api.methods, ["GET", "POST"]);
+      assert.equal(api.key.port, "absent");
+      assert.equal(api.status, "draft-candidate-port-absent");
+      assert.equal(api.catalog, "not-in-catalog");
+      const provider = rowFor(json, "api.openai.com");
+      assert.equal(provider.catalog, "provider-catalog");
+      assert.equal(provider.status, "draft-candidate");
+      assert.doesNotMatch(JSON.stringify(json), /\/v1\/x/, "no call path is copied");
+    });
+  });
+
+  test("every entry carries its source labels: environments plus environment and trace id per run", () => {
+    inHome("merge", (home) => {
+      const staging = writeRuns(join(home, "staging"), [runLog("0xs1", [call("api.example.test")], { program: "/usr/local/bin/node" })]);
+      const ci = writeRuns(join(home, "ci"), [runLog("0xc1", [call("api.example.test"), call("ci-only.example.test")])]);
+      const dev = writeRuns(join(home, "dev"), [runLog("0xd1", [call("registry.example.test")], { program: "node" })]);
+      const { code, json, stderr } = suggestJson([
+        "--name", "node-coding-agent", "--target-environment", "staging", "--image", IMAGE,
+        "--runs", staging, "--environment", "staging",
+        "--runs", ci, "--environment", "ci", "--run-image", IMAGE,
+        "--runs", dev, "--environment", "dev",
+      ], home);
+      assert.equal(code, 0, stderr);
+      assert.equal(json.name, "node-coding-agent");
+      assert.deepEqual(json.read.runs.map((r) => [r.environment, r.run_image, r.run_files]), [["staging", "unbound", 1], ["ci", IMAGE, 1], ["dev", "unbound", 1]]);
+
+      const api = rowFor(json, "api.example.test");
+      assert.deepEqual(api.environments, ["ci", "staging"]);
+      assert.deepEqual(api.observed_in, [{ environment: "ci", trace_id: "0xc1" }, { environment: "staging", trace_id: "0xs1" }]);
+      assert.equal(api.image, IMAGE);
+      assert.equal(api.status, "draft-candidate-port-absent");
+
+      const ciOnly = rowFor(json, "ci-only.example.test");
+      assert.deepEqual(ciOnly.observed_in, [{ environment: "ci", trace_id: "0xc1" }]);
+      assert.equal(ciOnly.status, "draft-candidate-port-absent", "ci on the same digest is a candidate");
+
+      const devOnly = rowFor(json, "registry.example.test");
+      assert.deepEqual(devOnly.environments, ["dev"]);
+      assert.equal(devOnly.status, "unreviewed");
+      assert.match(devOnly.reason, /target environment staging did not see it/);
+
+      const exe = json.entries.find((o) => o.key.class === "executable" && o.key.path === "/usr/local/bin/node");
+      assert.equal(exe.status, "draft-candidate");
+      const base = json.entries.find((o) => o.key.class === "executable" && o.key.name === "node");
+      assert.equal(base.status, "unreviewed");
+      assert.match(base.reason, /basename only/);
+      // Candidates are marked, never promoted: the flags stay false.
+      assert.equal(json.auto_promote, false);
+      assert.equal(json.pe_loadable, false);
+    });
+  });
+
+  test("negative: a dev-only host is not a candidate, and a ci entry on a different or missing digest is not either", () => {
+    inHome("neg", (home) => {
+      const ci = writeRuns(join(home, "ci"), [runLog("0xc2", [call("api.example.test", { port: 443 })], { program: "/usr/bin/git" })]);
+      const dev = writeRuns(join(home, "dev"), [runLog("0xd2", [call("dev-tool.example.test", { port: 443 })], { program: "/usr/bin/gdb" })]);
+      const base = ["--target-environment", "staging", "--runs", ci, "--environment", "ci", "--run-image", OTHER_IMAGE, "--runs", dev, "--environment", "dev"];
+      const candidates = (json) => json.entries.filter((e) => e.status.startsWith("draft-candidate"));
+
+      const mismatch = suggestJson([...base, "--image", IMAGE], home);
+      assert.equal(mismatch.code, 0, mismatch.stderr);
+      assert.deepEqual(candidates(mismatch.json), []);
+      assert.match(rowFor(mismatch.json, "api.example.test").reason, /ci did not see it on --image/);
+      assert.equal(rowFor(mismatch.json, "dev-tool.example.test").status, "unreviewed");
+      assert.equal(mismatch.json.entries.length, 4, "every entry stays visible");
+
+      assert.deepEqual(candidates(suggestJson(base, home).json), [], "no --image");
+      const unbound = suggestJson(["--target-environment", "staging", "--image", IMAGE, "--runs", ci, "--environment", "ci"], home);
+      assert.deepEqual(candidates(unbound.json), [], "unbound ci run");
+
+      // Matching digest: the same ci entries become candidates, so the negatives are the digest.
+      const match = suggestJson(["--target-environment", "staging", "--image", IMAGE, "--runs", ci, "--environment", "ci", "--run-image", IMAGE], home);
+      assert.deepEqual(candidates(match.json).map((e) => e.key.host || e.key.path).sort(), ["/usr/bin/git", "api.example.test"]);
+    });
+  });
+
+  test("negative: demo or unknown-origin records, the demo host and non-OBSERVED calls are never candidates", () => {
+    inHome("demo", (home) => {
+      const runs = writeRuns(join(home, "staging"), [
+        runLog("0xe1", [call("optics-demo.invalid", { port: 443 }), call("other-action.example.test", { port: 443, action: "ERROR" })]),
+        runLog("0xe2", [call("demo-origin.example.test", { port: 443 })], { origin: "demo" }),
+        { vantio_run_log: "1", schema_version: 2, trace_id: "0xe3", calls: [call("old.example.test", { port: 443 })] },
+      ]);
+      const { code, json, stderr } = suggestJson(["--target-environment", "staging", "--runs", runs, "--environment", "staging"], home);
+      assert.equal(code, 0, stderr);
+      assert.equal(rowFor(json, "optics-demo.invalid").status, "unreviewed");
+      assert.match(rowFor(json, "demo-origin.example.test").reason, /run origin is demo, not real/);
+      assert.match(rowFor(json, "old.example.test").reason, /run origin is unknown, not real/);
+      assert.equal(rowFor(json, "other-action.example.test"), undefined);
+      assert.equal(json.counts.calls_ignored_not_observed, 1);
+      assert.equal(json.counts.run_files_not_real_origin, 2);
+    });
+  });
+
+  test("the modules load no network module, write no signature and keep retired or overclaiming words out", () => {
+    for (const file of ["policy-suggest.cjs", "observation-digest.cjs"]) {
+      const src = readFileSync(join(__dirname, "..", "bin", file), "utf8");
+      assert.doesNotMatch(src, /require\(["']node:(https?|net|tls|dgram|dns|http2)["']\)/, file);
+      assert.doesNotMatch(src, /\bfetch\(/, file);
+      assert.doesNotMatch(src, /signature_b64\s*:|\.sign\(|createSign/, file);
+      assert.doesNotMatch(src, /shadow\s*ai|attest|simulat/i, file);
+    }
   });
 });

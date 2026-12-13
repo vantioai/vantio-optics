@@ -62,6 +62,7 @@ const {
 } = require("./optics-origin.cjs");
 const { runtimeOfName, scriptRuntime } = require("./run-shebang.cjs");
 const { policyCommand } = require("./policy-suggest.cjs");
+const { buildObservationDigest } = require("./observation-digest.cjs");
 
 const USAGE = `\
 Vantio Optics | Free Observability for AI Agents
@@ -80,8 +81,8 @@ Usage:
   vantio coverage [options]   Show recorded processes and which paths are on the allowlist
   vantio destinations         Flag a destination the first time a program connects to it
   vantio export [options]     Send recorded events to OTLP, syslog or JSON lines, or a webhook
-  vantio policy suggest       (preview) Draft an unsigned starter policy from run files.
-                              Not signed, not enforced, not a complete allow list.
+  vantio policy suggest       (Roadmap preview) Compile run files into an unsigned
+                              observed policy manifest. Not signed, not a policy.
 
 Flags (run):
   --summary, -s   Print a run summary on exit.
@@ -176,6 +177,14 @@ Options:
   --format=html|md    Output format (default: html)
   --json              Unstable JSON (schema_status unstable-pre-1.0; may change without notice)
   --out=<file>        Write output to a file (default: vantio-observation-<id>.html)
+  --observation-digest
+                      Roadmap preview. Print an UNSIGNED observation digest
+                      (vantio.optics.observation_digest.v1) of the run as JSON:
+                      SHA-256 over canonical JSON, completeness "partial", the
+                      gaps list inside the hashed bytes. It is not signed, it
+                      does not sign anything, and it does not turn an
+                      observation into a rule. Works with --from, --run, or
+                      the most recent run.
   -h, --help          Show this help
 
 Examples:
@@ -184,6 +193,7 @@ Examples:
   vantio prove --run=0x1a2b3c4d             → specific run by trace ID
   vantio prove --format=md                   → Markdown to stdout
   vantio prove --format=html --out=report.html
+  vantio prove --from=run.json --observation-digest
 
 Exit status: 0 completed, including an empty result. 1 bad arguments, a run named by --run that matches no run log, or a file that exists but cannot be read or parsed.
 `;
@@ -1268,12 +1278,18 @@ async function proveCommand(args) {
       format: { type: "string",  default: "html" },
       json:   { type: "boolean", default: false },
       out:    { type: "string" },
+      "observation-digest": { type: "boolean", default: false },
       help:   { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
   });
 
   if (values.help) { process.stdout.write(PROVE_HELP); return; }
+  const wantDigest = values["observation-digest"];
+  if (wantDigest && values.list) {
+    process.stderr.write("vantio prove: --observation-digest is its own output; leave out --json, --format and --list\n");
+    process.exit(1);
+  }
 
   const dir = runsDir();
 
@@ -1327,6 +1343,39 @@ async function proveCommand(args) {
   }
 
   const formatGiven = args.some((a) => a === "--format" || a.startsWith("--format="));
+  // VAN-644 (Roadmap preview): Contract B. Unsigned; nothing is promoted.
+  if (wantDigest) {
+    if (values.json || formatGiven) {
+      process.stderr.write("vantio prove: --observation-digest is its own output; leave out --json, --format and --list\n");
+      process.exit(1);
+    }
+    if (recordKind.kind === "other") {
+      process.stderr.write(`vantio prove: --observation-digest needs a Vantio run log: ${logPath}\n`);
+      process.exit(1);
+    }
+    const info = describeRecord(log, Date.now(), runStateOf);
+    let text;
+    try {
+      const out = buildObservationDigest(log, { origin: info.origin, completeness: info.completeness.state });
+      text = JSON.stringify(out, null, 2) + "\n";
+    } catch (err) {
+      process.stderr.write(`vantio prove: could not build the observation digest: ${err.message}\n`);
+      process.exit(1);
+    }
+    if (values.out) {
+      try {
+        writeFileSync(values.out, text, "utf8");
+      } catch (err) {
+        const detail = err && err.message ? String(err.message).split("\n")[0] : "could not write the digest";
+        process.stderr.write(`vantio prove: could not write ${values.out}: ${detail}\n`);
+        process.exit(1);
+      }
+      process.stdout.write(`Unsigned observation digest written to: ${values.out}\n`);
+    } else {
+      process.stdout.write(text);
+    }
+    return;
+  }
   if (values.json && formatGiven) {
     process.stderr.write("vantio prove: use either --json or --format, not both\n");
     process.exit(1);
@@ -2364,7 +2413,7 @@ switch (command) {
     await exportCommand(rest);
     break;
   case "policy":
-    process.exitCode = policyCommand(rest, { runsDir: runsDir(), runsDirLabel: runsDirLabel() });
+    process.exitCode = policyCommand(rest, { runsDir: runsDir(), runsDirLabel: runsDirLabel(), home: primaryHome() });
     break;
   default: {
     const guess = closestName(command, COMMANDS);

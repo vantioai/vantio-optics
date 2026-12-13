@@ -1,19 +1,27 @@
 "use strict";
-// `vantio policy suggest` (preview, VAN-541 and VAN-542).
+// `vantio policy suggest` (Roadmap preview): the Contract A compiler
+// (VAN-643), folded together with VAN-541 and VAN-542.
 //
-// Reads Optics run files and writes an UNSIGNED starter policy. The output
-// format is PROPOSED in the vantio-phantom-engine draft spec (PR #288,
-// sections 2.5 and 2.6) and can change.
+// Reads Optics run files from one or more environments and writes ONE
+// document: vantio.optics.observed_policy_manifest.v1. It is an unsigned
+// draft of what was observed. It is not a Phantom Engine policy and not
+// kernel enforcement. The manifest always says pe_loadable: false,
+// auto_promote: false and auto_enforce_from_observation: false. The Phantom
+// Engine refusal of this schema (VAN-700) is not built; live_enforcement
+// stays NOT_PROVEN.
 //
-// Limits this module keeps:
-// - It reads run files only. It opens no socket and loads no network module.
+// Rules this module keeps:
+// - It reads run files, the provider catalog module and the MCP observations
+//   file only. It opens no socket and loads no network module.
 // - It never writes a signature or a signed envelope. A request to sign exits
-//   non-zero and writes nothing.
+//   1 and writes nothing.
+// - failUnreadable: an input that cannot be read, parsed or checked stops the
+//   command with exit 1 and no manifest. Nothing is skipped silently.
+// - A run file that carries a forbidden payload key (content the run record
+//   never stores) is refused, and no manifest is written.
 // - It does not invent file opens, ports or an image digest. An empty run
-//   gives empty allow lists. No default provider host is added.
-// - A run file inside a runs folder is opened only when it is a regular file,
-//   never through a symbolic link. A file that cannot be read or parsed is
-//   skipped with one stderr line, and the command exits 2.
+//   gives no entries. No default provider host is added.
+// - gaps[] is mandatory and lists what Optics does not see.
 
 const {
   closeSync,
@@ -27,9 +35,13 @@ const {
   writeSync,
 } = require("node:fs");
 const { homedir } = require("node:os");
-const { basename, join } = require("node:path");
+const { basename, join, relative } = require("node:path");
+const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
+const { classifyRunRecord, isReadable } = require("./run-record.cjs");
+const { runOrigin } = require("./optics-origin.cjs");
+const { OBSERVATION_GAPS, gapProblems } = require("./observation-digest.cjs");
 
-const FORMAT_STATUS = "PROPOSED";
+const MANIFEST_SCHEMA = "vantio.optics.observed_policy_manifest.v1";
 const ENVIRONMENTS = ["ci", "staging", "dev", "production-log-only"];
 const DEMO_HOST = "optics-demo.invalid";
 const IMAGE_RE = /^sha256:[0-9a-f]{64}$/;
@@ -38,18 +50,58 @@ const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const HOST_RE = /^(?:[a-z0-9_](?:[a-z0-9_.-]{0,251}[a-z0-9_])?|\[?[0-9a-f:.]+\]?)$/;
 const METHOD_RE = /^[A-Z]{1,16}$/;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]{0,15}$/;
-// Largest run file this command reads.
+// Largest run file or MCP observations file this command reads.
 const RUN_FILE_MAX_BYTES = 64 * 1024 * 1024;
 
+// The catalog this compiler reads: the provider host catalog of @vantio/cli.
+// Recorded relative to the package so no home folder or user name is written.
+const CATALOG_MODULE = require.resolve("./llm-hosts.cjs");
+const CATALOG_PATH = `@vantio/cli/${relative(join(__dirname, ".."), CATALOG_MODULE).split("\\").join("/")}`;
+// The HMAC file this compiler reads: MCP observations, whose method, id and
+// tool values are HMACs under a per-process key. Recorded relative to
+// VANTIO_HOME (~/.vantio when unset).
+const HMAC_FILE = "mcp-observations.jsonl";
+const HMAC_PATH = `$VANTIO_HOME/${HMAC_FILE}`;
+
+// Forbidden payload keys, named from the observation surface. The run record
+// schema (schemas/run-record.v3.json) says a record is "Metadata only: never
+// prompts, completions, bodies or header values", and RECORD-REFERENCE.md says
+// query strings are not stored. These are the keys that would carry that
+// content, plus raw URLs (which carry query strings) and credentials. A run
+// file with any of them, at any depth, is refused.
+const FORBIDDEN_PAYLOAD_KEYS = Object.freeze([
+  "prompt", "prompts", "completion", "completions", "messages",
+  "body", "request_body", "response_body",
+  "headers", "request_headers", "response_headers", "header_values",
+  "authorization", "cookie", "set_cookie",
+  "query", "query_string", "url", "raw_url",
+  "api_key", "secret", "password",
+]);
+// Keys of a Phantom Engine policy or a signed document. The manifest never
+// carries them, so it cannot be read as a policy without a human rewriting it.
+const FORBIDDEN_MANIFEST_KEYS = Object.freeze([
+  "apiVersion", "kind", "spec", "allow", "deny", "rules",
+  "signature", "signature_b64", "envelope", "policy_bundle", "activation_candidate",
+]);
+
+const MANIFEST_GAPS = Object.freeze([
+  ...OBSERVATION_GAPS,
+  Object.freeze({ id: "observed_calls_only", detail: "Entries are the calls that happened in the runs read. Rare tools, error paths and a host used once a quarter are absent. This is not a complete allow list." }),
+  Object.freeze({ id: "port_often_absent", detail: "Run records often store no port. Such an entry says port: absent; no port is invented." }),
+  Object.freeze({ id: "mcp_hmac_per_process_key", detail: "MCP observation values are HMACs under a per-process key. They cannot be matched across runs, so MCP tools are counted, not listed." }),
+]);
+
 const POLICY_HELP = `\
-vantio policy suggest (preview)
+vantio policy suggest (Roadmap preview)
 
-Draft an UNSIGNED starter policy from local Optics run files.
+Compile local Optics run files into an UNSIGNED observed policy manifest
+(vantio.optics.observed_policy_manifest.v1).
 
-The output format is PROPOSED and can change. The starter lists the calls
-that were observed. It is not a complete allow list, it is not signed, and it
-is not enforced (live_enforcement: NOT_PROVEN). A human trims it. Signing is a
-separate step outside this command. This command never signs.
+The manifest is a draft of what was observed. It is not a Phantom Engine
+policy, it is not signed, and nothing reads it as a rule: pe_loadable: false,
+auto_promote: false, auto_enforce_from_observation: false,
+live_enforcement: NOT_PROVEN. It is not a complete allow list. A human trims
+it. Signing is a separate step outside this command. This command never signs.
 
 Usage:
   vantio policy suggest --target-environment <env> [inputs] [options]
@@ -57,7 +109,7 @@ Usage:
 Inputs (repeat a group for each environment):
   --runs <dir>             A folder of run files (default: the folder vantio prove reads)
   --from <file>            One run file
-  --environment <env>      Label for the --runs or --from before it
+  --environment <env>      Source label for the --runs or --from before it
   --run-image <digest>     The image digest the operator ties to that input
 
   Environments: ci, staging, dev, production-log-only.
@@ -65,30 +117,26 @@ Inputs (repeat a group for each environment):
   --environment given.
 
 Options:
-  --target-environment <env>  Environment the starter is for (alias --target)
+  --target-environment <env>  Environment the draft is for (alias --target)
   --image <digest>            Digest the target ships, sha256: plus 64 hex digits
-  --name <name>               metadata.name (default: agent-scope-starter)
+  --name <name>               Manifest name (default: observed-policy-draft)
   --out <file>                Write to a file. A symbolic link is refused.
-  --json                      Same content as JSON (unstable-pre-1.0)
+  --json                      Accepted; the manifest is always JSON
   -h, --help                  Show this help
 
-Merge rule (PROPOSED): an entry is copied into spec only when the target
-environment saw it, or ci saw it on an input whose --run-image equals --image.
-Every other entry stays in observations with status unreviewed. A host seen
-only in dev is not copied unless dev is the target. Run files do not store a
-port, so a host with no stored port stays in observations (port: absent) and
-is not copied into spec.reach.endpoints. A human adds the port.
+Merge rule: every entry lists the environments and runs that saw it. An entry
+is marked draft-candidate only when the target environment saw it, or ci saw
+it on an input whose --run-image equals --image. Every other entry stays
+visible as unreviewed, with a reason. A host seen only in dev is not a
+candidate unless dev is the target. No entry is promoted by this command.
 
-Exit status: 0 written. 1 bad arguments, a request to sign
-(SUGGEST_REFUSES_SIGN), an unknown environment (ENVIRONMENT_REFUSED), or an
-output path that cannot be written. 2 written, but one or more run files could
-not be read or parsed and were skipped, one stderr line each.
+Read paths: the manifest records the catalog it read (${CATALOG_PATH})
+and the HMAC file it read (${HMAC_PATH}).
 
-Example:
-  vantio policy suggest --name node-coding-agent --target-environment staging \\
-    --image sha256:<64 hex> \\
-    --runs ./staging-runs --environment staging \\
-    --runs ./ci-runs --environment ci --run-image sha256:<64 hex>
+Exit status: 0 written. 1 nothing written: bad arguments, a request to sign
+(SUGGEST_REFUSES_SIGN), an unknown environment (ENVIRONMENT_REFUSED), an
+input that cannot be read or checked (UNREADABLE), a run file with a forbidden
+payload key (FORBIDDEN_PAYLOAD_KEY), or an output path that cannot be written.
 `;
 
 class UsageError extends Error {
@@ -247,34 +295,75 @@ function readRegularFile(path) {
   }
 }
 
-function readRunFile(path) {
+function normalKey(key) {
+  return String(key).toLowerCase().replace(/-/g, "_");
+}
+
+// First forbidden key at any depth, as a JSON path, or null.
+function findKey(value, forbidden, path = "$") {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const hit = findKey(value[i], forbidden, `${path}[${i}]`);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      if (forbidden.has(normalKey(key))) return { key, path: `${path}.${key}` };
+      const hit = findKey(child, forbidden, `${path}.${key}`);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+const FORBIDDEN_PAYLOAD_SET = new Set(FORBIDDEN_PAYLOAD_KEYS.map(normalKey));
+const FORBIDDEN_MANIFEST_SET = new Set(FORBIDDEN_MANIFEST_KEYS.map(normalKey));
+
+function forbiddenPayloadKey(value) {
+  return findKey(value, FORBIDDEN_PAYLOAD_SET);
+}
+
+// failUnreadable: any input that cannot be read or checked stops the command.
+function unreadable(path, detail) {
+  return new UsageError("UNREADABLE", `could not read ${path}: ${detail}`);
+}
+
+// Returns the run log, or throws a UsageError. `other` is a JSON file that
+// is not a run record; a folder read skips it, as the other readers do.
+function readRunFile(path, { allowOther }) {
   let text;
   try {
     text = readRegularFile(path);
   } catch (err) {
-    return { error: err };
+    throw unreadable(path, detailOf(err));
   }
+  let json;
   try {
-    return { json: JSON.parse(text) };
+    json = JSON.parse(text);
   } catch (err) {
-    return { error: err };
+    throw unreadable(path, detailOf(err));
   }
+  const kind = classifyRunRecord(json);
+  if (kind.kind === "other") {
+    if (allowOther) return null;
+    throw unreadable(path, "not a Vantio run log");
+  }
+  if (!isReadable(kind)) throw unreadable(path, kind.reason);
+  const hit = forbiddenPayloadKey(json);
+  if (hit) {
+    throw new UsageError("FORBIDDEN_PAYLOAD_KEY",
+      `${path} carries the key '${hit.key}' at ${hit.path}. Optics run records never store that content; no manifest was written`);
+  }
+  return json;
 }
 
-function isRunLog(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value) && value.vantio_run_log === "1";
-}
-
-// Returns { logs: [{ path, log }], skipped: [{ path, error }] }.
 function loadInput(input, defaultDir) {
   const logs = [];
-  const skipped = [];
   if (input.kind === "file") {
-    const loaded = readRunFile(input.path);
-    if (loaded.error) throw new UsageError("UNREADABLE", `could not read ${input.path}: ${detailOf(loaded.error)}`);
-    if (!isRunLog(loaded.json)) throw new UsageError("UNREADABLE", `not a Vantio run log: ${input.path}`);
-    logs.push({ path: input.path, log: loaded.json });
-    return { logs, skipped };
+    logs.push({ path: input.path, log: readRunFile(input.path, { allowOther: false }) });
+    return logs;
   }
   const dir = input.path == null ? defaultDir : input.path;
   let names = [];
@@ -284,18 +373,46 @@ function loadInput(input, defaultDir) {
   } catch (err) {
     if (err instanceof UsageError) throw err;
     // The default folder may not exist yet: that is an empty run.
-    if (err && err.code === "ENOENT" && input.path == null) return { logs, skipped };
-    throw new UsageError("UNREADABLE", `could not read ${dir}: ${detailOf(err)}`);
+    if (err && err.code === "ENOENT" && input.path == null) return logs;
+    throw unreadable(dir, detailOf(err));
   }
   for (const name of names) {
     const path = join(dir, name);
-    const loaded = readRunFile(path);
-    if (loaded.error) { skipped.push({ path, error: loaded.error }); continue; }
-    // A JSON file that is not a run log is not a run; other readers skip it too.
-    if (!isRunLog(loaded.json)) continue;
-    logs.push({ path, log: loaded.json });
+    const log = readRunFile(path, { allowOther: true });
+    if (log) logs.push({ path, log });
   }
-  return { logs, skipped };
+  return logs;
+}
+
+// Reads the MCP observations file and counts records that carry an HMAC.
+// No value is copied. An absent file is recorded as absent.
+function readHmacFile(home) {
+  const path = join(home, HMAC_FILE);
+  try {
+    lstatSync(path);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return { state: "absent", records: 0 };
+    throw unreadable(HMAC_PATH, detailOf(err));
+  }
+  let text;
+  try {
+    text = readRegularFile(path);
+  } catch (err) {
+    throw unreadable(HMAC_PATH, detailOf(err));
+  }
+  let records = 0;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!lines[i].trim()) continue;
+    let rec;
+    try {
+      rec = JSON.parse(lines[i]);
+    } catch (err) {
+      throw unreadable(HMAC_PATH, `line ${i + 1}: ${detailOf(err)}`);
+    }
+    if (rec && typeof rec === "object" && (rec.method_hmac || rec.id_hmac || rec.tool_hmac)) records += 1;
+  }
+  return { state: "read", records };
 }
 
 // ── merge ───────────────────────────────────────────────────────────────────
@@ -324,9 +441,9 @@ function sortedUnique(values) {
   return [...new Set(values)].sort();
 }
 
-function buildSuggestion(opts, loadedInputs) {
+function buildManifest(opts, loadedInputs, readFacts) {
   const entries = new Map();
-  const counts = { run_files: 0, calls_read: 0, calls_ignored_not_observed: 0, files_ineligible: 0 };
+  const counts = { run_files: 0, calls_read: 0, calls_ignored_not_observed: 0, run_files_not_real_origin: 0 };
 
   function entry(id, key) {
     if (!entries.has(id)) {
@@ -334,10 +451,9 @@ function buildSuggestion(opts, loadedInputs) {
         key,
         environments: new Set(),
         boundImages: new Set(),
-        unbound: false,
         methods: new Set(),
         schemes: new Set(),
-        sources: new Set(),
+        observedIn: new Map(),
         eligibleEnvs: new Set(),
         eligibleCiImages: new Set(),
         blockers: new Set(),
@@ -348,9 +464,9 @@ function buildSuggestion(opts, loadedInputs) {
 
   function note(e, input, log, eligible) {
     e.environments.add(input.environment);
-    if (input.runImage) e.boundImages.add(input.runImage); else e.unbound = true;
-    const trace = str(log.trace_id);
-    if (trace) e.sources.add(trace);
+    if (input.runImage) e.boundImages.add(input.runImage);
+    const trace = str(log.trace_id) || "unknown";
+    e.observedIn.set(`${input.environment}\u0000${trace}`, { environment: input.environment, trace_id: trace });
     if (!eligible) return;
     e.eligibleEnvs.add(input.environment);
     if (input.environment === "ci" && input.runImage) e.eligibleCiImages.add(input.runImage);
@@ -359,9 +475,11 @@ function buildSuggestion(opts, loadedInputs) {
   for (const { input, logs } of loadedInputs) {
     for (const { log } of logs) {
       counts.run_files += 1;
-      // Only a schema_version 2 run file can put a member into spec.
-      const fileEligible = log.schema_version === 2;
-      if (!fileEligible) counts.files_ineligible += 1;
+      // Only a record that says it came from real traffic can make a
+      // candidate. A demo record, or one with unknown origin, stays visible.
+      const origin = runOrigin(log);
+      const fileEligible = origin === "real";
+      if (!fileEligible) counts.run_files_not_real_origin += 1;
 
       const calls = Array.isArray(log.calls) ? log.calls : [];
       for (const call of calls) {
@@ -375,7 +493,7 @@ function buildSuggestion(opts, loadedInputs) {
         const id = `reach\u0000${host}\u0000${port == null ? "" : port}`;
         const e = entry(id, { class: "reach", host, port });
         note(e, input, log, fileEligible);
-        if (!fileEligible) e.blockers.add("schema_version is not 2");
+        if (!fileEligible) e.blockers.add(`run origin is ${origin}, not real`);
         if (host === DEMO_HOST) e.blockers.add("demo host");
         if (!HOST_RE.test(host)) e.blockers.add("host is not a plain hostname");
         if (port == null) e.blockers.add("port absent");
@@ -387,17 +505,14 @@ function buildSuggestion(opts, loadedInputs) {
 
       for (const program of programsOf(log)) {
         if (program.startsWith("/")) {
-          const id = `exe\u0000${program}`;
-          const e = entry(id, { class: "executable", path: program });
+          const e = entry(`exe\u0000${program}`, { class: "executable", path: program });
           note(e, input, log, fileEligible);
-          if (!fileEligible) e.blockers.add("schema_version is not 2");
+          if (!fileEligible) e.blockers.add(`run origin is ${origin}, not real`);
           if (program.includes("/./") || program.includes("/../") || /[\u0000-\u001f\u007f]/.test(program)) {
             e.blockers.add("path is not a plain absolute path");
           }
-          if (Buffer.byteLength(program, "utf8") > 63) e.blockers.add("path longer than 63 bytes");
         } else {
-          const id = `exe-name\u0000${program}`;
-          const e = entry(id, { class: "executable", name: program });
+          const e = entry(`exe-name\u0000${program}`, { class: "executable", name: program });
           note(e, input, log, false);
           e.blockers.add("basename only, no absolute path");
         }
@@ -405,9 +520,7 @@ function buildSuggestion(opts, loadedInputs) {
     }
   }
 
-  const endpoints = [];
-  const executables = [];
-  const observations = [];
+  const rows = [];
   for (const e of entries.values()) {
     const targetSaw = e.eligibleEnvs.has(opts.target);
     const ciSameImage = opts.image != null && e.eligibleCiImages.has(opts.image);
@@ -416,10 +529,10 @@ function buildSuggestion(opts, loadedInputs) {
     let status;
     let reason = null;
     if (envRule && blockers.length === 0) {
-      status = "in-starter";
+      status = "draft-candidate";
     } else if (envRule && blockers.length === 1 && blockers[0] === "port absent") {
-      status = "promoted-port-absent";
-      reason = "port absent; not copied into spec.reach.endpoints; a human adds the port";
+      status = "draft-candidate-port-absent";
+      reason = "port absent; a human adds the port";
     } else {
       status = "unreviewed";
       const why = [];
@@ -431,153 +544,84 @@ function buildSuggestion(opts, loadedInputs) {
       why.push(...blockers);
       reason = why.join("; ");
     }
-    const imageLabel = opts.image != null && e.boundImages.has(opts.image) ? opts.image : "unbound";
     const row = {
       key: e.key.class === "reach"
         ? { class: "reach", host: e.key.host, port: e.key.port == null ? "absent" : e.key.port }
         : (e.key.path != null ? { class: "executable", path: e.key.path } : { class: "executable", name: e.key.name }),
       environments: sortedUnique([...e.environments]),
-      image: imageLabel,
+      image: opts.image != null && e.boundImages.has(opts.image) ? opts.image : "unbound",
       status,
     };
     if (e.key.class === "reach") {
+      row.catalog = catalogInScope(e.key.host, e.key.port, LLM_HOSTS) ? "provider-catalog" : "not-in-catalog";
       row.methods = sortedUnique([...e.methods]);
       row.schemes = sortedUnique([...e.schemes]);
     }
-    row.sources = sortedUnique([...e.sources]);
+    row.observed_in = [...e.observedIn.values()].sort((a, b) =>
+      a.environment === b.environment ? (a.trace_id < b.trace_id ? -1 : a.trace_id > b.trace_id ? 1 : 0) : (a.environment < b.environment ? -1 : 1));
     if (reason) row.reason = reason;
-    observations.push(row);
-    if (status === "in-starter") {
-      if (e.key.class === "reach") endpoints.push({ host: e.key.host, port: e.key.port });
-      else executables.push(e.key.path);
-    }
+    rows.push(row);
   }
-
   const keyText = (o) => JSON.stringify([o.key.class, o.key.host || o.key.path || o.key.name || "", String(o.key.port ?? "")]);
-  observations.sort((a, b) => (keyText(a) < keyText(b) ? -1 : keyText(a) > keyText(b) ? 1 : 0));
-  endpoints.sort((a, b) => (a.host === b.host ? a.port - b.port : a.host < b.host ? -1 : 1));
-  executables.sort();
+  rows.sort((a, b) => (keyText(a) < keyText(b) ? -1 : keyText(a) > keyText(b) ? 1 : 0));
 
   return {
-    agentScope: {
-      apiVersion: "vantio.ai/v1alpha1",
-      kind: "AgentScope",
-      metadata: { name: opts.name || "agent-scope-starter" },
-      spec: {
-        version: 1,
-        identity: {},
-        reach: { endpoints, destinations: [] },
-        touch: { paths: [], executables },
-      },
-    },
-    suggest: {
-      format_status: FORMAT_STATUS,
-      schema_status: "unstable-pre-1.0",
-      starter_from_observed_calls: true,
-      complete_allow_list: false,
-      signed: false,
-      enforced: false,
-      live_enforcement: "NOT_PROVEN",
-      target_environment: opts.target,
-      image: opts.image || "none",
-      inputs: loadedInputs.map(({ input, label, logs, skipped }) => ({
+    schema: MANIFEST_SCHEMA,
+    status: "roadmap-preview",
+    name: opts.name || "observed-policy-draft",
+    note: "Unsigned draft of observed calls. Not a Phantom Engine policy. Not a complete allow list. Nothing reads it as a rule.",
+    signed: false,
+    pe_loadable: false,
+    auto_promote: false,
+    auto_enforce_from_observation: false,
+    live_enforcement: "NOT_PROVEN",
+    complete_allow_list: false,
+    target_environment: opts.target,
+    image: opts.image || "none",
+    read: {
+      catalog_path: readFacts.catalogPath,
+      hmac_path: readFacts.hmacPath,
+      hmac_file: readFacts.hmacFile,
+      hmac_records: readFacts.hmacRecords,
+      runs: loadedInputs.map(({ input, label, logs }) => ({
         environment: input.environment,
         source: label,
         run_image: input.runImage || "unbound",
         run_files: logs.length,
-        files_skipped: skipped.length,
       })),
-      counts,
     },
-    observations,
+    forbidden_payload_keys: [...FORBIDDEN_PAYLOAD_KEYS],
+    gaps: MANIFEST_GAPS.map((g) => ({ id: g.id, detail: g.detail })),
+    counts,
+    entries: rows,
   };
 }
 
+// Every rule of Contract A. Returns a list of problems; empty means it holds.
+function manifestProblems(m) {
+  if (!m || typeof m !== "object" || Array.isArray(m)) return ["manifest is not an object"];
+  const problems = [];
+  if (m.schema !== MANIFEST_SCHEMA) problems.push(`schema must be ${MANIFEST_SCHEMA}`);
+  for (const field of ["pe_loadable", "auto_promote", "auto_enforce_from_observation", "signed", "complete_allow_list"]) {
+    if (m[field] !== false) problems.push(`${field} must be false`);
+  }
+  if (m.live_enforcement !== "NOT_PROVEN") problems.push("live_enforcement must be NOT_PROVEN");
+  const read = m.read && typeof m.read === "object" ? m.read : {};
+  for (const field of ["catalog_path", "hmac_path"]) {
+    if (typeof read[field] !== "string" || read[field].trim() === "") problems.push(`read.${field} must not be empty`);
+  }
+  problems.push(...gapProblems(m.gaps, "gaps"));
+  const listed = Array.isArray(m.forbidden_payload_keys) ? m.forbidden_payload_keys : [];
+  const { forbidden_payload_keys: _names, ...rest } = m;
+  const payloadHit = findKey(rest, FORBIDDEN_PAYLOAD_SET);
+  if (payloadHit) problems.push(`forbidden payload key '${payloadHit.key}' at ${payloadHit.path}`);
+  const policyHit = findKey(m, FORBIDDEN_MANIFEST_SET);
+  if (policyHit) problems.push(`policy key '${policyHit.key}' at ${policyHit.path}`);
+  if (listed.length === 0) problems.push("forbidden_payload_keys must not be empty");
+  return problems;
+}
+
 // ── output ──────────────────────────────────────────────────────────────────
-
-const HEADER = [
-  `# vantio policy suggest (preview). Format status: ${FORMAT_STATUS}.`,
-  "# The format follows the PROPOSED draft (vantio-phantom-engine PR #288, sections 2.5 and 2.6) and can change.",
-  "#",
-  "# This is an UNSIGNED starter made from observed calls in Optics run files.",
-  "# It is not a complete allow list. A run sees only the calls that happened:",
-  "# rare tools, error paths and a host used once a quarter are absent.",
-  "# It is not signed and it is not enforced. live_enforcement: NOT_PROVEN.",
-  "# A human trims it. Signing is a separate step; this command never signs.",
-  "# An empty run gives empty allow lists. No default provider host is added.",
-  "# Ports, file opens and image digests are not in the run record and are not invented.",
-  "# Observed bytes and timings are not policy fields.",
-];
-
-function q(value) {
-  return JSON.stringify(String(value));
-}
-
-function yamlList(indent, items, render) {
-  if (items.length === 0) return " []\n";
-  return "\n" + items.map((item) => `${indent}- ${render(item)}\n`).join("");
-}
-
-function toYaml(result) {
-  const s = result.agentScope;
-  const sg = result.suggest;
-  let out = HEADER.join("\n") + "\n";
-  out += `apiVersion: ${s.apiVersion}\n`;
-  out += `kind: ${s.kind}\n`;
-  out += "metadata:\n";
-  out += `  name: ${q(s.metadata.name)}\n`;
-  out += "spec:\n";
-  out += "  version: 1\n";
-  out += "  # identity is not in the run record. A human fills it.\n";
-  out += "  identity: {}\n";
-  out += "  reach:\n";
-  out += "    endpoints:" + yamlList("      ", s.spec.reach.endpoints, (ep) => `host: ${q(ep.host)}\n        port: ${ep.port}`);
-  out += "    destinations: []\n";
-  out += "  touch:\n";
-  out += "    # File opens are not in the run record.\n";
-  out += "    paths: []\n";
-  out += "    executables:" + yamlList("      ", s.spec.touch.executables, (p) => q(p));
-  out += "---\n";
-  out += "# Observations. Not part of the policy. Not signed. Not enforced.\n";
-  out += "# Entries with status other than in-starter are not in spec above.\n";
-  out += "suggest:\n";
-  out += `  format_status: ${sg.format_status}\n`;
-  out += `  schema_status: ${sg.schema_status}\n`;
-  out += "  starter_from_observed_calls: true\n";
-  out += "  complete_allow_list: false\n";
-  out += "  signed: false\n";
-  out += "  enforced: false\n";
-  out += "  live_enforcement: NOT_PROVEN\n";
-  out += `  target_environment: ${sg.target_environment}\n`;
-  out += `  image: ${sg.image === "none" ? "none" : sg.image}\n`;
-  out += "  inputs:" + yamlList("    ", sg.inputs, (i) =>
-    `environment: ${i.environment}\n      source: ${q(i.source)}\n      run_image: ${i.run_image}\n      run_files: ${i.run_files}\n      files_skipped: ${i.files_skipped}`);
-  out += "  counts:\n";
-  for (const [k, v] of Object.entries(sg.counts)) out += `    ${k}: ${v}\n`;
-  out += "observations:" + yamlList("  ", result.observations, (o) => {
-    const key = o.key.class === "reach"
-      ? `{class: reach, host: ${q(o.key.host)}, port: ${o.key.port}}`
-      : (o.key.path != null ? `{class: executable, path: ${q(o.key.path)}}` : `{class: executable, name: ${q(o.key.name)}}`);
-    let row = `key: ${key}\n    environments: [${o.environments.join(", ")}]\n    image: ${o.image}\n    status: ${o.status}`;
-    if (o.methods) row += `\n    methods: [${o.methods.join(", ")}]`;
-    if (o.schemes) row += `\n    schemes: [${o.schemes.join(", ")}]`;
-    row += `\n    sources: [${o.sources.map(q).join(", ")}]`;
-    if (o.reason) row += `\n    reason: ${q(o.reason)}`;
-    return row;
-  });
-  return out;
-}
-
-function toJson(result) {
-  return JSON.stringify({
-    schema_status: "unstable-pre-1.0",
-    format_status: FORMAT_STATUS,
-    note: "Unsigned starter made from observed calls. Not a complete allow list. Not signed. Not enforced.",
-    agent_scope: result.agentScope,
-    suggest: result.suggest,
-    observations: result.observations,
-  }, null, 2) + "\n";
-}
 
 // Written for the owner only and never through a symbolic link.
 function writeOut(path, text) {
@@ -606,69 +650,68 @@ function writeOut(path, text) {
 // ── command ─────────────────────────────────────────────────────────────────
 
 function fail(io, code, message) {
-  io.stderr.write(`vantio policy suggest: ${code === "USAGE" || code === "UNREADABLE" ? "" : `${code}: `}${message}\n`);
+  io.stderr.write(`vantio policy suggest: ${code === "USAGE" ? "" : `${code}: `}${message}\n`);
   return 1;
 }
 
 // Returns the exit status. io carries stdout, stderr, the default runs folder
-// (runsDir, the same folder the other readers use) and its label.
+// (runsDir, the same folder the other readers use), its label, and home (the
+// VANTIO_HOME folder that holds the MCP observations file).
 function policySuggest(args, io) {
   const sign = signRequest(args);
   if (sign) {
     return fail(io, "SUGGEST_REFUSES_SIGN",
-      `${sign} asks for a signature. This command writes an unsigned starter only and wrote nothing.`);
+      `${sign} asks for a signature. This command writes an unsigned draft only and wrote nothing.`);
   }
+  let manifest;
   let opts;
   try {
     opts = parseSuggestArgs(args);
     if (opts.help) { io.stdout.write(POLICY_HELP); return 0; }
     validate(opts);
+    const loadedInputs = opts.inputs.map((input) => ({
+      input,
+      label: input.path == null ? io.runsDirLabel : input.path,
+      logs: loadInput(input, io.runsDir),
+    }));
+    const hmac = readHmacFile(io.home);
+    manifest = buildManifest(opts, loadedInputs, {
+      catalogPath: io.catalogPath == null ? CATALOG_PATH : io.catalogPath,
+      hmacPath: io.hmacPath == null ? HMAC_PATH : io.hmacPath,
+      hmacFile: hmac.state,
+      hmacRecords: hmac.records,
+    });
   } catch (err) {
     if (err instanceof UsageError) return fail(io, err.code, err.message);
     throw err;
   }
+  const problems = manifestProblems(manifest);
+  if (problems.length) return fail(io, "MANIFEST_REFUSED", `${problems.join("; ")}. No manifest was written.`);
 
-  const loadedInputs = [];
-  try {
-    for (const input of opts.inputs) {
-      const { logs, skipped } = loadInput(input, io.runsDir);
-      const label = input.path == null ? io.runsDirLabel : input.path;
-      loadedInputs.push({ input, label, logs, skipped });
-    }
-  } catch (err) {
-    if (err instanceof UsageError) return fail(io, err.code, err.message);
-    throw err;
-  }
-
-  let skippedCount = 0;
-  for (const { skipped } of loadedInputs) {
-    for (const s of skipped) {
-      skippedCount += 1;
-      io.stderr.write(`vantio policy suggest: skipped ${s.path}: ${detailOf(s.error)}\n`);
-    }
-  }
-
-  const result = buildSuggestion(opts, loadedInputs);
-  const text = opts.json ? toJson(result) : toYaml(result);
+  const text = JSON.stringify(manifest, null, 2) + "\n";
   if (opts.out) {
     try {
       writeOut(opts.out, text);
     } catch (err) {
       return fail(io, "USAGE", `could not write ${opts.out}: ${detailOf(err)}`);
     }
-    io.stderr.write(`Unsigned starter written to: ${opts.out} (not signed, not enforced)\n`);
+    io.stderr.write(`Unsigned observed policy manifest written to: ${opts.out} (not signed, not loadable as a policy)\n`);
   } else {
     io.stdout.write(text);
   }
-  return skippedCount > 0 ? 2 : 0;
+  return 0;
 }
 
 function policyCommand(args, io) {
+  const home = (io && io.home) || join(homedir(), ".vantio");
   const ctx = {
     stdout: (io && io.stdout) || process.stdout,
     stderr: (io && io.stderr) || process.stderr,
-    runsDir: (io && io.runsDir) || join(homedir(), ".vantio", "runs"),
+    runsDir: (io && io.runsDir) || join(home, "runs"),
     runsDirLabel: (io && io.runsDirLabel) || "~/.vantio/runs",
+    home,
+    catalogPath: io ? io.catalogPath : undefined,
+    hmacPath: io ? io.hmacPath : undefined,
   };
   const [sub, ...rest] = args;
   if (!sub || sub === "-h" || sub === "--help" || sub === "help") {
@@ -683,9 +726,17 @@ function policyCommand(args, io) {
 }
 
 module.exports = {
+  CATALOG_PATH,
   ENVIRONMENTS,
+  FORBIDDEN_MANIFEST_KEYS,
+  FORBIDDEN_PAYLOAD_KEYS,
+  HMAC_PATH,
+  MANIFEST_GAPS,
+  MANIFEST_SCHEMA,
   POLICY_HELP,
-  buildSuggestion,
+  buildManifest,
+  forbiddenPayloadKey,
+  manifestProblems,
   parseSuggestArgs,
   policyCommand,
   signRequest,
