@@ -70,6 +70,9 @@ Not released. Merging does not publish.
 - `vantio coverage` lists each process ID once per run.
 - Run record schema v3 minor 1 documents `origin`, `scope`, `truncated`, `calls_limit`, `calls_dropped`, `calls_deferred` and `journal_lines_dropped`.
 - Optics output has no prices. Phantom Engine wording is "in development (Roadmap)"; observation reports are not called proofs.
+- The Node and Python hooks write `final_flush: true` in the final record they finished writing at exit. A program ended by `SIGTERM` (or another signal that is not `SIGKILL`) after that write reads `complete`, with the signal shown; without `final_flush`, or after `SIGKILL`, completeness stays `unknown`.
+- Under `vantio run`, calls made only in a child process reach the run record (VAN-709): Node `spawn`, `exec`, `fork` and worker threads, and Python `subprocess`, `multiprocessing` and `os.fork` children write a part file that `vantio run` merges into the final record. A child that had not finished writing reads `partial` (`child_processes_unfinished`), never `complete`. The record also writes the `/proc` sample interval (`sampler_interval_ms`, default 20, `VANTIO_PROC_SAMPLE_INTERVAL_MS`). Above 20 ms with a native child process, or with a hook that did not confirm it loaded, it reads `partial` ("sampling interval <n>ms").
+- One run file that cannot be read or is not valid JSON (for example cut short by a crash) no longer stops `prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations` or `export`. Each skips it with one stderr line, counts it in `skipped_records` with `--json` (`prove --json` and `tail --json` for the most recent run too), reads the other runs, and exits 2 (exit 0 when nothing was skipped); a cut-short line in `mcp-observations.jsonl` is skipped the same way, and the MCP server counts the file in `skipped_records` too. A run named with `--run` (or in `diff`) that cannot be read is still exit 1 (VAN-404) A run record skipped for not matching its schema (VAN-593) now also prints its line with `--json` and sets exit 2.
 
 ### Path masking (VAN-592, source only)
 
@@ -83,7 +86,7 @@ Not released. Merging does not publish.
 - The operator file (`VANTIO_MCP_POLICY`) keeps only its `approved` pins, which feed rug-pull findings. Allow/deny rules in it (`default`, `tools`, `class_defaults`, `argument_rules`, `server_requests`) are ignored, with one stderr note. Rule-based control is Phantom Engine (Roadmap).
 - The unused `blocked_hosts` list and the byte-based cost estimate were removed. The run summary and `vantio prove` show the cost as unknown.
 - An MCP server with no entry in the operator file gets the same injection and naming scan as a listed one (VAN-599). It was recorded as `server_unlisted` and not scanned. Its records now carry `"server_unlisted": true`; findings only, no frame changes. Rug-pull findings still need `approved` pins.
-### `@vantio/cli` source after 0.3.27 (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
+### `@vantio/cli` 0.4.0 candidate (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
 
 Not on npm. For the next minor release. VAN-588, approved by Zach on 2026-12-09 (VAN-599 item 14): one breaking change, with no period that prints both key sets.
 
@@ -126,7 +129,7 @@ Output streams:
 | --- | --- | --- |
 | `vantio run --json <program>` | The program's stdout and the JSON shared stdout | stdout is the JSON only. The program's stdout goes to stderr |
 | `vantio export --jsonl=-` / `--syslog=-` | `Exported N event(s) …` printed on stdout after the events | That line goes to stderr |
-### `@vantio/cli` source after 0.3.27 (unreleased)
+### `@vantio/cli` 0.4.0 candidate (unreleased)
 
 Not on npm. VAN-588:
 

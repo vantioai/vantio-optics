@@ -104,7 +104,7 @@ Every format (HTML, Markdown, `--json`, and MCP `optics_prove`) states:
 
 - Origin: `demo`, `real`, or `unknown`. A file with no `origin` field reads as unknown, and is not counted as real traffic.
 - Scope: the runtimes and hooks attached, and whether `/proc` sampling was the only source.
-- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` with the reason (the run is still running, the program was ended by a signal, the origin is unknown, `/proc` sampling was the only source, or the file does not say).
+- Completeness: `complete`, `partial` (the writer truncated, dropped, or deferred calls, with counts), or `unknown` with the reason (the run is still running, the program was ended by a signal before the hook finished its final write or by `SIGKILL`, the origin is unknown, `/proc` sampling was the only source, or the file does not say).
 - Program exit: the exit code, or the signal that ended the program.
 - That the report is unsigned.
 

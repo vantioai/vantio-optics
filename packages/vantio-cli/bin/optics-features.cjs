@@ -8,8 +8,10 @@ const { homedir, hostname: osHostname, platform: osPlatform } = require("node:os
 const {
   appendFileSync,
   closeSync,
+  constants: fsConstants,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -20,6 +22,7 @@ const {
   statSync,
   writeFileSync,
 } = require("node:fs");
+const { constants: bufferConstants } = require("node:buffer");
 const { basename, dirname, join } = require("node:path");
 const { request: httpRequest } = require("node:http");
 const { request: httpsRequest } = require("node:https");
@@ -29,7 +32,7 @@ const { parseArgs } = require("node:util");
 
 const { SCHEMA_STATUS, countedCalls, hasNoHostField, normalizeHttpStatus, parseArgsErrorLine, withSchema } = require("./optics-cx.cjs");
 const { LLM_HOSTS, catalogInScope } = require("./llm-hosts.cjs");
-const { discoverUncovered } = require("./optics-proc.cjs");
+const { canonicalIp, discoverUncovered } = require("./optics-proc.cjs");
 const { deliverOtlpGrpc, grpcOrigin } = require("./optics-otlp-grpc.cjs");
 const { maskLiveEvent, maskMcpRecord, maskRunLog, maskStoredPath, maskText } = require("./optics-mask.cjs");
 const { RUN_RECORD_SCHEMA_VERSION, classifyRunRecord, isReadable, skippedLine } = require("./run-record.cjs");
@@ -125,7 +128,7 @@ Options:
   --include-demo           Also read runs written by vantio demo (left out by default)
   -h, --help               Show this help
 
-Exit status: 0 completed, including an empty result. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including an empty result. 1 bad arguments, or an allowlist or other named file that cannot be read or parsed. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio coverage
@@ -161,7 +164,7 @@ Options:
   --include-demo           Also read runs written by vantio demo (left out by default)
   -h, --help               Show this help
 
-Exit status: 0 completed, including no new destination. 1 bad arguments, or a file that exists but cannot be read or parsed.
+Exit status: 0 completed, including no new destination. 1 bad arguments, or an allowlist or other named file that cannot be read or parsed. 2 completed, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio destinations
@@ -219,7 +222,7 @@ before records carried an origin) is unknown. It is not read as real traffic,
 and export leaves it out unless --include-unknown is given. --follow applies
 the same rule to each live event and names what it left out on stderr.
 
-Exit status: 0 when every selected destination accepted the batch, including an empty batch that is not sent. 1 bad arguments, an unreadable file, or a destination that did not accept the batch.
+Exit status: 0 when every selected destination accepted the batch, including an empty batch that is not sent. 1 bad arguments, an unreadable named file, or a destination that did not accept the batch. 2 the batch was accepted, but one or more run files could not be read or parsed and were skipped, one stderr line each.
 
 Examples:
   vantio export --otlp=http://127.0.0.1:4318
@@ -413,10 +416,55 @@ function parseAllowlist(value) {
   return { allowlist };
 }
 
-function readJsonObject(path) {
+// Largest record file a reader accepts. It is the longest string Node can
+// hold, so no file that could be read before is refused now.
+const RECORD_FILE_MAX_BYTES = bufferConstants.MAX_STRING_LENGTH;
+
+function fileError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+// Read a record file without hanging or running out of memory on hostile input.
+// It opens only a regular file. With nofollow it refuses a symlink. O_NONBLOCK
+// keeps a FIFO from blocking the open; the type check then refuses it.
+// A path the operator named (explicit) may be any readable file, such as a
+// pipe, but it is still read only up to the size cap.
+function readRecordFile(path, options) {
+  const opts = options || {};
+  const maxBytes = opts.maxBytes || RECORD_FILE_MAX_BYTES;
+  if (opts.nofollow && lstatSync(path).isSymbolicLink()) {
+    throw fileError("ELOOP", "is a symbolic link");
+  }
+  const flags = fsConstants.O_RDONLY
+    | (opts.explicit ? 0 : (fsConstants.O_NONBLOCK || 0))
+    | (opts.nofollow ? (fsConstants.O_NOFOLLOW || 0) : 0);
+  const fd = openSync(path, flags);
+  try {
+    const info = fstatSync(fd);
+    if (!opts.explicit && !info.isFile()) throw fileError("EFTYPE", "is not a regular file");
+    if (info.isFile() && info.size > maxBytes) throw fileError("EFBIG", `is larger than ${maxBytes} bytes`);
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(1 << 20, maxBytes - total + 1));
+      const read = readSync(fd, chunk, 0, chunk.length, null);
+      if (read === 0) break;
+      total += read;
+      if (total > maxBytes) throw fileError("EFBIG", `is larger than ${maxBytes} bytes`);
+      chunks.push(read === chunk.length ? chunk : chunk.subarray(0, read));
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
+  } finally {
+    try { closeSync(fd); } catch { /* already closed */ }
+  }
+}
+
+function readJsonObject(path, options) {
   let text;
   try {
-    text = readFileSync(path, "utf8");
+    text = readRecordFile(path, options);
   } catch (err) {
     return { error: err, missing: err && err.code === "ENOENT" };
   }
@@ -440,7 +488,7 @@ function loadAllowlist(explicitPath) {
   const paths = allowlistCandidates(explicitPath);
   let sawMissing = true;
   for (const path of paths) {
-    const loaded = readJsonObject(path);
+    const loaded = readJsonObject(path, { explicit: Boolean(explicitPath) });
     if (loaded.missing) continue;
     sawMissing = false;
     if (loaded.error) return { error: `could not read allowlist ${path}: ${detailOf(loaded.error)}` };
@@ -506,11 +554,18 @@ function listRunLogs(roots) {
       const path = join(dir, name);
       if (seen.has(path)) continue;
       seen.add(path);
-      const loaded = readJsonObject(path);
-      if (loaded.error) return { error: `could not read ${path}: ${detailOf(loaded.error)}` };
+      const loaded = readJsonObject(path, { nofollow: true });
+      if (loaded.error) {
+        // VAN-404: one unreadable or cut-short record is skipped with one
+        // line; the other records are still read.
+        skipped.push({ path, kind: skipUnreadable(`could not read the file (${detailOf(loaded.error)})`) });
+        continue;
+      }
       const log = loaded.json;
       const kind = classifyRunRecord(log);
       if (kind.kind !== "other" && !isReadable(kind)) {
+        // Any skipped record sets exit 2 (VAN-404, Zach Dec 3).
+        if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
         skipped.push({ path, kind });
         continue;
       }
@@ -528,8 +583,19 @@ function normalizeMcpRecord(record) {
   return { ...record, decision: { ...record.decision, action: "WOULD_FLAG" } };
 }
 
+// VAN-404 (owner decision, option 3): a record that could not be read is
+// skipped with one stderr line, the other records are still read, and the
+// command exits 2.
+const EXIT_SKIPPED = 2;
+
+function skipUnreadable(reason) {
+  if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
+  return { kind: "unreadable", reason };
+}
+
 function listMcpRecords(roots) {
   const records = [];
+  const skipped = [];
   const seen = new Set();
   for (const root of roots) {
     const path = join(root, "mcp-observations.jsonl");
@@ -537,7 +603,7 @@ function listMcpRecords(roots) {
     seen.add(path);
     let text;
     try {
-      text = readFileSync(path, "utf8");
+      text = readRecordFile(path, { nofollow: true });
     } catch (err) {
       if (err && err.code === "ENOENT") continue;
       return { error: `could not read ${path}: ${detailOf(err)}` };
@@ -549,12 +615,14 @@ function listMcpRecords(roots) {
       try {
         json = JSON.parse(lines[i]);
       } catch (err) {
-        return { error: `could not read ${path}:${i + 1}: ${detailOf(err)}` };
+        // A line cut short (VAN-404) is skipped; the other lines are read.
+        skipped.push({ path: `${path}:${i + 1}`, kind: skipUnreadable(`could not read the line (${detailOf(err)})`) });
+        continue;
       }
       if (json && json.schema === "vantio.mcp_observation.v1") records.push(maskMcpRecord(normalizeMcpRecord(json)));
     }
   }
-  return { records };
+  return { records, skipped };
 }
 
 function observationFromCall(log, call, seq, localHost) {
@@ -1202,6 +1270,38 @@ function runRecordIntervalMs(rawValue) {
   return Math.min(RUN_RECORD_INTERVAL_MAX_MS, Math.max(RUN_RECORD_INTERVAL_MIN_MS, value));
 }
 
+// The /proc sample interval `vantio run` uses. Default 20 ms. A whole number
+// of ms from VANTIO_PROC_SAMPLE_INTERVAL_MS (10 to 5000) overrides it.
+const PROC_SAMPLE_INTERVAL_DEFAULT_MS = 20;
+
+function procSampleIntervalMs(rawValue) {
+  const raw = rawValue === undefined ? process.env.VANTIO_PROC_SAMPLE_INTERVAL_MS : rawValue;
+  const text = raw == null ? "" : String(raw).trim();
+  if (!/^[0-9]+$/.test(text)) return PROC_SAMPLE_INTERVAL_DEFAULT_MS;
+  return Math.min(5000, Math.max(10, Number(text)));
+}
+
+// A slower /proc sample can miss a short socket. It matters where /proc is
+// the only source: a native child process (not Node or Python), or a program
+// whose runtime hook did not confirm it loaded (for example Python without the
+// SDK). Then the record says why it is partial (VAN-584, VAN-709). Returns
+// null when the sample interval is the default or nothing relies on /proc.
+function samplingGap(log, input) {
+  const interval = input.samplerIntervalMs;
+  if (!Number.isInteger(interval) || interval <= PROC_SAMPLE_INTERVAL_DEFAULT_MS) return null;
+  const runtimes = log.scope && Array.isArray(log.scope.runtimes) ? log.scope.runtimes : [];
+  if (!input.runtime || !runtimes.includes(input.runtime)) return "hook_not_confirmed";
+  const nativeChild = (input.processes || []).some((proc) => proc && proc.pid !== input.pid && !programRuntime(proc.program));
+  return nativeChild ? "native_child" : null;
+}
+
+function programRuntime(name) {
+  const base = basename(String(name || "")).toLowerCase();
+  if (base === "node" || base === "nodejs") return "node";
+  if (base === "python" || base === "python3" || /^python3\.\d+$/.test(base)) return "python";
+  return null;
+}
+
 // VANTIO_RUN_RECORD_MAX_CALLS: the most calls one run record lists (VAN-590).
 // Default 100000. ASCII digits, at least 1. Anything else gives the default.
 // Past the limit the record keeps counting calls, bytes and hosts in its
@@ -1311,8 +1411,9 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     path: observation.path,
     bytes: observation.bytes,
     http_status: observation.http_status,
-    optics_status: "SUCCESS",
-    // VAN-394: set only on a call with no known host, as in coverage --json.
+    // VAN-394: a call with no known host is not given the observed word.
+    optics_status: observation.no_host ? "NOT_OBSERVED" : "SUCCESS",
+    // Set only on a call with no known host, as in coverage --json.
     no_host: observation.no_host ? true : undefined,
     authority,
     trace_id: observation.trace_id,
@@ -1870,7 +1971,7 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFi
     allObservations: all.observations,
     undatedExcluded: collected.undatedExcluded,
     runRecords,
-    skippedRecords: logs.skipped,
+    skippedRecords: logs.skipped.concat(mcp.skipped || []),
     cutoff: window.cutoff,
     localHost,
     platform: osPlatform(),
@@ -1883,11 +1984,12 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFi
   };
 }
 
-// One stderr line per skipped run record. With --json the count is in the
-// output as skipped_records instead (VAN-593).
-function reportSkipped(cmd, bundle, asJson) {
-  if (asJson) return;
-  for (const item of bundle.skippedRecords || []) process.stderr.write(skippedLine(cmd, item.path, item.kind));
+// One stderr line per skipped run record (VAN-593), also with --json
+// (VAN-404): stdout still carries only the JSON.
+function reportSkipped(cmd, bundle) {
+  for (const item of bundle.skippedRecords || []) {
+    process.stderr.write(skippedLine(cmd, item.path, item.kind));
+  }
 }
 
 // Plain-text output names the left-out demo runs on stderr, so stdout (for
@@ -2181,6 +2283,84 @@ function runLogFile(traceId) {
   return join(primaryHome(), "runs", `${safe}.json`);
 }
 
+// VAN-709: a child process or worker thread of a `vantio run` that loaded a
+// hook (Node or Python) does not own the run record. It writes its calls to a
+// part file next to the record, runs/<trace>.json.child-<pid>[-t<thread>].
+// The name does not end in .json, so no reader lists it. `vantio run` merges
+// the parts into the final record. A part that still says "running", or that
+// cannot be read, means calls may be missing: the record counts it in
+// child_processes_unfinished and reads partial.
+const CHILD_PART_MARK = ".json.child-";
+
+function childPartFile(traceId, pid, threadId) {
+  const base = runLogFile(traceId);
+  return `${base.slice(0, -".json".length)}${CHILD_PART_MARK}${pid}${threadId ? `-t${threadId}` : ""}`;
+}
+
+function mergeChildParts(traceId) {
+  const record = runLogFile(traceId);
+  const dir = dirname(record);
+  const prefix = `${basename(record).slice(0, -".json".length)}${CHILD_PART_MARK}`;
+  const out = { calls: [], unfinished: 0, merged: 0 };
+  let names = [];
+  try { names = readdirSync(dir).filter((name) => name.startsWith(prefix)); } catch { return out; }
+  for (const name of names.sort()) {
+    const path = join(dir, name);
+    const loaded = readJsonObject(path, { nofollow: true });
+    const part = loaded.json;
+    if (loaded.error || !part || part.vantio_child_record !== "1" || part.trace_id !== traceId || !Array.isArray(part.calls)) {
+      out.unfinished += 1;
+      continue;
+    }
+    const pid = Number.isInteger(part.pid) ? part.pid : null;
+    for (const call of part.calls) {
+      if (!call || typeof call !== "object") continue;
+      out.calls.push(Object.assign({}, call, {
+        pid: Number.isInteger(call.pid) ? call.pid : pid,
+        ppid: Number.isInteger(call.ppid) ? call.ppid : (Number.isInteger(part.ppid) ? part.ppid : null),
+        program: cleanToken(call.program, 256) || cleanToken(part.program, 256),
+      }));
+    }
+    if (part.state === "finished" && !(Number.isInteger(part.calls_dropped) && part.calls_dropped > 0)) out.merged += 1;
+    else out.unfinished += 1;
+    try { rmSync(path, { force: true }); } catch { /* left for the next run to ignore */ }
+  }
+  return out;
+}
+
+// Totals the runtime wrote, kept true after child calls were added (VAN-709).
+function addChildCallsToSummary(summary, added) {
+  const counted = countedCalls(added);
+  if (counted.length === 0) return;
+  if (summary.total_bytes !== undefined) {
+    const sizes = counted.map((call) => call.bytes);
+    summary.total_bytes = Number.isInteger(summary.total_bytes) && sizes.every((n) => Number.isInteger(n))
+      ? summary.total_bytes + sizes.reduce((a, n) => a + n, 0)
+      : null;
+  }
+  const failed = (call) => Boolean(call.error) || call.ok === false;
+  if (Number.isInteger(summary.errors)) summary.errors += counted.filter(failed).length;
+  if (Array.isArray(summary.providers)) {
+    summary.providers = [...new Set([...summary.providers, ...counted.map((call) => call.provider).filter(Boolean)])];
+  }
+  if (summary.by_host && typeof summary.by_host === "object") {
+    for (const call of counted) {
+      const row = summary.by_host[call.hostname] || (summary.by_host[call.hostname] = { calls: 0, bytes: 0, errors: 0 });
+      row.calls += 1;
+      row.bytes += Number.isInteger(call.bytes) ? call.bytes : 0;
+      row.errors += failed(call) ? 1 : 0;
+    }
+  }
+  if (summary.by_provider && typeof summary.by_provider === "object") {
+    for (const call of counted) {
+      const key = call.provider || "unknown";
+      const row = summary.by_provider[key] || (summary.by_provider[key] = { calls: 0, bytes: 0 });
+      row.calls += 1;
+      row.bytes += Number.isInteger(call.bytes) ? call.bytes : 0;
+    }
+  }
+}
+
 function wrappedScope(prior, procSampling) {
   const list = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === "string" && v) : []);
   const before = prior && typeof prior === "object" ? prior : {};
@@ -2197,13 +2377,26 @@ function recordWrappedRun(input) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   let existing = null;
   if (existsSync(path)) {
-    const loaded = readJsonObject(path);
+    const loaded = readJsonObject(path, { nofollow: true });
     if (loaded.error) throw new Error(`could not read ${path}: ${detailOf(loaded.error)}`);
     if (loaded.json && loaded.json.vantio_run_log === "1") existing = loaded.json;
   }
   const calls = existing && Array.isArray(existing.calls) ? existing.calls.map((call) => ({ ...call })) : [];
   const listedBefore = calls.length;
+  // VAN-709: calls from child processes and worker threads, at the final write.
+  const children = input.running ? null : mergeChildParts(traceId);
+  if (children) for (const call of children.calls) calls.push(call);
   const seenDest = new Set(calls.map((call) => normalizeHost(call.hostname)).filter(Boolean));
+  // Sockets that a call above already records by name. The interceptor and
+  // the Python SDK list them as remote_addresses (VAN-407).
+  const recordedSockets = new Set();
+  for (const call of calls) {
+    if (!call || !Array.isArray(call.remote_addresses)) continue;
+    for (const remote of call.remote_addresses) {
+      if (!remote || typeof remote.address !== "string" || !Number.isInteger(remote.port)) continue;
+      recordedSockets.add(`${canonicalIp(remote.address)}|${remote.port}`);
+    }
+  }
   const byPid = new Map();
   for (const proc of input.processes || []) {
     if (proc && Number.isInteger(proc.pid)) byPid.set(proc.pid, proc);
@@ -2215,6 +2408,7 @@ function recordWrappedRun(input) {
   for (const conn of ordered) {
     const destination = normalizeHost(conn.destination) || cleanToken(conn.destination, 253);
     if (!destination || seenDest.has(destination)) continue;
+    if (typeof conn.ip === "string" && recordedSockets.has(`${canonicalIp(conn.ip)}|${conn.port}`)) continue;
     seenDest.add(destination);
     calls.push({
       hostname: destination,
@@ -2308,6 +2502,14 @@ function recordWrappedRun(input) {
   // Fields schema v3 requires, for a record that no runtime wrote (a program
   // Optics only saw from /proc). A runtime's own values are kept.
   if (log.cli_version === undefined) log.cli_version = CLI_VERSION;
+  if (children) {
+    if (children.calls.length) addChildCallsToSummary(log.summary, children.calls);
+    log.child_processes_unfinished = children.unfinished;
+  }
+  if (!input.running && Number.isInteger(input.samplerIntervalMs)) {
+    log.sampler_interval_ms = input.samplerIntervalMs;
+    log.sampling_gap = samplingGap(log, input);
+  }
   if (log.summary.total_bytes === undefined) {
     // What readers already derive from the calls: a sum, or null when a size is unknown.
     const sizes = countedCalls(calls).map((call) => call.bytes);
@@ -3547,6 +3749,7 @@ module.exports = {
   publicExportEvent,
   procGapsForCoverage,
   readLiveChunk,
+  readRecordFile,
   recordWrappedRun,
   RUN_RECORD_INTERVAL_DEFAULT_MS,
   RUN_RECORD_MAX_CALLS_DEFAULT,
@@ -3557,6 +3760,10 @@ module.exports = {
   runStateOf,
   stepFollowExport,
   writeRunFileAtomic,
+  childPartFile,
+  mergeChildParts,
+  procSampleIntervalMs,
+  samplingGap,
   validateWebhookToken,
   watchLiveJournal,
   ZERO_CALL_HINT,
