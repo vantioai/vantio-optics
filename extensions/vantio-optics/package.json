@@ -1,7 +1,7 @@
 {
   "name": "vantio-optics",
   "displayName": "Vantio Optics",
-  "description": "Observe-only Sight Loop for VS Code — export Optics proof, discover local LLM hosts, and surface the residual upgrade path. Blind by design; no enforce.",
+  "description": "Observe-only Vantio Optics for VS Code — export an observation report, list local LLM hosts, and show what Optics does not cover. Metadata only.",
   "version": "0.1.0",
   "publisher": "vantioai",
   "icon": "media/icon.png",
@@ -18,7 +18,6 @@
     "optics",
     "llm",
     "observe",
-    "sight-loop",
     "prove",
     "shadow-ai",
     "discover"
@@ -33,7 +32,7 @@
     "commands": [
       {
         "command": "vantio.prove",
-        "title": "Vantio: Export Optics proof",
+        "title": "Vantio: Export Optics observation report",
         "category": "Vantio Optics"
       },
       {

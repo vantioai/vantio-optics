@@ -327,6 +327,7 @@ describe("OTLP export against a local collector", { timeout: 120000 }, () => {
     try {
       writeFileSync(join(runs, "attrs.json"), JSON.stringify({
         vantio_run_log: "1",
+        origin: "real",
         trace_id: "van594attrs",
         otel: { trace_id: runTrace, span_id: runSpan, parent_span_id: null },
         program: "agent.js",
@@ -421,6 +422,8 @@ describe("OTLP export against a local collector", { timeout: 120000 }, () => {
     try {
       writeFileSync(join(runs, "old.json"), JSON.stringify({
         vantio_run_log: "1",
+        // Export keeps only real-origin records (VAN-600). This record has no otel ids.
+        origin: "real",
         trace_id: "0xlegacy594",
         program: "agent.js",
         started_at: "2026-12-08T10:00:00.000Z",

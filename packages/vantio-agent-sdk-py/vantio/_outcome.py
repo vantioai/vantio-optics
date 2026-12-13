@@ -431,6 +431,10 @@ def apply_customer_outcome(rec: dict[str, Any]) -> None:
     rec["nextAction"] = action
 
 
+# VAN-600: the same sentence as ZERO_CALLS_TEXT in the CLI's optics-origin.cjs.
+ZERO_CALLS_TEXT = "No supported calls were recorded."
+
+
 def empty_observation() -> dict[str, str]:
     """View for a shield() trace that recorded no supported call. Not a run log by itself."""
     return {
@@ -438,12 +442,12 @@ def empty_observation() -> dict[str, str]:
         "opticsStatus": "NOT_OBSERVED",
         "applicationStatus": "NOT_OBSERVED",
         "opticsLabel": "Not observed",
-        "applicationOutcomeLabel": "No supported AI call observed",
-        "applicationLabel": "No supported AI call observed",
+        "applicationOutcomeLabel": ZERO_CALLS_TEXT,
+        "applicationLabel": ZERO_CALLS_TEXT,
         "providerResponseLabel": "Upstream response",
         "providerResponse": "",
         "nextActionCategory": "inspection",
-        "nextAction": "No supported AI call was observed. Confirm the agent calls a supported host under shield().",
+        "nextAction": ZERO_CALLS_TEXT + " A path with no record was not observed. Confirm the agent calls a supported host under shield().",
     }
 
 

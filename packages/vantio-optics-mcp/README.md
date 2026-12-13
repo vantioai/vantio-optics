@@ -2,7 +2,7 @@
 
 **Vantio Optics** MCP server — read-only **Observe** for AI and editors.
 
-This MCP lists local run logs, inspects traffic metadata, exports proofs, and discovers destinations. It **cannot** enforce policy. When you need to block, redact, or cap spend on the wrapped path, upgrade to **Vantio Phantom Engine**. When you need protection on Linux systems you enroll, Phantom Engine covers both Enforce and Control.
+This MCP lists local run logs, inspects traffic metadata, exports an observation report of a local run, and lists the hosts in local run records. It observes only: it does not block, redact, cap spend, or change policy. Phantom Engine is in development (Roadmap).
 
 > Blind by design: no prompts or completions. Fence: observe only.
 
@@ -57,7 +57,7 @@ Local checkout:
 |------|---------|
 | `optics_list_runs` | List `~/.vantio/runs` |
 | `optics_get_run` | Load one run (metadata only) |
-| `optics_prove` | Markdown Sight Loop proof |
+| `optics_prove` | Markdown observation report of a local run |
 | `optics_discover_local` | Aggregate hosts from local logs |
 | `optics_explain` | Optics privacy + fence |
 | `optics_upgrade_path` | Ladder → Phantom Engine → Enterprise |
@@ -65,10 +65,8 @@ Local checkout:
 ## Upgrade path
 
 1. **Optics** (free, this MCP) — observe only
-2. **Phantom Engine** (Contact Vantio) — Observe, Enforce, and Control in one purchase
-3. **Enterprise** (Contact Vantio) — governance add-on
-
-https://vantio.ai/pricing
+2. **Phantom Engine** — in development (Roadmap)
+3. **Enterprise** — contact Vantio
 
 ## License
 

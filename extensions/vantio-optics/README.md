@@ -8,7 +8,7 @@ Observe-only **Vantio Optics** commands for VS Code. Thin wrappers over the Vant
 
 | Command | What it does |
 |---------|----------------|
-| **Vantio: Export Optics proof** | Runs `vantio prove --format=md` |
+| **Vantio: Export Optics observation report** | Runs `vantio prove --format=md` |
 | **Vantio: Discover local LLM hosts** | Runs `vantio discover --local` |
 | **Vantio: Show upgrade path** | Residual ladder beyond observe (honest cue, not enforce) |
 
