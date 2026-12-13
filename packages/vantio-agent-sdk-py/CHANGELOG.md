@@ -42,7 +42,7 @@ This record does not change SDK behavior. Enforcement removal and the http.clien
 
 ## 3.0.15
 
-Documentation correction for anonymous telemetry. The payload schema and send behavior are unchanged.
+Documentation correction for anonymous telemetry. The payload schema, including the `hosts` field, and send behavior are unchanged.
 
 - Telemetry stays off unless `VANTIO_TELEMETRY=1`. `VANTIO_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1` still override that opt-in.
 - The automatic once-per-process run ping is sent when `shield()` starts, before HTTP observations are recorded, so `callCount` on that ping is 0 and `hosts` is empty.

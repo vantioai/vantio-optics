@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Fail when the package code here drifts from vantio-open-core main.
+"""Fail when the package code here drifts from a vantio-open-core checkout.
+
+Pass the open-core checkout of the matching branch: main for main, and the
+open-core branch of a release candidate for that candidate.
 
 During the freeze in docs/publishing.md, vantio-open-core still publishes
-@vantio/cli 0.3.26 and vantio-agent-sdk 3.1.2 from sealed bytes. The package
+@vantio/cli 0.3.27 and vantio-agent-sdk 3.1.2 from sealed bytes. The package
 code in this repository must stay byte-identical to open-core so the public
 home shows the code that ships. The owner execute bit must match too: npm and
 git take a file's mode from the checkout, so a bin that is 0755 on one side and
@@ -13,7 +16,8 @@ Allowed differences:
 - tests under test/ or tests/, in bytes and in mode
 - repository, bugs, and homepage links in package.json and server.json, and
   the [project.urls] table in pyproject.toml
-- files listed in OPEN_CORE_ONLY, which stay in open-core only
+- files listed in OPEN_CORE_ONLY, each with its reason, which stay in
+  open-core only
 
 Usage: check_open_core_drift.py <path-to-open-core-checkout>
 """
@@ -38,8 +42,13 @@ FREE_TEXT = {"README.md", "CHANGELOG.md"}
 TEST_DIRS = {"test", "tests"}
 LINK_KEYS = {"repository", "bugs", "homepage"}
 OPEN_CORE_ONLY = {
-    "packages/vantio-cli/LEAVE_ENGINEERING_GAP.md",
-    "packages/vantio-optics-mcp/package-lock.json",
+    # Internal engineering notes for the frozen 0.3.26 line. Not public text.
+    "packages/vantio-cli/LEAVE_ENGINEERING_GAP.md":
+        "internal engineering notes; the public repository does not ship them",
+    # This repository is a pnpm workspace and CONTRIBUTING.md forbids
+    # package-lock.json here; open-core installs the MCP package with npm.
+    "packages/vantio-optics-mcp/package-lock.json":
+        "npm lockfile for open-core's install; this repository uses pnpm-lock.yaml",
 }
 
 

@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 /**
- * Claims check on what ships (VAN-582, VAN-601, VAN-611).
+ * Claims check on what ships (VAN-582, VAN-601, VAN-611, VAN-641, VAN-583).
  *
  * Reads the packed artifacts and fails on wording Optics must not ship:
  * prices, a present-tense claim that Optics or Phantom Engine enforces,
- * blocks or protects, "proof" for an observation report, "every AI", and
- * the retired loop name.
+ * blocks or protects, "proof" for an observation report, "every AI", the
+ * retired loop name, a claim that Optics stops a call, the rejected names
+ * from VAN-641, and (in prose) --mcp-enforce, MCP block modes, telemetry
+ * sentences that leave out the `hosts` field (VAN-641), and SDK copy that
+ * says a policy is served or fetched from a control plane, or that text is
+ * redacted or scrubbed (VAN-583): the shipped SDKs do neither.
  *
  *   node scripts/check_packed_claims.mjs <file.tgz|file.whl|file.tar.gz|dir> ...
  *   node scripts/check_packed_claims.mjs            # packs this tree first
@@ -34,7 +38,57 @@ export const PATTERNS = [
   ["proof", /\bproofs?\b|auditor-ready|Governance \+ proof/i],
   ["every-ai", /\bevery AI\b/i],
   ["retired-loop", /sight[\s_-]*loop/i],
+  // VAN-641: Optics does not stop the call. No copy says it stops, blocks,
+  // withholds or prevents one, and the old key line ("this call is not
+  // blocked") is gone: it stated more than the check it performs.
+  // "Do not claim Optics blocks" is guidance against the claim and passes.
+  ["stops-call", /(?<!(?:claim|say|write|imply)(?: that)? )\bOptics (?:stops|blocks|withholds|halts|denies|prevents|rejects)\b|\bthis call is not blocked\b/i],
+  // VAN-641 (Blocking Finding #1): rejected names and claims.
+  ["shadow-ai", /\bshadow[\s_-]*AI\b/i],
+  ["kernel-simulator", /dry[\s-]*run kernel|kernel simulator/i],
+  ["attest-everything", /\battest\w*(?:\s+(?:of|to))?\s+every(?:thing|\s+call)\b/i],
 ];
+
+/**
+ * VAN-641: rules for prose only (README, docs, METADATA). Code keeps the
+ * `--mcp-enforce` refusal and its tests, so these do not run on code files.
+ * - No copy, help page or README offers --mcp-enforce or an MCP block mode.
+ * - A sentence that says what the telemetry ping sends names the `hosts` field.
+ */
+export const PROSE_PATTERNS = [
+  ["mcp-enforce", /--mcp-enforce|VANTIO_MCP_(?:INJECTION|RUG_PULL)=block|VANTIO_MCP_MODE=enforce|\bMCP block mode/i],
+];
+
+const PROSE_EXT = /\.(?:md|txt)$|(?:^|\/)(?:METADATA|PKG-INFO|README)$/;
+
+/**
+ * A line about telemetry or the usage ping that says what it carries (its
+ * payload, fields, what it contains or what is never sent) and does not name
+ * `hosts`. Lines that only say when the ping is sent are not matched.
+ */
+export function telemetryLineMissingHosts(line) {
+  if (/\bhosts\b/.test(line)) return false;
+  return line.split(/(?<=[.!?])\s+/).some((sentence) =>
+    /(?<!open)telemetry(?!-id)|usage ping|\bthe ping\b|wire payload/i.test(sentence) &&
+    /\b(?:payload|(?:ping's|telemetry|its|the) fields|contains|carries|never sent|not sent|transmits?)\b/i.test(sentence));
+}
+
+/**
+ * VAN-583: prose only (README, .md, .txt, METADATA, PKG-INFO). The SDK code
+ * keeps fetchPolicy/redactPII as warning placeholders, so code is not read.
+ */
+export const README_PATTERNS = [
+  [
+    "policy-served",
+    /(?:enforcement|governance) policy (?:is )?(?:served|managed|provided|fetched)|served by (?:the )?Phantom Engine|\bfetch and enforce\b|cloud-managed policy|tenant's governance policy|\b(?:GETs?|Fetch(?:es)?|Loads?)\b[^.\n]*\/api\/v1\/config/i,
+  ],
+  [
+    "redaction-claim",
+    /\[VANTIO_REDACTED:|\bPII scrub|\bscrub(?:s|bing|bed)? PII|PII scrubbed|\bstrip(?:s|ping)? PII|blocked by policy|never blocked\/redacted/i,
+  ],
+];
+
+const README_FILE = /\.(?:md|txt)$|(?:^|\/)(?:METADATA|PKG-INFO|README)$/;
 
 /** Text kept on purpose, cut from the line before the patterns run. */
 export const ALLOW = [
@@ -71,11 +125,19 @@ function extract(input, tmp) {
   return dest;
 }
 
+/** The VAN-641 rule names. The public-docs check runs only these. */
+export const VAN641_RULES = Object.freeze([
+  "stops-call", "shadow-ai", "kernel-simulator", "attest-everything", "mcp-enforce", "telemetry-hosts",
+]);
+
 /**
- * @param {string[]} inputs  artifacts or directories
+ * @param {string[]} inputs  artifacts, directories, or single text files
+ * @param {{ only?: readonly string[] }} [options]  run only these rule names
  * @returns {{ read: number, files: number, hits: string[], problems: string[] }}
  */
-export function checkPackedClaims(inputs) {
+export function checkPackedClaims(inputs, options = {}) {
+  const only = options.only ? new Set(options.only) : null;
+  const use = (name) => !only || only.has(name);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "packed-claims-"));
   const hits = [];
   const problems = [];
@@ -84,15 +146,23 @@ export function checkPackedClaims(inputs) {
   try {
     for (const input of inputs) {
       let root;
+      let list;
       try {
-        root = fs.statSync(input).isDirectory() ? input : extract(input, tmp);
+        if (fs.statSync(input).isDirectory()) {
+          root = input;
+        } else if (TEXT_EXT.test(path.basename(input))) {
+          root = path.dirname(input);
+          list = [input];
+        } else {
+          root = extract(input, tmp);
+        }
       } catch (err) {
         problems.push(`${input}: ${err && err.message ? err.message.split("\n")[0] : "unreadable"}`);
         continue;
       }
       read += 1;
       const label = path.basename(input);
-      for (const file of walk(root)) {
+      for (const file of list || walk(root)) {
         const rel = path.relative(root, file);
         if (!TEXT_EXT.test(rel)) continue;
         const buf = fs.readFileSync(file);
@@ -102,7 +172,20 @@ export function checkPackedClaims(inputs) {
           let line = original;
           for (const item of ALLOW) line = line.split(item).join("");
           for (const [name, pattern] of PATTERNS) {
-            if (pattern.test(line)) hits.push(`${label}:${rel}:${index + 1}: ${name}`);
+            if (use(name) && pattern.test(line)) hits.push(`${label}:${rel}:${index + 1}: ${name}`);
+          }
+          if (PROSE_EXT.test(rel)) {
+            for (const [name, pattern] of PROSE_PATTERNS) {
+              if (use(name) && pattern.test(line)) hits.push(`${label}:${rel}:${index + 1}: ${name}`);
+            }
+            if (use("telemetry-hosts") && telemetryLineMissingHosts(line)) {
+              hits.push(`${label}:${rel}:${index + 1}: telemetry-hosts`);
+            }
+          }
+          if (README_FILE.test(rel)) {
+            for (const [name, pattern] of README_PATTERNS) {
+              if (pattern.test(line)) hits.push(`${label}:${rel}:${index + 1}: ${name}`);
+            }
           }
         });
       }

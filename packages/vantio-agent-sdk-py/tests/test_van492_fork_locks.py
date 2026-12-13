@@ -142,9 +142,11 @@ class ForkLockTests(unittest.TestCase):
                 self.assertNotIn("run_state", final)
                 self.assertEqual(len(final["calls"]), 1)
 
-    def test_forked_child_starts_with_fresh_locks_and_no_running_record(self) -> None:
+    def test_forked_child_starts_with_fresh_locks_and_none_of_the_parents_calls(self) -> None:
         obs.install("fk-state")
         obs.start_running_record()
+        self._post("/before-fork")
+        _wait(lambda: obs._calls, "the parent's call")
         before = (obs._lock, obs._run_write_lock, obs._run_state_lock)
         read, write = os.pipe()
         with warnings.catch_warnings():
@@ -157,7 +159,9 @@ class ForkLockTests(unittest.TestCase):
                 state = {
                     "fresh": [a is not b for a, b in zip(after, before)],
                     "unlocked": [not lock.locked() for lock in after],
-                    "closed": obs._run_closed,
+                    # The parent reports its own calls; the child only the
+                    # calls it makes after the fork (VAN-387, VAN-458).
+                    "calls": len(obs._calls),
                     "thread": obs._run_thread is None,
                     "flush": obs._run_flush is None,
                 }
@@ -178,13 +182,14 @@ class ForkLockTests(unittest.TestCase):
         state = json.loads(raw.decode("utf-8"))
         self.assertEqual(state["fresh"], [True, True, True])
         self.assertEqual(state["unlocked"], [True, True, True])
-        self.assertTrue(state["closed"], "a forked child of the wrap keeps no running record")
+        self.assertEqual(state["calls"], 0, "a forked child of the wrap starts with none of the parent's calls")
         self.assertTrue(state["thread"])
         self.assertTrue(state["flush"])
         # Negative: the parent keeps its own lock objects and its running record.
         self.assertEqual((obs._lock, obs._run_write_lock, obs._run_state_lock), before)
         self.assertFalse(obs._run_closed)
         self.assertIsNotNone(obs._run_thread)
+        self.assertEqual(len(obs._calls), 1)
         obs.uninstall()
 
     def test_negative_forked_child_of_a_shield_block_does_not_hang_either(self) -> None:
