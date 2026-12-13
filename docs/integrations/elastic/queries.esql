@@ -1,0 +1,23 @@
+// Roadmap: reference content, not a released Optics feature.
+// Not run against a real Elasticsearch or Kibana by Vantio.
+// ES|QL for Optics OTLP logs that the gateway Collector sends with the
+// elasticsearch exporter in its OTel mapping mode (the default in recent
+// contrib releases): log attributes under attributes.*, resource attributes
+// under resource.attributes.*. Check the mode and index names on your version.
+// Every event is vantio.verified=false. Treat it as an unverified observation.
+// Paste one query at a time into Discover (ES|QL) and save it as a search.
+
+// Calls per host
+FROM logs-*.otel-* | WHERE resource.attributes.service.name == "vantio.optics" AND body.text == "Observed" | STATS calls = COUNT(*) BY resource.attributes.host.name | SORT calls DESC
+
+// Destinations per host and program
+FROM logs-*.otel-* | WHERE resource.attributes.service.name == "vantio.optics" AND body.text == "Observed" AND attributes.server.address IS NOT NULL | STATS calls = COUNT(*), first_seen = MIN(@timestamp), last_seen = MAX(@timestamp) BY resource.attributes.host.name, attributes.vantio.program, attributes.server.address | SORT calls DESC
+
+// New destinations (a flag is an observation, not an action)
+FROM logs-*.otel-* | WHERE resource.attributes.service.name == "vantio.optics" AND body.text == "New destination" | STATS first_seen = MIN(@timestamp) BY resource.attributes.host.name, attributes.vantio.program, attributes.server.address
+
+// Share of calls marked verified=false (expect 100% today)
+FROM logs-*.otel-* | WHERE resource.attributes.service.name == "vantio.optics" AND body.text == "Observed" | EVAL unverified = CASE(attributes.vantio.verified == false, 1, 0) | STATS calls = COUNT(*), unverified_calls = SUM(unverified) | EVAL unverified_share = ROUND(100.0 * unverified_calls / calls, 1)
+
+// Completeness breakdown: capture path, verification reason, known host
+FROM logs-*.otel-* | WHERE resource.attributes.service.name == "vantio.optics" AND body.text == "Observed" | EVAL host_known = CASE(attributes.vantio.no_host == true, "no", "yes") | STATS calls = COUNT(*) BY attributes.vantio.mediation, attributes.vantio.verification, host_known
