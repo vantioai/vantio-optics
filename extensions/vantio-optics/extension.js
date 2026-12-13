@@ -19,14 +19,24 @@ async function runVantio(args) {
   }
 }
 
+// One output channel per title, reused across runs and disposed with the extension.
+const channels = new Map();
+let subscriptions = null;
+
 function show(docTitle, body) {
-  const doc = vscode.window.createOutputChannel(docTitle);
+  let doc = channels.get(docTitle);
+  if (!doc) {
+    doc = vscode.window.createOutputChannel(docTitle);
+    channels.set(docTitle, doc);
+    if (subscriptions) subscriptions.push(doc);
+  }
   doc.clear();
   doc.appendLine(body);
   doc.show(true);
 }
 
 function activate(context) {
+  subscriptions = context.subscriptions;
   context.subscriptions.push(
     vscode.commands.registerCommand("vantio.prove", async () => {
       const out = await runVantio(["prove", "--format=md"]);
@@ -40,23 +50,24 @@ function activate(context) {
       show(
         "Vantio Optics · Upgrade path",
         [
-          "Vantio Optics (Free) — Sight Loop · observe only",
+          "Vantio Optics (Free) — observe only",
           "  prove · discover local · this residual cue",
           "",
           "Honest residual: Optics does not enforce.",
           "Ungoverned paths stay silent — that gap is the upgrade signal.",
           "",
-          "When observe is not enough:",
-          "  → Vantio Phantom Engine ($799/enrolled node/mo) — Observe, Enforce, and Control — protect machines you own",
-          "  → Vantio Enterprise (talk to sales) — governance on top",
-          "",
-          "https://vantio.ai/pricing",
+          "Beyond Optics:",
+          "  → Vantio Phantom Engine — in development (Roadmap)",
+          "  → Vantio Enterprise — contact Vantio",
         ].join("\n"),
       );
     }),
   );
 }
 
-function deactivate() {}
+function deactivate() {
+  channels.clear();
+  subscriptions = null;
+}
 
 module.exports = { activate, deactivate };

@@ -2,7 +2,7 @@
   "name": "vantio-optics",
   "version": "0.0.0",
   "private": true,
-  "description": "Vantio Optics — see what AI is doing on your Linux systems.",
+  "description": "Vantio Optics — local records of in-scope AI calls.",
   "license": "MIT",
   "homepage": "https://vantio.ai/optics",
   "repository": {
