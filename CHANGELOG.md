@@ -20,13 +20,15 @@ npm and PyPI now serve versions published on 2026-10-21 after the checks below:
 
 `@vantio/agent-sdk` 0.2.4 and `@vantio/optics-mcp` 0.1.2 are unchanged.
 
-## Current registry releases
+## Registry releases checked on 2026-10-21 (superseded)
+
+The headings below were the registry latest on 2026-10-21. npm latest is now `@vantio/cli` 0.3.27 and PyPI latest is `vantio-agent-sdk` 3.1.2 (checked 2026-12-13).
 
 ### `@vantio/cli` 0.3.24
 
 npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-09-26T04:49:18.489Z`. License MIT. Node.js `>=18.3.0`.
 
-The tarball metadata has registry signatures and no provenance attestation. This repository does not keep a separate changelog file beside the CLI. Do not treat the 0.3.26 source in `packages/vantio-cli` as the npm package. `npm install -g @vantio/cli` installs 0.3.24.
+The tarball metadata has registry signatures and no provenance attestation. This repository does not keep a separate changelog file beside the CLI. Do not treat the 0.3.26 source in `packages/vantio-cli` as the npm package. On 2026-10-21, `npm install -g @vantio/cli` installed 0.3.24. Pin `@vantio/cli@0.3.27` today.
 
 ### `@vantio/agent-sdk` 0.2.4
 
@@ -34,7 +36,7 @@ npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-
 
 ### `@vantio/optics-mcp` 0.1.2
 
-npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-08-23T01:07:59.870Z`. License MIT. Node.js `>=18.3.0`. The source version matches 0.1.2. It reads local run logs and does not enforce.
+npm release. The registry `time.modified` value checked on 2026-10-21 was `2026-08-23T01:07:59.870Z`. License MIT. Node.js `>=18.3.0`. The source version matches 0.1.2. It reads local run logs.
 
 ### `vantio-agent-sdk` 3.1.1
 
@@ -48,11 +50,19 @@ The package changelog in this tree records 3.1.1 as a publication of the 3.1.0 b
 - A run log written by the wheel sets `vantio_run_log` to `"1"`, `schema_version` to `2`, `schema_status` to `unstable-pre-1.0`, and `workflow` to `sight_loop`.
 - `vantio/_http_observe.py` does not match this tree. This tree is 3.1.2 and that file is larger.
 
-`vantio-agent-sdk==3.0.14` is still on PyPI. It is not the latest release. Pin `==3.1.1` for the current one.
+`vantio-agent-sdk==3.0.14` is still on PyPI. It is not the latest release. Pin `==3.1.2` for the current one.
 
 ## In this tree, not on a registry
 
 As of 2026-11-19 the two versions below are also on the registries. The notes under them describe this tree.
+
+### Unreleased: status words and the key line say only what was checked (VAN-641, source only)
+
+Not released. Merging does not publish.
+
+- The line `vantio run` prints when a Node `http`, `https`, `http2`, `net` or WebSocket call starts now says `Optics status: Observed`. It said `Successful` before any response existed, including for calls that got HTTP 500.
+- `vantio discover --json` takes `application_status` from the recorded HTTP statuses: `APPLICATION_ERROR` for 400–599, `PARTIAL` when the calls differ. It said `SUCCESS` for any host with a call.
+- With `VANTIO_API_KEY` set, the CLI and the Python SDK print `VANTIO_API_KEY is set in this environment.` and nothing more.
 
 ### Unreleased: reports never read complete when Optics could not see the whole run (VAN-611, source only)
 
@@ -62,6 +72,9 @@ As of 2026-11-19 the two versions below are also on the registries. The notes un
 - `vantio coverage` lists each process ID once per run.
 - Run record schema v3 minor 1 documents `origin`, `scope`, `truncated`, `calls_limit`, `calls_dropped`, `calls_deferred` and `journal_lines_dropped`.
 - Optics output has no prices. Phantom Engine wording is "in development (Roadmap)"; observation reports are not called proofs.
+- The Node and Python hooks write `final_flush: true` in the final record they finished writing at exit. A program ended by `SIGTERM` (or another signal that is not `SIGKILL`) after that write reads `complete`, with the signal shown; without `final_flush`, or after `SIGKILL`, completeness stays `unknown`.
+- Under `vantio run`, calls made only in a child process reach the run record (VAN-709): Node `spawn`, `exec`, `fork` and worker threads, and Python `subprocess`, `multiprocessing` and `os.fork` children write a part file that `vantio run` merges into the final record. A child that had not finished writing reads `partial` (`child_processes_unfinished`), never `complete`. The record also writes the `/proc` sample interval (`sampler_interval_ms`, default 20, `VANTIO_PROC_SAMPLE_INTERVAL_MS`). Above 20 ms with a native child process, or with a hook that did not confirm it loaded, it reads `partial` ("sampling interval <n>ms").
+- One run file that cannot be read or is not valid JSON (for example cut short by a crash) no longer stops `prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations` or `export`. Each skips it with one stderr line, counts it in `skipped_records` with `--json` (`prove --json` and `tail --json` for the most recent run too), reads the other runs, and exits 2 (exit 0 when nothing was skipped); a cut-short line in `mcp-observations.jsonl` is skipped the same way, and the MCP server counts the file in `skipped_records` too. A run named with `--run` (or in `diff`) that cannot be read is still exit 1 (VAN-404) A run record skipped for not matching its schema (VAN-593) now also prints its line with `--json` and sets exit 2.
 
 ### Path masking (VAN-592, source only)
 
@@ -75,7 +88,7 @@ Not released. Merging does not publish.
 - The operator file (`VANTIO_MCP_POLICY`) keeps only its `approved` pins, which feed rug-pull findings. Allow/deny rules in it (`default`, `tools`, `class_defaults`, `argument_rules`, `server_requests`) are ignored, with one stderr note. Rule-based control is Phantom Engine (Roadmap).
 - The unused `blocked_hosts` list and the byte-based cost estimate were removed. The run summary and `vantio prove` show the cost as unknown.
 - An MCP server with no entry in the operator file gets the same injection and naming scan as a listed one (VAN-599). It was recorded as `server_unlisted` and not scanned. Its records now carry `"server_unlisted": true`; findings only, no frame changes. Rug-pull findings still need `approved` pins.
-### `@vantio/cli` source after 0.3.27 (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
+### `@vantio/cli` 0.4.0 candidate (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
 
 Not on npm. For the next minor release. VAN-588, approved by Zach on 2026-12-09 (VAN-599 item 14): one breaking change, with no period that prints both key sets.
 
@@ -118,7 +131,7 @@ Output streams:
 | --- | --- | --- |
 | `vantio run --json <program>` | The program's stdout and the JSON shared stdout | stdout is the JSON only. The program's stdout goes to stderr |
 | `vantio export --jsonl=-` / `--syslog=-` | `Exported N event(s) …` printed on stdout after the events | That line goes to stderr |
-### `@vantio/cli` source after 0.3.27 (unreleased)
+### `@vantio/cli` 0.4.0 candidate (unreleased)
 
 Not on npm. VAN-588:
 
