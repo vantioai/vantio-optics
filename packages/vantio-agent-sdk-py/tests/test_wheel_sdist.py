@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -24,6 +26,42 @@ def _project_version() -> str:
         if line.startswith("version = "):
             return line.split("=", 1)[1].strip().strip('"').strip("'")
     raise AssertionError("pyproject.toml has no version")
+
+
+# VAN-261: what the sdist may carry, relative to its top folder. hatchling adds
+# PKG-INFO and pyproject.toml; hatch_build.py is the sdist hook itself.
+SDIST_TOP_FILES = {"PKG-INFO", "pyproject.toml", "README.md", "LICENSE", "CHANGELOG.md", "hatch_build.py"}
+
+
+def _sdist_extras(names: list[str]) -> list[str]:
+    """sdist members outside vantio/ and SDIST_TOP_FILES, such as tests/ or .gitignore."""
+    extras = []
+    for name in names:
+        rel = name.split("/", 1)[1] if "/" in name else ""
+        if not rel or rel.endswith("/"):
+            continue
+        if rel.startswith("vantio/") or rel in SDIST_TOP_FILES:
+            continue
+        extras.append(rel)
+    return sorted(extras)
+
+
+def _package_version() -> str:
+    """vantio.__version__, read from the source without importing the package."""
+    text = (ROOT / "vantio" / "__init__.py").read_text(encoding="utf-8")
+    found = re.search(r'^__version__\s*=\s*"([^"]+)"\s*$', text, re.M)
+    if found is None:
+        raise AssertionError("vantio/__init__.py declares no __version__")
+    return found.group(1)
+
+
+def _when_build_missing(env: "os._Environ[str] | dict[str, str]", have_build: bool) -> str:
+    """run with build; without it, fail under CI (VAN-261), else skip."""
+    if have_build:
+        return "run"
+    if env.get("CI", "").strip().lower() in {"1", "true", "yes"}:
+        return "fail"
+    return "skip"
 
 
 def _runtime_from_wheel(path: Path) -> dict[str, bytes]:
@@ -59,7 +97,10 @@ def _metadata_text(blob: bytes) -> str:
 
 class WheelSdistEquivalenceTests(unittest.TestCase):
     def test_wheel_and_sdist_runtime_sources_match(self) -> None:
-        if importlib.util.find_spec("build") is None:
+        action = _when_build_missing(os.environ, importlib.util.find_spec("build") is not None)
+        if action == "fail":
+            self.fail("build is not installed and CI is set: CI must install build so this check runs")
+        if action == "skip":
             self.skipTest("build is not installed; local verification installs it and does not upload")
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -124,6 +165,81 @@ class WheelSdistEquivalenceTests(unittest.TestCase):
                     any(m.isfile() and m.name.endswith("/vantio/py.typed") for m in archive.getmembers()),
                     "sdist has no vantio/py.typed",
                 )
+            with tarfile.open(sdist, "r:gz") as archive:
+                names = [m.name for m in archive.getmembers() if m.isfile()]
+            self.assertEqual(_sdist_extras(names), [], "sdist carries files outside the package")
+            self.assertEqual(_package_version(), version)
 
     def test_py_typed_marker_is_in_the_source_tree(self) -> None:
         self.assertTrue((ROOT / "vantio" / "py.typed").is_file())
+
+
+class SdistMemberRuleTests(unittest.TestCase):
+    """The member rule itself, without a build (VAN-261)."""
+
+    def test_package_files_pass(self) -> None:
+        names = [
+            "vantio_agent_sdk-9.9.9/PKG-INFO",
+            "vantio_agent_sdk-9.9.9/pyproject.toml",
+            "vantio_agent_sdk-9.9.9/README.md",
+            "vantio_agent_sdk-9.9.9/LICENSE",
+            "vantio_agent_sdk-9.9.9/CHANGELOG.md",
+            "vantio_agent_sdk-9.9.9/hatch_build.py",
+            "vantio_agent_sdk-9.9.9/vantio/__init__.py",
+            "vantio_agent_sdk-9.9.9/vantio/py.typed",
+            "vantio_agent_sdk-9.9.9/vantio/schemas/run-record.v3.json",
+        ]
+        self.assertEqual(_sdist_extras(names), [])
+
+    def test_negative_tests_and_gitignore_are_flagged(self) -> None:
+        names = [
+            "vantio_agent_sdk-9.9.9/vantio/sdk.py",
+            "vantio_agent_sdk-9.9.9/.gitignore",
+            "vantio_agent_sdk-9.9.9/tests/__init__.py",
+            "vantio_agent_sdk-9.9.9/tests/mock_server.py",
+        ]
+        self.assertEqual(_sdist_extras(names), [".gitignore", "tests/__init__.py", "tests/mock_server.py"])
+
+    def test_negative_lookalike_paths_are_flagged(self) -> None:
+        names = ["vantio_agent_sdk-9.9.9/vantio_extra/x.py", "vantio_agent_sdk-9.9.9/docs/README.md"]
+        self.assertEqual(_sdist_extras(names), ["docs/README.md", "vantio_extra/x.py"])
+
+    def test_pyproject_keeps_tests_and_gitignore_out_of_the_sdist(self) -> None:
+        text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("[tool.hatch.build.targets.sdist]", text)
+        self.assertIn("[tool.hatch.build.targets.sdist.hooks.custom]", text)
+        self.assertNotIn("[tool.hatch.build.hooks.custom]", text)
+        self.assertTrue((ROOT / "hatch_build.py").is_file())
+
+    def test_package_version_matches_pyproject(self) -> None:
+        self.assertEqual(_package_version(), _project_version())
+
+
+class BuildMissingUnderCiTests(unittest.TestCase):
+    """The build test must not skip quietly in CI (VAN-261)."""
+
+    def test_ci_true_without_build_fails(self) -> None:
+        self.assertEqual(_when_build_missing({"CI": "true"}, False), "fail")
+        self.assertEqual(_when_build_missing({"CI": "1"}, False), "fail")
+
+    def test_negative_local_without_build_skips(self) -> None:
+        self.assertEqual(_when_build_missing({}, False), "skip")
+        self.assertEqual(_when_build_missing({"CI": "false"}, False), "skip")
+        self.assertEqual(_when_build_missing({"CI": ""}, False), "skip")
+
+    def test_with_build_runs_everywhere(self) -> None:
+        self.assertEqual(_when_build_missing({"CI": "true"}, True), "run")
+        self.assertEqual(_when_build_missing({}, True), "run")
+
+    def test_ci_true_without_build_fails_the_real_test(self) -> None:
+        import unittest.mock as mock
+
+        real = importlib.util.find_spec
+        with mock.patch.dict(os.environ, {"CI": "true"}), mock.patch.object(
+            importlib.util, "find_spec", side_effect=lambda n, *a: None if n == "build" else real(n, *a)
+        ):
+            result = unittest.TestResult()
+            WheelSdistEquivalenceTests("test_wheel_and_sdist_runtime_sources_match").run(result)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("CI must install build", result.failures[0][1])
