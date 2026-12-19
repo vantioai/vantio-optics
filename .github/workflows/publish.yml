@@ -71,7 +71,7 @@ jobs:
       - name: Build @vantio/agent-sdk
         run: pnpm --filter @vantio/agent-sdk run build
 
-      # Repository-level tests: AGENTS.md paths, the drift workflow, the
+      # Repository-level tests: AGENTS.md paths, the
       # llms-full.txt copy of the manual (VAN-382), and any other file in
       # test/. They used to run only in local `pnpm test`. The glob picks up a
       # new root test without editing this step.
@@ -150,8 +150,9 @@ jobs:
             ""|"XXXXX-XXXXX-XXXXX-XXXXX") ;;
             *) echo "NODE_AUTH_TOKEN holds a token; trusted publishing must not use one" >&2; exit 1 ;;
           esac
-          test "${GITHUB_REPOSITORY}" = "vantioai/vantio-optics"
-          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_WORKFLOW_REF" = "vantioai/vantio-optics/.github/workflows/publish.yml@refs/heads/main"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
