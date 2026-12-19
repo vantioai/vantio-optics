@@ -14,6 +14,33 @@ const ALLOWED_LINKS = [
 ];
 
 const CLAIM_WORD = /\b(?:block|enforce|protect|contain)\b/i;
+
+const PUBLIC_COPY_FILES = [
+  "docs/release-notes/0.4.0.md",
+  "CHANGELOG.md",
+  "packages/vantio-agent-sdk-py/README.md",
+  "packages/vantio-optics-mcp/src/server.js",
+];
+
+const FORBIDDEN_PUBLIC_PATTERNS = [
+  /\benforce\b/i,
+  /hold back/i,
+  /held back/i,
+  /WOULD_BLOCK/i,
+  /blocked_hosts/i,
+  /block settings/i,
+  /\bProtect\b/,
+  /\bblock\b/i,
+];
+
+function checkForbiddenPublicCopy(rel) {
+  const text = read(rel);
+  const errors = [];
+  for (const pattern of FORBIDDEN_PUBLIC_PATTERNS) {
+    if (pattern.test(text)) errors.push(`${rel} matches ${pattern}`);
+  }
+  return { ok: errors.length === 0, errors };
+}
 const STALE_PUBLISHED =
   /Public version \| `3\.1\.1`|Pin `==3\.1\.1`|current release is 3\.1\.1|Published Python 3\.1\.1/;
 
@@ -344,4 +371,22 @@ test("negative: a 0.3.26 directory sentence fails when package.json is 0.3.27", 
   );
   assert.equal(result.ok, false);
   assert.match(result.errors.join("\n"), /0\.3\.26/);
+});
+
+test("public copy files avoid enforcement and protection wording", () => {
+  for (const rel of PUBLIC_COPY_FILES) {
+    const result = checkForbiddenPublicCopy(rel);
+    assert.equal(result.ok, true, result.errors.join("\n"));
+  }
+});
+
+test("negative: forbidden wording in a public copy file is caught", () => {
+  const result = checkForbiddenPublicCopy("packages/vantio-optics-mcp/src/server.js");
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  const bad = read("packages/vantio-optics-mcp/src/server.js") + "\nOptics would WOULD_BLOCK the call.\n";
+  const errors = [];
+  for (const pattern of FORBIDDEN_PUBLIC_PATTERNS) {
+    if (pattern.test(bad)) errors.push(String(pattern));
+  }
+  assert.ok(errors.length > 0);
 });
