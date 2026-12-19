@@ -62,6 +62,16 @@ test("the token guard accepts no token or setup-node's placeholder, and refuses 
   assert.match(PUBLISH, /test -z "\$\{NPM_TOKEN:-\}"/);
 });
 
+test("publish-npm requires the publish.yml workflow ref on main, like PyPI and MCP Registry", () => {
+  const block = jobBlock(PUBLISH, "publish-npm");
+  assert.match(block, /test "\$GITHUB_REPOSITORY" = "vantioai\/vantio-optics"/);
+  assert.match(block, /test "\$GITHUB_EVENT_NAME" = "workflow_dispatch"/);
+  assert.match(
+    block,
+    /test "\$GITHUB_WORKFLOW_REF" = "vantioai\/vantio-optics\/\.github\/workflows\/publish\.yml@refs\/heads\/main"/,
+  );
+});
+
 test("npm publish skips only the exact version npm already has; PyPI skips existing files", () => {
   const block = jobBlock(PUBLISH, "publish-npm");
   assert.match(block, /published=\$\(npm view "\$name@\$version" version --userconfig=\/dev\/null/);
