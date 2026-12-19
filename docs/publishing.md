@@ -2,13 +2,13 @@
 
 This repository does not publish when a pull request merges. `.github/workflows/publish.yml` is `workflow_dispatch` only, and its publish jobs (npm, PyPI and the MCP Registry) are disabled with `if: false`. Do not dispatch that workflow.
 
-## Freeze while open-core publishes
+## Publishing source after the open-core archive
 
-Until the npm and PyPI trusted publishers point at this repository, `vantioai/vantio-open-core` is the publishing source. It publishes `@vantio/cli` 0.3.27 and `vantio-agent-sdk` 3.1.2 from sealed bytes. The `package.json` and `pyproject.toml` links here name this repository, so a pack from this tree does not match those sealed bytes. Do not publish those versions from here.
+`vantioai/vantio-open-core` is a private archive at `0ec6bf815d2f17ada6534d35c3446203886abca1`. It is no longer a publishing source. Live npm and PyPI metadata for the versions already published still names that repository; those records cannot be edited. The next versions in this tree are unpublished.
 
-During the freeze, package code in `packages/` and `extensions/vantio-optics` should stay byte-identical to open-core `main` when both trees change. Make a code change in both repositories in the same change window when you touch shared package sources.
+Do not publish `@vantio/cli` 0.3.27 or `vantio-agent-sdk` 3.1.2 from this repository. npm and PyPI reject a second upload of a version that already exists. The next CLI release is 0.4.0. The next Python SDK release is 3.2.0, which skips 3.1.3 because open-core holds a different sealed 3.1.3.
 
-The freeze ends when the first release after 0.3.27 and 3.1.2 is cut from this repository, the trusted publishers are switched as described below, and the package directories are removed from open-core.
+Package code in this repository is the Optics source. `.github/workflows/publish.yml` stays `workflow_dispatch` only, and its publish jobs stay disabled with `if: false`, until the trusted publishers point here and Zach gives the publish go.
 
 Registry check on 2026-11-19:
 
@@ -75,7 +75,7 @@ Project: `vantio-agent-sdk`. Docs: https://docs.pypi.org/trusted-publishers/
 
 ## Publish the MCP Registry entry from this repository
 
-Server name: `io.github.vantioai/vantio-optics`, described by `packages/vantio-optics-mcp/server.json` (schema `2025-12-11`). Today `vantioai/vantio-open-core` publishes it from `.github/workflows/mcp-registry-publish.yml`, and the registry shows 0.1.2. The VAN-729 open-core change removes that option, so after it merges only this repository can update the entry (VAN-730). Docs: https://modelcontextprotocol.io/registry/github-actions
+Server name: `io.github.vantioai/vantio-optics`, described by `packages/vantio-optics-mcp/server.json` (schema `2025-12-11`). The registry still shows 0.1.2, published from the archived open-core repository. This repository's `publish-mcp-registry` job is the remaining publisher, and it stays disabled with `if: false` (VAN-730). Docs: https://modelcontextprotocol.io/registry/github-actions
 
 The `publish-mcp-registry` job in `publish.yml` logs in with GitHub OIDC (`mcp-publisher login github-oidc`). There is no token or secret to create. The registry accepts the `io.github.vantioai/` namespace from a workflow in a `vantioai` repository.
 

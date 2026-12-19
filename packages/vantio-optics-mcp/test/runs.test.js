@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listRunLogs, loadRun, proveMarkdown, discoverLocal, UPGRADE_PATH } from "../src/runs.js";
+import { classifyRunRecord } from "../src/run-record.js";
 
 test("list/load/prove/discover from fixture runs dir", () => {
   const root = mkdtempSync(join(tmpdir(), "vantio-optics-mcp-"));
@@ -143,6 +144,86 @@ test("run list marks running and unfinished runs; finished runs are unmarked", (
   assert.match(proveMarkdown(loadRun("run", dir).log), /Run state \| running/);
   assert.match(proveMarkdown(loadRun("stale", dir).log), /Run state \| unfinished/);
   rmSync(root, { recursive: true, force: true });
+});
+
+// Ported from open-core (75dd2b26, VAN-394 option A with VAN-458) for VAN-732.
+// open-core's fixture was a legacy record with no schema_version. Here it is
+// a schema v3 record, which this reader validates, and it must be read as v3.
+test("a running record with a no-host call is listed as running and counted by option A", () => {
+  const record = {
+    vantio_run_log: "1",
+    schema_version: 3,
+    plane: "optics",
+    data_note: "Metadata only.",
+    trace_id: "van394running",
+    program: "agent.js",
+    system_hostname: "host",
+    started_at: new Date(Date.now() - 1000).toISOString(),
+    generated_at: new Date().toISOString(),
+    duration_ms: 1000,
+    cli_version: "0.4.0",
+    run_state: "running",
+    update_interval_ms: 5000,
+    calls: [
+      { ...NO_HOST, provider: "other", mediation: "node_curl" },
+      { ...KNOWN, provider: "other", mediation: "node_http" },
+    ],
+    summary: { total_calls: 1, total_bytes: 300, calls_without_host: 1, hosts: ["llm.example.test"] },
+    residual: { note: "Metadata only." },
+  };
+  assert.deepEqual(classifyRunRecord(record), { kind: "valid", version: 3 });
+  const { root, dir } = fixtureDir(record);
+  try {
+    const listed = listRunLogs(dir);
+    assert.equal(listed.skipped_records, 0);
+    assert.equal(listed[0].run_state, "running");
+    assert.equal(listed[0].total_calls, 1);
+    assert.equal(listed[0].total_bytes, 300);
+    assert.deepEqual(listed[0].hosts, ["llm.example.test"]);
+    const md = proveMarkdown(loadRun("van394running", dir).log);
+    assert.match(md, /Run state \| running/);
+    assert.match(md, /- Total calls: \*\*1\*\*/);
+    assert.match(md, /\nCalls with no known host: 1 \(listed above, not counted in the summary\)\n/);
+    const hosts = discoverLocal(30 * 24 * 60 * 60 * 1000, dir);
+    assert.deepEqual(hosts.map((h) => [h.hostname, h.calls, h.bytes]), [["llm.example.test", 1, 300]]);
+    assert.equal(hosts.calls_without_host, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("negative: a running record that counts the no-host call is not treated as option A", () => {
+  const record = {
+    vantio_run_log: "1",
+    schema_version: 3,
+    plane: "optics",
+    data_note: "Metadata only.",
+    trace_id: "van394runningbad",
+    program: "agent.js",
+    system_hostname: "host",
+    started_at: new Date(Date.now() - 1000).toISOString(),
+    generated_at: new Date().toISOString(),
+    duration_ms: 1000,
+    cli_version: "0.4.0",
+    run_state: "running",
+    update_interval_ms: 5000,
+    calls: [
+      { ...NO_HOST, provider: "other", mediation: "node_curl" },
+      { ...KNOWN, provider: "other", mediation: "node_http" },
+    ],
+    summary: { total_calls: 2, total_bytes: 5300, calls_without_host: 0, hosts: ["llm.example.test", "unknown"] },
+    residual: { note: "Metadata only." },
+  };
+  const { root, dir } = fixtureDir(record);
+  try {
+    const listed = listRunLogs(dir);
+    // A stored summary that still counts the no-host call is not rewritten
+    // into option A by the reader. The listed total stays the stored total.
+    assert.equal(listed[0].total_calls, 2);
+    assert.notEqual(listed[0].total_calls, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("negative: a run_state the reader does not know is never listed as finished", () => {
