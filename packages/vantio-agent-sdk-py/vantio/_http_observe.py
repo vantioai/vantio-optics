@@ -1110,6 +1110,7 @@ def _live_after_fork_in_child() -> None:
     global _live_lock, _live_worker, _live_wake, _live_pending, _live_pending_keys, _live_drain_lock
     global _journal_buf, _journal_buf_lock, _journal_write_lock, _journal_wake, _journal_flusher
     global _journal_gaps, _journal_dropped, _live_deferred
+    global _live_writer, _live_seq, _live_seq_lock
     _live_lock = threading.Lock()
     # The parent writes its own buffered lines; the child starts empty.
     _journal_buf = []
@@ -1127,6 +1128,10 @@ def _live_after_fork_in_child() -> None:
     _live_pending = []
     _live_pending_keys = set()
     _live_draining.clear()
+    # VAN-450: the child needs its own live journal identity, not the parent's copy.
+    _live_writer = secrets.token_hex(8)
+    _live_seq = 0
+    _live_seq_lock = threading.Lock()
 
 
 if hasattr(os, "register_at_fork"):

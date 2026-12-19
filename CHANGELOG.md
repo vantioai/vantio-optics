@@ -187,7 +187,7 @@ Not in a published release. `packages/vantio-cli` and `packages/vantio-agent-sdk
 
 Not released. Merging does not publish.
 
-- The old `vantio run` MCP option was removed and exits 2 with a short note. Legacy `VANTIO_MCP_*` hold-mode values now behave like observe, with one stderr note. Every MCP frame is forwarded unchanged.
+- The old `vantio run` MCP option was removed and exits 2 with a short note. Legacy `VANTIO_MCP_*` gate settings now behave like observe, with one stderr note. Every MCP frame is forwarded unchanged.
 - The MCP observation finding label is `WOULD_FLAG`. Readers treat older records that used the previous label as `WOULD_FLAG`.
 - The operator file (`VANTIO_MCP_POLICY`) keeps only its `approved` pins, which feed rug-pull findings. Allow/deny rules in it (`default`, `tools`, `class_defaults`, `argument_rules`, `server_requests`) are ignored, with one stderr note. Rule-based control is Phantom Engine (Roadmap).
 - The unused operator host-deny list and the byte-based cost estimate were removed. The run summary and `vantio prove` show the cost as unknown.
