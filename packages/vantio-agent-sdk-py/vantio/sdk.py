@@ -9,7 +9,6 @@ as urllib.
 """
 from __future__ import annotations
 
-import asyncio
 import functools
 import hashlib
 import inspect
@@ -282,6 +281,8 @@ async def report_anomaly(
             },
             method="POST",
         )
+        import asyncio  # imported here, not at startup (VAN-584)
+
         loop = asyncio.get_running_loop()
         # Bound the blocking urlopen — without a timeout a stalled ingest endpoint
         # would hang the executor thread (and this coroutine) indefinitely.

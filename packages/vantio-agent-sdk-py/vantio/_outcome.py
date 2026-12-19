@@ -6,10 +6,10 @@ reads: Optics status, observed outcome, and provider response.
 """
 from __future__ import annotations
 
-import asyncio
 import errno
 import http.client
 import socket
+import sys
 import ssl
 from typing import Any, Optional
 
@@ -224,7 +224,10 @@ def _classify_one(exc: BaseException) -> Optional[tuple[str, str]]:
             return "connection", "Connection refused"
         if isinstance(exc, (ConnectionResetError, ConnectionAbortedError)):
             return "connection", "Connection failed"
-        if isinstance(exc, (TimeoutError, socket.timeout, asyncio.TimeoutError)):
+        # asyncio is not imported at startup (VAN-584). Before Python 3.11 its
+        # TimeoutError is its own class; it can only be raised once loaded.
+        aio = sys.modules.get("asyncio")
+        if isinstance(exc, (TimeoutError, socket.timeout) + ((aio.TimeoutError,) if aio is not None else ())):
             return "timeout", "Request timed out"
         if isinstance(exc, ConnectionError):
             return "connection", "Connection failed"

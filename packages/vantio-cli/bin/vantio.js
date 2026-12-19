@@ -645,6 +645,10 @@ function runCommand(rest) {
   let finished = false;
 
   // VAN-709: the interval is written into the record (sampler_interval_ms).
+  // 20 ms for every program. A slower interval (for example 250 ms) is opt-in
+  // through VANTIO_PROC_SAMPLE_INTERVAL_MS; above 20 ms the record reads
+  // partial ("sampling interval <n>ms") where /proc was the only source for
+  // some process (VAN-584). stop() at exit always reads the tree once more.
   const sampleIntervalMs = procSampleIntervalMs();
   const sampler = child.pid && process.platform === "linux"
     ? createWrapSampler({
