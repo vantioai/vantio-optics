@@ -28,6 +28,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shlex
 import socket
 import shutil
@@ -578,6 +579,19 @@ _live_worker: Optional[threading.Thread] = None
 # One drain round at a time (worker or exit), so the exit flush waits for
 # sightings the worker has already taken off the queue.
 _live_drain_lock = threading.Lock()
+# Per-process writer id and monotonic line counter (VAN-450), matching the Node CLI.
+_live_writer: str = secrets.token_hex(8)
+_live_seq_lock = threading.Lock()
+_live_seq: int = 0
+
+
+def _next_live_seq() -> int:
+    with _live_seq_lock:
+        global _live_seq
+        _live_seq += 1
+        return _live_seq
+
+
 # The worker gives up on one pass after this long (a stale lock is taken over
 # after _SEEN_LOCK_STALE_S, so this is longer than that).
 _LIVE_WORKER_BUDGET_S = _SEEN_LOCK_STALE_S + 5.0
@@ -622,6 +636,8 @@ def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool, trace
         "method": rec.get("method"),
         "path": mask_path(str(rec.get("path") or "").split("?", 1)[0]) or None,
         "bytes": rec.get("bytes") if isinstance(rec.get("bytes"), int) else rec.get("bytes_observed"),
+        "live_writer": _live_writer,
+        "live_seq": _next_live_seq(),
     }
 
 
