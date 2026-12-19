@@ -72,6 +72,17 @@ test("publish-npm requires the publish.yml workflow ref on main, like PyPI and M
   );
 });
 
+test("negative: publish-npm without the workflow ref guard fails the check", () => {
+  const stripped = PUBLISH.replace(
+    /test "\$GITHUB_WORKFLOW_REF" = "vantioai\/vantio-optics\/\.github\/workflows\/publish\.yml@refs\/heads\/main"\n/g,
+    "",
+  );
+  const block = jobBlock(stripped, "publish-npm");
+  assert.doesNotMatch(
+    block,
+    /test "\$GITHUB_WORKFLOW_REF" = "vantioai\/vantio-optics\/\.github\/workflows\/publish\.yml@refs\/heads\/main"/,
+  );
+});
 test("npm publish skips only the exact version npm already has; PyPI skips existing files", () => {
   const block = jobBlock(PUBLISH, "publish-npm");
   assert.match(block, /published=\$\(npm view "\$name@\$version" version --userconfig=\/dev\/null/);
