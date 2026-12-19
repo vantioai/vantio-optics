@@ -4,7 +4,7 @@
 
 Proposed in VAN-729 for the first PyPI upload from `vantioai/vantio-optics`. Zach confirms the version on the release-prep pull request. This heading does not upload a wheel or sdist and does not create a tag. Changes are counted from the published 3.1.2. The version number skips 3.1.3: that source version was never on PyPI, and open-core holds a different sealed 3.1.3.
 
-Optics observes and records metadata. It does not stop, change or hold back a call. Phantom Engine is in development (Roadmap).
+Optics observes and records metadata. It does not stop or change a call. Phantom Engine is in development (Roadmap).
 
 Breaking or behavior changes to read first:
 
@@ -45,7 +45,7 @@ A recorded call appends a live event when the call is stored. The first connecti
 
 Publication record for this source version on PyPI, 2026-10-16. This heading does not by itself upload a wheel or sdist.
 
-This record does not change SDK behavior. Enforcement removal and the http.client status fix are separate changes.
+This record does not change SDK behavior. Policy-helper removal and the http.client status fix are separate changes.
 
 ## 3.1.0
 

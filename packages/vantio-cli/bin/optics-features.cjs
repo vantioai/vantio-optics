@@ -2750,6 +2750,7 @@ const liveState = {
   deferred: 0, // first sightings queued because the seen lock was busy
   exitFlushed: false,
   exitHooked: false,
+  liveLineSeq: 0,
 };
 
 function liveObservation(host, call, meta) {
@@ -3037,7 +3038,9 @@ function queueLiveJournal(home, event) {
   if (liveState.journal.length >= LIVE_JOURNAL_QUEUE_MAX) {
     noteJournalDrop("queue_full", 1, home);
   } else {
-    liveState.journal.push({ home, line: `${JSON.stringify(event)}\n` });
+    liveState.liveLineSeq += 1;
+    const line = Object.assign({ live_seq: liveState.liveLineSeq }, event);
+    liveState.journal.push({ home, line: `${JSON.stringify(line)}\n` });
   }
   scheduleLiveJournal();
 }
@@ -3345,7 +3348,7 @@ function liveToExportEvent(event) {
     authority: event.authority || "outside_authority",
     trace_id: event.trace_id || null,
     otel_trace_id: otelHex(trace, 32),
-    otel_span_id: otelHex(`${trace}\n${event.time || ""}\n${event.destination}`, 16),
+    otel_span_id: otelHex(`${trace}\n${event.kind || "observation"}\n${event.live_seq ?? event.time ?? ""}\n${event.destination}`, 16),
     flag: event.flag || null,
     flag_label: event.flag_label || null,
     mediation: null,

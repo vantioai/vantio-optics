@@ -1,6 +1,6 @@
 /**
  * Vantio Optics MCP — observe / explain only.
- * No enforcement tools in this MCP. Upgrade path is explicit in tool copy + optics_upgrade_path.
+ * Optics observes; it does not stop the call. Upgrade path is explicit in tool copy + optics_upgrade_path.
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -197,8 +197,8 @@ export function createOpticsMcpServer() {
         ],
         does_not: [
           "Capture prompts or completions (blind by design)",
-          "Block, redact, or cap spend (Optics observes only; Phantom Engine is in development (Roadmap))",
-          "Protect hosts (Optics observes only; Phantom Engine is in development (Roadmap))",
+          "Stop, redact, or cap spend (Optics observes and does not stop the call; Phantom Engine is in development (Roadmap))",
+          "Filter hosts on the wire (Optics observes and does not stop the call; Phantom Engine is in development (Roadmap))",
         ],
         fence: UPGRADE_PATH.fence,
         latest_run: latest
