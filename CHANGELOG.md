@@ -15,7 +15,7 @@ These four versions are proposed for the first publish from this repository. Zac
 | `@vantio/optics-mcp` | 0.1.2 | 0.2.0 | `69f511b` (tree matched npm 0.1.2) |
 | `vantio-agent-sdk` | 3.1.2 | 3.2.0 | `69f511b` (tree matched PyPI 3.1.2). 3.1.3 is skipped: open-core holds a different sealed 3.1.3. |
 
-Optics observes and records metadata. It does not stop, change or hold back a call. Phantom Engine is in development (Roadmap); nothing in these releases enforces a rule.
+Optics observes and records metadata. It does not stop or change a call. Phantom Engine is in development (Roadmap).
 
 ### Breaking changes
 
@@ -27,7 +27,7 @@ All four are minor bumps because of these changes. Read them before you upgrade 
 
 Also changed for callers:
 
-- `@vantio/cli`: the `vantio run` option that withheld MCP frames was removed and exits 2 with a note. The MCP block settings act like observe, with one stderr note. The MCP finding label `WOULD_BLOCK` is now `WOULD_FLAG`.
+- `@vantio/cli`: the old `vantio run` MCP option was removed and exits 2 with a note. The MCP finding label is `WOULD_FLAG`.
 - `@vantio/agent-sdk`: `reportAnomaly()` does not send to an ingest URL that is not http or https, that holds credentials, or that is plain http to another machine, and it does not follow redirects. It warns instead.
 - `vantio-agent-sdk`: `@shield` on a function that is not async raises `TypeError` when it is applied.
 - `@vantio/optics-mcp`: moves from zod 3 to zod 4. `tools/list` input schemas drop `"additionalProperties": false`, and validation error wording changes.
@@ -77,7 +77,7 @@ Recording fixes:
 - A `node:http` request that throws while it is created is recorded as an error (VAN-401). `promisify(exec)` keeps Node's shape and a `curl` exec is recorded once (VAN-385). A `curl -K` or `wget -i` file is read only when it is a regular file (VAN-394). A stale `seen.lock` is taken over (VAN-386).
 - `NODE_OPTIONS` values are quoted safely. On Windows `--import` gets a `file:` URL. On Node older than 18.18 the program starts without `--import` and MCP awareness is off, with a note (VAN-591).
 
-Removed: the unused `blocked_hosts` list and the byte-based cost estimate (cost now reads unknown).
+Removed: the unused operator host-deny list and the byte-based cost estimate (cost now reads unknown).
 
 Package: `bin/vantio.js` ships executable (VAN-254). `repository.url` names `vantioai/vantio-optics`. Shipped files name no retired product (VAN-582) and no prices.
 
@@ -187,10 +187,10 @@ Not in a published release. `packages/vantio-cli` and `packages/vantio-agent-sdk
 
 Not released. Merging does not publish.
 
-- `vantio run --mcp-enforce` was removed. Passing it exits 2 with a short note. `VANTIO_MCP_INJECTION=block`, `VANTIO_MCP_RUG_PULL=block` and `VANTIO_MCP_MODE=enforce` act like `log` / `observe`, with one stderr note. Every MCP frame is forwarded unchanged.
-- The MCP observation label `WOULD_BLOCK` is now `WOULD_FLAG`. Readers treat an older record that says `WOULD_BLOCK` as `WOULD_FLAG`.
+- The old `vantio run` MCP option was removed and exits 2 with a short note. Legacy `VANTIO_MCP_*` values that meant "stop on findings" now behave like observe, with one stderr note. Every MCP frame is forwarded unchanged.
+- The MCP observation finding label is `WOULD_FLAG`. Readers treat older records that used the previous label as `WOULD_FLAG`.
 - The operator file (`VANTIO_MCP_POLICY`) keeps only its `approved` pins, which feed rug-pull findings. Allow/deny rules in it (`default`, `tools`, `class_defaults`, `argument_rules`, `server_requests`) are ignored, with one stderr note. Rule-based control is Phantom Engine (Roadmap).
-- The unused `blocked_hosts` list and the byte-based cost estimate were removed. The run summary and `vantio prove` show the cost as unknown.
+- The unused operator host-deny list and the byte-based cost estimate were removed. The run summary and `vantio prove` show the cost as unknown.
 - An MCP server with no entry in the operator file gets the same injection and naming scan as a listed one (VAN-599). It was recorded as `server_unlisted` and not scanned. Its records now carry `"server_unlisted": true`; findings only, no frame changes. Rug-pull findings still need `approved` pins.
 ### `@vantio/cli` 0.4.0 candidate (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
 

@@ -13,16 +13,15 @@ Operating guide for Cursor cloud agents in this repository. Product behavior sta
 | `extensions/vantio-optics` | Editor extension. Its `package.json` has no `test` script. |
 | `examples/adapters` | Adapter examples. Not listed in `pnpm-workspace.yaml`. |
 | `docs/` | Product, privacy, and publishing docs. |
-| `scripts/check_open_core_drift.py` | Comparison run by `.github/workflows/open-core-drift.yml`. |
+| `scripts/check_open_core_drift.py` | Optional manual comparison with open-core `main` (not run in CI). |
 | `scripts/check_llms_full.mjs` | Checks that `docs/products/optics/llms-full.txt` matches the manual pages. |
 | `.github/workflows/ci.yml` | Install, lint, typecheck, test, and build. |
 | `.github/workflows/publish.yml` | `workflow_dispatch` only. Upload jobs are disabled. |
-| `.github/workflows/open-core-drift.yml` | Drift check on pull requests and pushes to `main`. |
 | `.cursor/rules/` | Agent rules: workflow, tests, evidence, safety, claims. |
 
 Root `package.json` pins `packageManager` to pnpm `11.13.0` and `engines.node` to `>=22`. The pnpm workspace is the three packages in `pnpm-workspace.yaml`.
 
-Read `docs/publishing.md` before editing `packages/` or `extensions/vantio-optics`. The drift script compares those trees with another checkout.
+Read `docs/publishing.md` before editing `packages/` or `extensions/vantio-optics`.
 
 ## Commands
 

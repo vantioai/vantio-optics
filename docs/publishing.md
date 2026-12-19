@@ -6,9 +6,9 @@ This repository does not publish when a pull request merges. `.github/workflows/
 
 Until the npm and PyPI trusted publishers point at this repository, `vantioai/vantio-open-core` is the publishing source. It publishes `@vantio/cli` 0.3.27 and `vantio-agent-sdk` 3.1.2 from sealed bytes. The `package.json` and `pyproject.toml` links here name this repository, so a pack from this tree does not match those sealed bytes. Do not publish those versions from here.
 
-During the freeze, package code in `packages/` and `extensions/vantio-optics` stays byte-identical to open-core `main`. Make a code change in both repositories in the same change window. The `Open-core drift` workflow (`scripts/check_open_core_drift.py`) fails on any other difference. READMEs, changelogs, tests, and repository links may differ.
+During the freeze, package code in `packages/` and `extensions/vantio-optics` should stay byte-identical to open-core `main` when both trees change. Make a code change in both repositories in the same change window when you touch shared package sources.
 
-The freeze ends when the first release after 0.3.27 and 3.1.2 is cut from this repository, the trusted publishers are switched as described below, and the package directories are removed from open-core. Remove the drift workflow in that same change.
+The freeze ends when the first release after 0.3.27 and 3.1.2 is cut from this repository, the trusted publishers are switched as described below, and the package directories are removed from open-core.
 
 Registry check on 2026-11-19:
 
@@ -56,7 +56,7 @@ Do this once per package: `@vantio/cli`, `@vantio/agent-sdk`, and `@vantio/optic
 10. A new trusted publisher must complete a successful publish within 2 days or the configuration expires. After it works, revoke leftover automation tokens you no longer need (npm package settings, Publishing access, "Require two-factor authentication and disallow tokens" is the token lockdown; trusted publishers keep working).
 11. Only then delete the `publishing-disabled` job, remove `publishing-disabled` from `needs`, and remove `if: false` from `publish-npm`. Keep `lint-and-test-js` and `test-python` in `needs`. Dispatch for a version that is not already on npm. The publish step skips, and logs, a package whose exact version is already on npm, so a re-dispatch after a partial failure publishes only the rest. `@vantio/cli` 0.3.27 is already on npm, so the next CLI release must be a new version. `@vantio/agent-sdk` 0.2.4 and `@vantio/optics-mcp` 0.1.2 are already on npm, so publishing them again fails until their versions change. Do not dispatch from this pull request.
 
-`workflow_dispatch` validation uses the workflow file that was triggered. Keep the publish command in `publish.yml` itself. Do not hide `npm publish` behind a reusable workflow with a different filename.
+`workflow_dispatch` validation uses the workflow file that was triggered. The `publish-npm`, `publish-pypi`, and `publish-mcp-registry` jobs each require `GITHUB_WORKFLOW_REF` to be `vantioai/vantio-optics/.github/workflows/publish.yml@refs/heads/main`, the same guard as the PyPI and MCP Registry jobs today. Keep the publish command in `publish.yml` itself. Do not hide `npm publish` behind a reusable workflow with a different filename.
 
 ## Switch PyPI trusted publishing to this repository
 
