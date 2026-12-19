@@ -28,6 +28,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shlex
 import socket
 import shutil
@@ -578,6 +579,19 @@ _live_worker: Optional[threading.Thread] = None
 # One drain round at a time (worker or exit), so the exit flush waits for
 # sightings the worker has already taken off the queue.
 _live_drain_lock = threading.Lock()
+# Per-process writer id and monotonic line counter (VAN-450), matching the Node CLI.
+_live_writer: str = secrets.token_hex(8)
+_live_seq_lock = threading.Lock()
+_live_seq: int = 0
+
+
+def _next_live_seq() -> int:
+    with _live_seq_lock:
+        global _live_seq
+        _live_seq += 1
+        return _live_seq
+
+
 # The worker gives up on one pass after this long (a stale lock is taken over
 # after _SEEN_LOCK_STALE_S, so this is longer than that).
 _LIVE_WORKER_BUDGET_S = _SEEN_LOCK_STALE_S + 5.0
@@ -622,6 +636,8 @@ def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool, trace
         "method": rec.get("method"),
         "path": mask_path(str(rec.get("path") or "").split("?", 1)[0]) or None,
         "bytes": rec.get("bytes") if isinstance(rec.get("bytes"), int) else rec.get("bytes_observed"),
+        "live_writer": _live_writer,
+        "live_seq": _next_live_seq(),
     }
 
 
@@ -1094,6 +1110,7 @@ def _live_after_fork_in_child() -> None:
     global _live_lock, _live_worker, _live_wake, _live_pending, _live_pending_keys, _live_drain_lock
     global _journal_buf, _journal_buf_lock, _journal_write_lock, _journal_wake, _journal_flusher
     global _journal_gaps, _journal_dropped, _live_deferred
+    global _live_writer, _live_seq, _live_seq_lock
     _live_lock = threading.Lock()
     # The parent writes its own buffered lines; the child starts empty.
     _journal_buf = []
@@ -1111,6 +1128,10 @@ def _live_after_fork_in_child() -> None:
     _live_pending = []
     _live_pending_keys = set()
     _live_draining.clear()
+    # VAN-450: the child needs its own live journal identity, not the parent's copy.
+    _live_writer = secrets.token_hex(8)
+    _live_seq = 0
+    _live_seq_lock = threading.Lock()
 
 
 if hasattr(os, "register_at_fork"):

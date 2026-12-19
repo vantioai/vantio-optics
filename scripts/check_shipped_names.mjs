@@ -61,6 +61,8 @@ export const SHIPPED = [
   "packages/vantio-agent-sdk-py/vantio",
   "packages/vantio-agent-sdk-py/README.md",
   "packages/vantio-agent-sdk-py/pyproject.toml",
+  // The sdist ships the package CHANGELOG (VAN-729: found on the packed sdist).
+  "packages/vantio-agent-sdk-py/CHANGELOG.md",
   "extensions/vantio-optics/extension.js",
   "extensions/vantio-optics/package.json",
   "extensions/vantio-optics/README.md",

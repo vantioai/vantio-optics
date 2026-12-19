@@ -125,7 +125,7 @@ class WheelTelemetryDefaultOffTests(unittest.TestCase):
 
     def test_the_wheel_is_this_version_and_is_what_the_child_imports(self) -> None:
         self.assertIn(_project_version(), self.wheel.name)
-        self.assertTrue(_project_version().startswith("3.1."), "this test covers the opt-in 3.1.x line")
+        self.assertTrue(_project_version().startswith("3.2."), "this test covers the opt-in 3.2.x line")
         result = self._run({})
         self.assertTrue(result["file"].startswith(str(self.site)), result["file"])
         self.assertEqual(result["version"], _project_version())

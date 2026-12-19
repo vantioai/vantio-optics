@@ -14,6 +14,33 @@ const ALLOWED_LINKS = [
 ];
 
 const CLAIM_WORD = /\b(?:block|enforce|protect|contain)\b/i;
+
+const PUBLIC_COPY_FILES = [
+  "docs/release-notes/0.4.0.md",
+  "CHANGELOG.md",
+  "packages/vantio-agent-sdk-py/README.md",
+  "packages/vantio-optics-mcp/src/server.js",
+];
+
+const FORBIDDEN_PUBLIC_PATTERNS = [
+  /\benforce\b/i,
+  /hold back/i,
+  /held back/i,
+  /WOULD_BLOCK/i,
+  /blocked_hosts/i,
+  /block settings/i,
+  /\bProtect\b/,
+  /\bblock\b/i,
+];
+
+function checkForbiddenPublicCopy(rel) {
+  const text = read(rel);
+  const errors = [];
+  for (const pattern of FORBIDDEN_PUBLIC_PATTERNS) {
+    if (pattern.test(text)) errors.push(`${rel} matches ${pattern}`);
+  }
+  return { ok: errors.length === 0, errors };
+}
 const STALE_PUBLISHED =
   /Public version \| `3\.1\.1`|Pin `==3\.1\.1`|current release is 3\.1\.1|Published Python 3\.1\.1/;
 
@@ -54,7 +81,9 @@ function checkPhantomBlock(block) {
   return { ok: errors.length === 0, errors };
 }
 
-function checkPublishedPython(installation, telemetry) {
+const TREE_PY = /^version\s*=\s*"([^"]+)"/m.exec(read("packages/vantio-agent-sdk-py/pyproject.toml"))[1];
+
+function checkPublishedPython(installation, telemetry, treePy = TREE_PY) {
   const errors = [];
   if (!installation.includes("| Public version | `3.1.2` (current PyPI release) |")) {
     errors.push("INSTALLATION public version is not 3.1.2");
@@ -68,8 +97,8 @@ function checkPublishedPython(installation, telemetry) {
   if (!installation.includes("The printed version on a fresh PyPI install is `3.1.2`.")) {
     errors.push("INSTALLATION printed PyPI version is not 3.1.2");
   }
-  if (installation.includes("`3.1.3`") || telemetry.includes("`3.1.3`") || telemetry.includes("3.1.3")) {
-    errors.push("docs print unpublished 3.1.3");
+  if (installation.includes(`\`${treePy}\``) || telemetry.includes(treePy)) {
+    errors.push(`docs print unpublished ${treePy}`);
   }
   if (/matches this tree/i.test(installation) || /matches this tree/i.test(telemetry)) {
     errors.push("docs claim this tree matches a published wheel");
@@ -319,6 +348,13 @@ test("negative: a 3.1.1 current-release pin fails the published-version check", 
   assert.match(result.errors.join("\n"), /stale 3\.1\.1|is not 3\.1\.2/);
 });
 
+test("negative: installation that prints the unpublished tree version fails", () => {
+  const installation = read("docs/products/optics/INSTALLATION.md") + `\nSource version \`${TREE_PY}\`.\n`;
+  const result = checkPublishedPython(installation, read("docs/products/optics/TELEMETRY.md"));
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), new RegExp(`docs print unpublished ${TREE_PY.replace(/\./g, "\\.")}`));
+});
+
 test("CLI README directory version matches packages/vantio-cli/package.json", () => {
   const version = JSON.parse(read("packages/vantio-cli/package.json")).version;
   const result = checkDirectoryVersionSentence(
@@ -335,4 +371,22 @@ test("negative: a 0.3.26 directory sentence fails when package.json is 0.3.27", 
   );
   assert.equal(result.ok, false);
   assert.match(result.errors.join("\n"), /0\.3\.26/);
+});
+
+test("public copy files avoid enforcement and protection wording", () => {
+  for (const rel of PUBLIC_COPY_FILES) {
+    const result = checkForbiddenPublicCopy(rel);
+    assert.equal(result.ok, true, result.errors.join("\n"));
+  }
+});
+
+test("negative: forbidden wording in a public copy file is caught", () => {
+  const result = checkForbiddenPublicCopy("packages/vantio-optics-mcp/src/server.js");
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  const bad = read("packages/vantio-optics-mcp/src/server.js") + "\nOptics would WOULD_BLOCK the call.\n";
+  const errors = [];
+  for (const pattern of FORBIDDEN_PUBLIC_PATTERNS) {
+    if (pattern.test(bad)) errors.push(String(pattern));
+  }
+  assert.ok(errors.length > 0);
 });

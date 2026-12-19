@@ -7,7 +7,7 @@ packages = ["vantio"]
 
 [project]
 name = "vantio-agent-sdk"
-version = "3.1.3"
+version = "3.2.0"
 description = "Vantio Optics Python SDK — shield() to observe supported LLM calls. Metadata only; no prompts."
 readme = "README.md"
 license = "MIT"

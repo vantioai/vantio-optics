@@ -1,15 +1,15 @@
 # Python guide
 
-Registry check: 2026-11-19. The unpinned install is 3.1.2. This git tree is 3.1.3.
+Registry check: 2026-11-19. The unpinned install is 3.1.2. This git tree is 3.2.0.
 
 | | Published install | This git tree |
 | --- | --- | --- |
 | Package | `vantio-agent-sdk` | `vantio-agent-sdk` |
-| Version | **3.1.2** | **3.1.3**, not on PyPI |
-| `pip install 'vantio-agent-sdk==3.1.2'` | Installs 3.1.2 | Does not install 3.1.3 |
+| Version | **3.1.2** | **3.2.0**, not on PyPI |
+| `pip install 'vantio-agent-sdk==3.1.2'` | Installs 3.1.2 | Does not install 3.2.0 |
 | Telemetry gate | Off unless `VANTIO_TELEMETRY=1`. The wheel's `vantio/_telemetry.py` matches this tree. | Same file |
 | `schema_status` on the run file | `unstable-pre-1.0` in the 3.1.2 wheel | `unstable-pre-1.0` |
-| `vantio/_http_observe.py` | The 3.1.2 wheel | Differs from the 3.1.2 wheel. Do not describe 3.1.3 as the published package. |
+| `vantio/_http_observe.py` | The 3.1.2 wheel | Differs from the 3.1.2 wheel. Do not describe 3.2.0 as the published package. |
 
 `vantio-agent-sdk==3.0.14` is an older release. Its telemetry and HTTP notes stay in [shield() on 3.0.14](#shield-on-3014). CLI `@vantio/cli@0.3.27` is the published reader. This tree's CLI is 0.4.0, an unpublished candidate. Display rules are in [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 

@@ -2,7 +2,7 @@
 
 Optics is local. A fresh CLI install needs no account and no API key. The record is metadata: host, size, timing, and process. Prompts and completions are absent from the record.
 
-Versions, checked on 2026-12-09: the published packages are `@vantio/cli@0.3.27` and, for Python, `vantio-agent-sdk==3.1.2`. This git tree builds CLI 0.4.0 (unpublished candidate) and Python 3.1.3. Install the Python SDK version that matches the CLI you run: the published 3.1.2 with the published CLI, or the wheel built from the same tree as your CLI. Details: [INSTALLATION.md](INSTALLATION.md).
+Versions, checked on 2026-12-18: the published packages are `@vantio/cli@0.3.27` and, for Python, `vantio-agent-sdk==3.1.2`. This git tree builds CLI 0.4.0 (unpublished candidate) and Python 3.2.0. Install the Python SDK version that matches the CLI you run: the published 3.1.2 with the published CLI, or the wheel built from the same tree as your CLI. Details: [INSTALLATION.md](INSTALLATION.md).
 
 ## 1. Install the CLI
 
@@ -84,7 +84,7 @@ Replace `0xabc` and `0xdef` with trace id prefixes from `vantio prove --list`.
 
 A supported call shows action `OBSERVED` in a free Optics run. Display lines separate **Optics status** from **Application outcome**. Optics status `Successful` means the record exists. Application outcome comes from the HTTP status. See [STATUS-AND-OUTCOMES.md](STATUS-AND-OUTCOMES.md).
 
-A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence is not protection. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
+A call that never hit a wrapped library, or a host outside the catalog, produces no row. That absence does not mean the call was stopped. See [SUPPORTED-PATHS.md](SUPPORTED-PATHS.md).
 
 In this source tree (not yet in a published release), a Node or Python run under `vantio run` that records 0 calls prints one line on stderr at exit. The line says 0 calls were recorded and names `VANTIO_EXTRA_LLM_HOSTS`. `--json` leaves it out.
 

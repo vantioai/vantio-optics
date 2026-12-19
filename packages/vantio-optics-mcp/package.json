@@ -1,6 +1,6 @@
 {
   "name": "@vantio/optics-mcp",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "mcpName": "io.github.vantioai/vantio-optics",
   "description": "Vantio Optics MCP — read-only observe/explain for AI agents over the Model Context Protocol. Lists local run records and exports observation reports.",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "vantio-optics-mcp": "bin/vantio-optics-mcp.js"
   },
   "files": [
+    "LICENSE",
     "README.md",
     "bin",
     "schemas",
@@ -40,10 +41,10 @@
     "test": "node --test test/*.test.js"
   },
   "engines": {
-    "node": ">=18.3.0"
+    "node": ">=20"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "zod": "^3.25.0"
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "zod": "^4.6.6"
   }
 }

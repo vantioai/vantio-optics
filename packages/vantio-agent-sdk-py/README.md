@@ -1,6 +1,6 @@
 # vantio-agent-sdk · Vantio Optics (Python)
 
-**Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics does not block, redact, or cap spend on its own.
+**Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics observes and does not stop, redact, or cap spend on its own.
 
 Optics helps you see supported calls. Phantom Engine is in development (Roadmap). Enterprise is Roadmap.
 
@@ -10,7 +10,7 @@ Optics helps you see supported calls. Phantom Engine is in development (Roadmap)
 pip install 'vantio-agent-sdk==3.1.2'
 ```
 
-3.1.2 is the PyPI release checked on 2026-11-19. This directory's `pyproject.toml` is 3.1.3.
+3.1.2 is the PyPI release checked on 2026-11-19. This directory's `pyproject.toml` is 3.2.0, an unpublished release candidate.
 
 Prefixing `vantio run python` without this SDK does not intercept. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
@@ -38,7 +38,7 @@ Each recorded call keeps two machine fields and three customer lines:
 
 `APPLICATION_ERROR` stays the machine category for an unsuccessful provider response. The customer line is the observed outcome for that status, not a generic error label. The run log names the headings in `status_labels` and sets `schema_status` to `unstable-pre-1.0`. Mixed machine outcomes in one run are `PARTIAL`. The summary line for that run is `Partial`.
 
-When the hostname is in the supported provider catalog, the record names that provider and the destination, and transport lines say Provider. Any other host, including an extra host, is an upstream service: the response heading is Upstream response, and transport lines say Upstream service (for example `Upstream service could not be resolved`, `Connection to upstream service failed`, `Secure connection to upstream service failed`, `Upstream request timed out`). HTTP status lines still name the observed result, such as `Provider authentication failed` for HTTP 401. Optics does not block, reject, or enforce the provider result.
+When the hostname is in the supported provider catalog, the record names that provider and the destination, and transport lines say Provider. Any other host, including an extra host, is an upstream service: the response heading is Upstream response, and transport lines say Upstream service (for example `Upstream service could not be resolved`, `Connection to upstream service failed`, `Secure connection to upstream service failed`, `Upstream request timed out`). HTTP status lines still name the observed result, such as `Provider authentication failed` for HTTP 401. Optics observes the provider result and does not stop or rewrite the call.
 
 `http.client` and `pycurl` still do not store an HTTP status on the success path. That outcome stays `UNAVAILABLE`, with the line `Provider outcome unavailable` and the response `No HTTP response`.
 
@@ -117,7 +117,7 @@ These two functions stay importable so existing code keeps working. In this pack
 from vantio import fetch_policy, redact_pii
 
 policy = fetch_policy("unused")
-# policy.enforce is False, policy.pii_redact is False (no network call)
+# policy.pii_redact is False (no network call; Optics does not apply policy fields)
 
 result = redact_pii("Contact bob@example.com")
 # result.text == "Contact bob@example.com", result.redactions == []
@@ -127,11 +127,9 @@ result = redact_pii("Contact bob@example.com")
 
 | Field | Type | Default |
 |-------|------|---------|
-| `enforce` | `bool` | `False` |
 | `pii_redact` | `bool` | `False` |
 | `pii_types` | `list[str]` | `["ssn", "email", "credit_card", "phone"]` |
 | `allowed_hosts` | `list[str]` | `[]` |
-| `blocked_hosts` | `list[str]` | `[]` |
 | `max_request_bytes` | `int` | `0` |
 | `spend_cap_usd` | `float` | `0.0` |
 | `dry_run` | `bool` | `False` |

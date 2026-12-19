@@ -5,9 +5,9 @@ Vantio Optics keeps local records of AI calls. This repository holds the public 
 | Path | Package |
 | --- | --- |
 | `packages/vantio-cli` | `@vantio/cli` on npm. Published version on 2026-11-19: `0.3.27`. This tree: `0.4.0` (release candidate, not published). |
-| `packages/vantio-agent-sdk-py` | `vantio-agent-sdk` on PyPI. Published version on 2026-11-19: `3.1.2`. This tree: `3.1.3`. |
-| `packages/vantio-agent-sdk` | `@vantio/agent-sdk` on npm, `0.2.4`. |
-| `packages/vantio-optics-mcp` | `@vantio/optics-mcp` on npm, `0.1.2`. |
+| `packages/vantio-agent-sdk-py` | `vantio-agent-sdk` on PyPI. Published version on 2026-11-19: `3.1.2`. This tree: `3.2.0` (release candidate, not published). |
+| `packages/vantio-agent-sdk` | `@vantio/agent-sdk` on npm. Published version on 2026-11-19: `0.2.4`. This tree: `0.3.0` (release candidate, not published). |
+| `packages/vantio-optics-mcp` | `@vantio/optics-mcp` on npm. Published version on 2026-11-19: `0.1.2`. This tree: `0.2.0` (release candidate, not published). |
 | `extensions/vantio-optics` | Editor extension. Not an npm package. |
 
 Phantom Engine is in development and stays outside this repository. Do not add kernel code or lab material here.

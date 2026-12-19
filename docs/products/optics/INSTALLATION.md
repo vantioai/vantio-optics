@@ -66,6 +66,7 @@ This package does not write `~/.vantio/runs`. Recording for Node is the CLI inte
 | --- | --- |
 | Package | `@vantio/optics-mcp` |
 | Public version | `0.1.2` |
+| Engine (0.2.0 candidate in this tree, not published) | Node.js `>=20` |
 | Role | Read local run logs. |
 
 ```bash
@@ -77,7 +78,7 @@ The npm description text still contains an older product phrase. This manual's n
 
 The MCP reader and the CLI readers both honor `VANTIO_HOME`. See [RECORD-REFERENCE.md](RECORD-REFERENCE.md).
 
-The package version is 0.1.2. The server constructor in this source tree reports version `0.1.0` on the MCP server object. Use the package version when you talk about what npm installed.
+The published package version is 0.1.2, and its server object reports version `0.1.0`. In this source tree, `@vantio/optics-mcp` is 0.2.0 (unpublished candidate) and the server reports the package version. Use the package version when you talk about what npm installed.
 
 ## What install does not do
 

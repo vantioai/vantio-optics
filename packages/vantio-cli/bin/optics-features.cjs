@@ -2750,6 +2750,9 @@ const liveState = {
   deferred: 0, // first sightings queued because the seen lock was busy
   exitFlushed: false,
   exitHooked: false,
+  liveLineSeq: 0,
+  // Per-process writer id (VAN-450): two processes sharing a trace need distinct span ids.
+  liveWriter: randomBytes(8).toString("hex"),
 };
 
 function liveObservation(host, call, meta) {
@@ -3037,7 +3040,12 @@ function queueLiveJournal(home, event) {
   if (liveState.journal.length >= LIVE_JOURNAL_QUEUE_MAX) {
     noteJournalDrop("queue_full", 1, home);
   } else {
-    liveState.journal.push({ home, line: `${JSON.stringify(event)}\n` });
+    liveState.liveLineSeq += 1;
+    const line = Object.assign(
+      { live_seq: liveState.liveLineSeq, live_writer: liveState.liveWriter },
+      event,
+    );
+    liveState.journal.push({ home, line: `${JSON.stringify(line)}\n` });
   }
   scheduleLiveJournal();
 }
@@ -3329,6 +3337,16 @@ function createFollowBuffer(max) {
   };
 }
 
+function liveObservationOtelSpanSeed(event) {
+  const trace = event.trace_id || `${event.program}\n${event.destination}`;
+  const kind = event.kind || "observation";
+  const seq = event.live_seq ?? event.time ?? "";
+  if (event.live_writer != null && event.live_writer !== "") {
+    return `${trace}\n${kind}\n${event.live_writer}\n${seq}\n${event.destination}`;
+  }
+  return `${trace}\n${kind}\n${seq}\n${event.destination}`;
+}
+
 function liveToExportEvent(event) {
   const trace = event.trace_id || `${event.program}\n${event.destination}`;
   return {
@@ -3345,7 +3363,7 @@ function liveToExportEvent(event) {
     authority: event.authority || "outside_authority",
     trace_id: event.trace_id || null,
     otel_trace_id: otelHex(trace, 32),
-    otel_span_id: otelHex(`${trace}\n${event.time || ""}\n${event.destination}`, 16),
+    otel_span_id: otelHex(liveObservationOtelSpanSeed(event), 16),
     flag: event.flag || null,
     flag_label: event.flag_label || null,
     mediation: null,
@@ -3748,6 +3766,10 @@ module.exports = {
   isJournalGap,
   journalGapText,
   liveToExportEvents,
+  liveToExportEvent,
+  liveProcessWriter() {
+    return liveState.liveWriter;
+  },
   flushLiveJournal,
   flushLiveAtExit,
   liveJournalMaxBytes,

@@ -184,3 +184,13 @@ test("binary files under a shipped directory are skipped", (t) => {
   const { code, text } = report(checkShippedNames(root));
   assert.equal(code, 0, text);
 });
+
+test("VAN-729: the Python CHANGELOG that the sdist ships is checked", (t) => {
+  const rel = "packages/vantio-agent-sdk-py/CHANGELOG.md";
+  assert.ok(SHIPPED.includes(rel), "SHIPPED lists the Python CHANGELOG");
+  const root = fixture(t);
+  const line = append(root, rel, "> internal name for the Enforce function set inside Phantom Engine\n");
+  const { code, text } = report(checkShippedNames(root));
+  assert.equal(code, 1, text);
+  assert.match(text, new RegExp(`FAIL ${rel}:${line}: enforce-product`));
+});

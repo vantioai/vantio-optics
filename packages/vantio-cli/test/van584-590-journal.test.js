@@ -84,6 +84,29 @@ function readLines(path) {
   return readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
 }
 
+// For polling while a writer may still be appending: one appendFileSync can be
+// seen half-written, so parse only the lines that already end with a newline.
+// The assertions after the writers stop use readLines, which parses every line.
+function readCompleteLines(path) {
+  if (!existsSync(path)) return [];
+  const text = readFileSync(path, "utf8");
+  return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+test("readCompleteLines leaves out a half-written last line; readLines does not", () => {
+  const dir = mkdtempSync(join(tmpdir(), "van584590-partial-"));
+  try {
+    const f = join(dir, "out.jsonl");
+    writeFileSync(f, '{"a":1}\n{"b":');
+    assert.deepEqual(readCompleteLines(f), [{ a: 1 }]);
+    assert.throws(() => readLines(f), SyntaxError);
+    writeFileSync(f, '{"a":1}\n{"b":2}\n');
+    assert.deepEqual(readCompleteLines(f), [{ a: 1 }, { b: 2 }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function startFollower(home) {
   const out = join(home, "follow.jsonl");
   const follow = start(process.execPath, [VANTIO, "export", "--follow", `--jsonl=${out}`], { VANTIO_HOME: home });
@@ -141,7 +164,7 @@ test("4 Node + 4 Python writers x 500 calls, 4096-byte rotation, export --follow
     const tags = [0, 1, 2, 3].flatMap((k) => [`n${k}`, `p${k}`]);
     // The follower has everything once the files are quiet.
     // VAN-710: each writer's first call also exports one new_destination alert.
-    await until(() => readLines(follower.out).length >= 8 * 500 + 8, 60000, `the follower (${readLines(follower.out).length} lines)`);
+    await until(() => readCompleteLines(follower.out).length >= 8 * 500 + 8, 60000, `the follower (${readCompleteLines(follower.out).length} lines)`);
     await sleep(500);
     await stopFollower(follower);
     const followed = byWriter(readLines(follower.out));
@@ -185,8 +208,8 @@ test("kill -9 of a writer mid-run: no other writer loses a line, and the killed 
     assert.equal(killed.signal, "SIGKILL");
     const results = await Promise.all(others.map((w) => w.done));
     results.forEach((r, n) => assert.equal(r.code, 0, others[n].err));
-    await until(() => byWriter(readLines(follower.out)).out.get("p2")?.length === 400
-      && ["n1", "n2", "p1"].every((t) => byWriter(readLines(follower.out)).out.get(t)?.length === 400), 60000, "the follower");
+    await until(() => byWriter(readCompleteLines(follower.out)).out.get("p2")?.length === 400
+      && ["n1", "n2", "p1"].every((t) => byWriter(readCompleteLines(follower.out)).out.get(t)?.length === 400), 60000, "the follower");
     await sleep(500);
     await stopFollower(follower);
     const followed = byWriter(readLines(follower.out));

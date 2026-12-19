@@ -1,6 +1,6 @@
 # VAN-384: httpx streaming bodies and the urllib default timeout under shield()
 
-Branch `engineering/van-384-optics-python-sdk-shield-breaks-httpx`, from vantio-optics `main` at `8bee543`. Mirror: vantio-open-core PR on the same branch name. Python SDK source only. Nothing tagged or published. The version stays 3.1.3.
+Branch `engineering/van-384-optics-python-sdk-shield-breaks-httpx`, from vantio-optics `main` at `8bee543`. Mirror: vantio-open-core PR on the same branch name. Python SDK source only. Nothing tagged or published. (Historical: on that branch the version stayed 3.1.3.)
 
 ## Finding
 
