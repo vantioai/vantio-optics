@@ -52,6 +52,25 @@ _CHILD = _WRAP + """
 call("/child")
 """
 
+# fork() without exec: the child keeps the parent's memory.
+_FORK = _WRAP + """
+import shutil
+record, mid = sys.argv[2], sys.argv[3]
+call("/p1")
+call("/p2")
+time.sleep(0.4)  # past the 250 ms write gap, so the child's write is not held back
+pid = os.fork()
+if pid == 0:
+    try:
+        urllib.request.urlopen(urllib.request.Request(sys.argv[4] + "/child", data=b"{}"), timeout=3).read()
+    except Exception:
+        pass
+    os._exit(0)
+os.waitpid(pid, 0)
+shutil.copyfile(record, mid)
+call("/p3")
+"""
+
 
 class _Handler(BaseHTTPRequestHandler):
     def _reply(self) -> None:
@@ -86,6 +105,7 @@ class RunRecordTests(unittest.TestCase):
         "VANTIO_EXTRA_LLM_HOSTS",
         "VANTIO_RUN_RECORD_INTERVAL_MS",
         "VANTIO_RUN_RECORD_OWNER_PID",
+        "VANTIO_RUN_ID",
         "VANTIO_API_KEY",
         "VANTIO_INGEST_URL",
     )
@@ -98,6 +118,7 @@ class RunRecordTests(unittest.TestCase):
         os.environ["VANTIO_EXTRA_LLM_HOSTS"] = "127.0.0.1"
         os.environ["VANTIO_RUN_RECORD_INTERVAL_MS"] = "1000"
         os.environ.pop("VANTIO_RUN_RECORD_OWNER_PID", None)
+        os.environ.pop("VANTIO_RUN_ID", None)
         os.environ.pop("VANTIO_API_KEY", None)
         os.environ.pop("VANTIO_INGEST_URL", None)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
@@ -253,6 +274,173 @@ class RunRecordTests(unittest.TestCase):
         paths = [c.get("path") for c in final["calls"]]
         self.assertEqual(sorted(set(paths)), ["/parent-first", "/parent-more"])
         self.assertGreater(len(paths), 10, "the parent's calls are in the final record")
+
+    # VAN-732: the six tests below were only in open-core (660b855e, VAN-458;
+    # 75dd2b26, VAN-394 option A). Ported onto current optics main.
+    @unittest.skipUnless(hasattr(os, "fork"), "os.fork is not available on this platform")
+    def test_fork_without_exec_adds_only_the_childs_own_calls(self) -> None:
+        env = self._wrap_env("rr-fork", "3600000")
+        env["VANTIO_RUN_ID"] = "run-fork"
+        env["VANTIO_EXTRA_LLM_HOSTS"] = "127.0.0.1,localhost"
+        record = str(self.runs / "rr-fork.json")
+        mid = os.path.join(self.home, "after-child.json")
+        done = subprocess.run(
+            [sys.executable, self._script("fork.py", _FORK), self.base, record, mid,
+             f"http://localhost:{self.server.server_address[1]}"],
+            env=env, capture_output=True, timeout=30,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-300:])
+        # Right after the child left: the parent's record plus the child's call.
+        after = json.loads(Path(mid).read_text(encoding="utf-8"))
+        self.assertEqual(after["run_state"], "running", "the child does not change run_state")
+        self.assertEqual([c.get("path") for c in after["calls"]], ["/p1", "/child"])
+        final = self._record("rr-fork")
+        self.assertNotIn("run_state", final)
+        self.assertEqual([c.get("path") for c in final["calls"]], ["/p1", "/p2", "/p3", "/child"])
+
+    def _fake_call(self, path: str) -> dict:
+        rec = {"hostname": "127.0.0.1", "path": path, "action": "OBSERVED", "mediation": "python_urllib"}
+        obs._calls.append(rec)
+        return rec
+
+    def _child_appends(self, trace: str, path: str) -> None:
+        # What another process of the run does: add one call to the record.
+        target = self.runs / f"{trace}.json"
+        rec = json.loads(target.read_text(encoding="utf-8"))
+        rec["calls"].append({"hostname": "child.invalid", "path": path})
+        target.write_text(json.dumps(rec), encoding="utf-8")
+
+    def _paths(self, trace: str) -> list:
+        return [c.get("path") for c in self._record(trace)["calls"]]
+
+    def _owner(self, trace: str) -> None:
+        os.environ["VANTIO_RUN_ID"] = "run-" + trace
+        os.environ["VANTIO_RUN_RECORD_INTERVAL_MS"] = "3600000"
+        obs.install(trace)
+        obs.start_running_record()
+
+    def test_failed_owner_write_does_not_drop_a_childs_calls(self) -> None:
+        self._owner("rr-fail")
+        self._fake_call("/o1")
+        obs._write_run_log(running=True)
+        self._child_appends("rr-fail", "/c1")
+        self._fake_call("/o2")
+        with mock.patch.object(obs.os, "replace", side_effect=OSError("disk")):
+            obs._write_run_log(running=True)
+        self.assertEqual(self._paths("rr-fail"), ["/o1", "/c1"], "the failed write changed nothing")
+        obs._write_run_log(running=True)
+        self.assertEqual(self._paths("rr-fail"), ["/o1", "/o2", "/c1"])
+        self.assertEqual([p.name for p in self.runs.iterdir()], ["rr-fail.json"], "no temp file is left")
+
+    def test_owner_keeps_child_calls_across_more_writes(self) -> None:
+        self._owner("rr-keep")
+        self._fake_call("/o1")
+        obs._write_run_log(running=True)
+        self._child_appends("rr-keep", "/c1")
+        self._fake_call("/o2")
+        obs._write_run_log(running=True)
+        self.assertEqual(self._paths("rr-keep"), ["/o1", "/o2", "/c1"])
+        self._fake_call("/o3")
+        obs._write_run_log(running=True)
+        self._child_appends("rr-keep", "/c2")
+        self._fake_call("/o4")
+        obs._write_run_log(running=True)
+        obs._write_run_log(running=True)
+        self.assertEqual(self._paths("rr-keep"), ["/o1", "/o2", "/o3", "/o4", "/c1", "/c2"])
+        self.assertEqual(self._record("rr-keep")["run_state"], "running")
+
+    def _no_host_call(self, path: str) -> dict:
+        rec = {"hostname": None, "path": path, "action": "OBSERVED", "mediation": "python_subprocess_curl"}
+        obs._calls.append(rec)
+        return rec
+
+    def _check_option_a(self, record: dict, known: int, no_host: int, what: str) -> None:
+        summary = record["summary"]
+        self.assertEqual(len(record["calls"]), known + no_host, f"{what}: every call is kept")
+        self.assertEqual(summary["total_calls"], known, f"{what}: total_calls")
+        self.assertEqual(summary["calls_without_host"], no_host, f"{what}: calls_without_host")
+        self.assertEqual(summary["hosts"], sorted({c["hostname"] for c in record["calls"] if c.get("hostname")}), what)
+        self.assertNotIn("unknown", summary["hosts"])
+        self.assertEqual(summary["opticsStatus"], "SUCCESS" if known else "NOT_OBSERVED", f"{what}: status")
+
+    def test_running_and_final_records_leave_no_host_calls_out_of_the_counts(self) -> None:
+        # VAN-394 (option A) with VAN-458: the running record and the final
+        # record count by the same rule.
+        self._owner("rr-nohost")
+        # The final record is written from the session's calls, so each call
+        # made here is put in both lists, as _append() does.
+        session_calls = obs._sessions["rr-nohost"]["calls"]
+        session_calls.append(self._no_host_call("/n1"))
+        obs._write_run_log(running=True)
+        first = self._record("rr-nohost")
+        self.assertEqual(first["run_state"], "running")
+        # Negative: a run with only a no-host call counts nothing.
+        self._check_option_a(first, 0, 1, "running, no-host only")
+        session_calls.append(self._fake_call("/o1"))
+        obs._write_run_log(running=True)
+        self._check_option_a(self._record("rr-nohost"), 1, 1, "running, mixed")
+        # Another process of the run adds a no-host call and a known one. The
+        # owner's next running write keeps both and counts only the known one.
+        target = self.runs / "rr-nohost.json"
+        rec = json.loads(target.read_text(encoding="utf-8"))
+        rec["calls"].append({"hostname": None, "path": "/c-none"})
+        rec["calls"].append({"hostname": "child.invalid", "path": "/c1"})
+        target.write_text(json.dumps(rec), encoding="utf-8")
+        session_calls.append(self._no_host_call("/n2"))
+        obs._write_run_log(running=True)
+        running = self._record("rr-nohost")
+        self.assertEqual(running["run_state"], "running")
+        self.assertEqual(self._paths("rr-nohost"), ["/n1", "/o1", "/n2", "/c-none", "/c1"])
+        self._check_option_a(running, 2, 3, "running, with another process")
+        obs.uninstall()
+        final = self._record("rr-nohost")
+        self.assertNotIn("run_state", final)
+        self.assertNotIn("update_interval_ms", final)
+        self.assertEqual(self._paths("rr-nohost"), ["/n1", "/o1", "/n2", "/c-none", "/c1"])
+        self._check_option_a(final, 2, 3, "final")
+
+    def test_the_first_no_host_call_is_written_at_once_and_only_the_first(self) -> None:
+        # A child process of the run can add its calls only to a record the
+        # owner has written, so the owner does not wait for the interval.
+        self._owner("rr-nohost-note")
+        rec = self._no_host_call("/n1")
+        obs._note_running(rec)
+        first = self._record("rr-nohost-note")
+        self.assertEqual(first["run_state"], "running")
+        self._check_option_a(first, 0, 1, "first no-host call")
+        # Negative: a second no-host call is not a new destination. It waits
+        # for the next update.
+        obs._note_running(self._no_host_call("/n2"))
+        self.assertEqual(self._paths("rr-nohost-note"), ["/n1"])
+        obs._write_run_log(running=True)
+        self._check_option_a(self._record("rr-nohost-note"), 0, 2, "next update")
+
+    def test_non_owner_of_the_same_run_appends_and_keeps_run_state(self) -> None:
+        os.environ["VANTIO_RUN_ID"] = "run-app"
+        os.environ["VANTIO_RUN_RECORD_OWNER_PID"] = str(os.getpid() + 1)
+        self.runs.mkdir(parents=True)
+        target = self.runs / "rr-app.json"
+        owners = {"vantio_run_log": "1", "trace_id": "rr-app", "run_id": "run-app", "run_state": "running",
+                  "started_at": "2000-01-01T00:00:00+00:00", "calls": [{"hostname": "owner.invalid", "path": "/o"}]}
+        target.write_text(json.dumps(owners), encoding="utf-8")
+        obs.install("rr-app")
+        obs.start_running_record()
+        self._post("/v1/a")
+        obs.uninstall()
+        self.assertEqual(self._paths("rr-app"), ["/o", "/v1/a"])
+        self.assertEqual(self._record("rr-app")["run_state"], "running")
+        # Negative: the owner has finished. A late running write by a
+        # non-owner adds its new call once and does not bring run_state back.
+        del owners["run_state"]
+        target.write_text(json.dumps(owners), encoding="utf-8")
+        obs.install("rr-app")
+        obs.start_running_record()
+        self._fake_call("/late")
+        obs._write_run_log(running=True)
+        obs._write_run_log(running=True)
+        self.assertEqual(self._paths("rr-app"), ["/o", "/late"])
+        self.assertNotIn("run_state", self._record("rr-app"))
+        self.assertNotIn("update_interval_ms", self._record("rr-app"))
 
     def test_odd_interval_values_never_lose_the_final_record(self) -> None:
         script = self._script("one.py", _ONE_CALL)

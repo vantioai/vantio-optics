@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const require = createRequire(import.meta.url);
@@ -161,9 +161,13 @@ const EXIT_WAIT_MS = 30000;
 
 // Start `vantio run ...`. Child output is collected so a test can wait on it.
 function startRun(args, h, extra = {}, nodeArgs = []) {
+  // detached: no controlling terminal, as under a supervisor. SIGINT and
+  // SIGHUP sent to the wrapper alone are then passed on. A terminal
+  // foreground group would treat those two as already delivered (VAN-402).
   const proc = spawn(process.execPath, [...nodeArgs, CLI_PATH, "run", ...args], {
     env: envFor(h, extra),
     stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
   });
   const run = { proc, stdout: "", stderr: "" };
   started.procs.add(proc);
@@ -904,6 +908,147 @@ process.exit(4);
     const run = startRun(["sh", "-c", "exit 0"], h, { VANTIO_TRACE_ID: "caller-chosen-id" });
     assert.equal((await run.exited).code, 0);
     assert.deepEqual(runFiles(h), ["caller-chosen-id.json"]);
+    rmSync(h.home, { recursive: true, force: true });
+  });
+});
+
+// VAN-732: ported from open-core (75dd2b26), where this suite was added.
+// VAN-394 (owner decision, option A) with VAN-458: a call with no known host
+// stays in `calls`, and the running record and the final record both leave it
+// out of the call count, the host list and the byte totals.
+describe("running and final records leave calls with no known host out of the counts", () => {
+  // A stand-in curl on PATH. It makes no network call.
+  function standInCurl() {
+    const dir = tempDir("van394-458-bin-");
+    writeFileSync(join(dir, "curl"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(dir, "curl"), 0o755);
+    return dir;
+  }
+
+  function checkOptionA(log, what) {
+    const known = log.calls.filter((c) => c.hostname);
+    const noHost = log.calls.length - known.length;
+    assert.equal(noHost, 1, `${what}: the no-host call is kept in calls`);
+    assert.ok(known.length >= 1, `${what}: the known-host call is kept`);
+    assert.equal(log.summary.total_calls, known.length, `${what}: total_calls`);
+    assert.equal(log.summary.calls_without_host, 1, `${what}: calls_without_host`);
+    assert.deepEqual(log.summary.hosts, ["127.0.0.1"], `${what}: hosts`);
+    return log;
+  }
+
+  async function runningRecord(h) {
+    return until(() => {
+      const files = runFiles(h);
+      if (!files.length) return null;
+      try {
+        const log = JSON.parse(readFileSync(join(h.runs, files[0]), "utf8"));
+        return log.run_state === "running" && log.calls.length >= 2 ? log : null;
+      } catch { return null; }
+    }, "a running record with both calls");
+  }
+
+  async function check(run, h, pid, what) {
+    const running = checkOptionA(await runningRecord(h), `${what} running record`);
+    assert.equal(running.run_state, "running");
+    // A reader sees the same counts while the program runs.
+    const report = JSON.parse(runCli(["discover", "--json"], h).stdout);
+    assert.equal(report.running_runs, 1);
+    assert.equal(report.calls_without_host, 1);
+    assert.deepEqual(report.hosts.map((row) => row.host), ["127.0.0.1"]);
+    run.proc.kill("SIGTERM");
+    const { code, signal } = await run.exited;
+    assert.equal(signal, null);
+    assert.equal(code, 0);
+    await until(() => !alive(pid), "the program to be gone", 5000);
+    const final = checkOptionA(readOnlyRun(h), `${what} final record`);
+    assert.equal(final.run_state, undefined, "the final record is not marked running");
+    assert.equal(final.update_interval_ms, undefined);
+    return { running, final };
+  }
+
+  test("node: the running record and the final record count by the same rule", async () => {
+    const h = newHome();
+    const dir = tempDir("van394-458-agent-");
+    writeFileSync(join(dir, "agent.cjs"), `
+const http = require("node:http");
+const { spawnSync } = require("node:child_process");
+process.on("SIGTERM", () => process.exit(0));
+spawnSync("curl", ["-K", "/dev/null", "-d", "abc"], { stdio: "ignore" });
+const req = http.request({ host: "127.0.0.1", port: process.argv[2], path: "/v1/known", method: "POST" }, (res) => {
+  res.resume();
+  res.on("end", () => console.log("ready " + process.pid));
+});
+req.end("{}");
+setInterval(() => {}, 1000);
+`);
+    const run = startRun(["node", join(dir, "agent.cjs"), String(standInPort)], h, { PATH: `${standInCurl()}:${process.env.PATH}` });
+    const pid = await run.childPid();
+    const { running, final } = await check(run, h, pid, "node");
+    // The fields only the Node writer has follow the rule too.
+    for (const log of [running, final]) {
+      assert.deepEqual(Object.keys(log.summary.by_host), ["127.0.0.1"]);
+      assert.equal(log.summary.by_host["127.0.0.1"].calls, log.summary.total_calls);
+      assert.ok(!Object.keys(log.summary.by_host).includes("unknown"));
+    }
+    rmSync(h.home, { recursive: true, force: true });
+  });
+
+  test("python: the running record and the final record count by the same rule", { skip: !hasPython }, async () => {
+    const h = newHome();
+    const dir = tempDir("van394-458-agent-");
+    writeFileSync(join(dir, "agent.py"), `
+import os, signal, subprocess, sys, time, urllib.request
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+subprocess.run(["curl", "-K", "/dev/null", "-d", "abc"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/v1/known" % sys.argv[1], data=b"{}"), timeout=5).read()
+print("ready", os.getpid(), flush=True)
+while True:
+    time.sleep(0.05)
+`);
+    const run = startRun(["python3", join(dir, "agent.py"), String(standInPort)], h, {
+      PYTHONPATH: SDK_PY,
+      PATH: `${standInCurl()}:${process.env.PATH}`,
+    });
+    const pid = await run.childPid();
+    const { running, final } = await check(run, h, pid, "python");
+    for (const log of [running, final]) {
+      assert.equal(log.summary.opticsStatus, "SUCCESS");
+      assert.equal(log.calls.find((c) => !c.hostname).opticsStatus, "NOT_OBSERVED", "no success word for the no-host call");
+    }
+    rmSync(h.home, { recursive: true, force: true });
+  });
+
+  test("negative: a run with only known-host calls has no no-host count", async () => {
+    const h = newHome();
+    const dir = tempDir("van394-458-known-");
+    writeFileSync(join(dir, "agent.cjs"), `
+const http = require("node:http");
+process.on("SIGTERM", () => process.exit(0));
+const req = http.request({ host: "127.0.0.1", port: process.argv[2], path: "/v1/known", method: "POST" }, (res) => {
+  res.resume();
+  res.on("end", () => console.log("ready " + process.pid));
+});
+req.end("{}");
+setInterval(() => {}, 1000);
+`);
+    const run = startRun(["node", join(dir, "agent.cjs"), String(standInPort)], h);
+    const pid = await run.childPid();
+    const running = await until(() => {
+      const files = runFiles(h);
+      if (!files.length) return null;
+      try {
+        const log = JSON.parse(readFileSync(join(h.runs, files[0]), "utf8"));
+        return log.run_state === "running" && log.calls.length >= 1 ? log : null;
+      } catch { return null; }
+    }, "a running record with the known-host call");
+    assert.equal(running.summary.calls_without_host, 0);
+    assert.equal(running.summary.total_calls, running.calls.length);
+    run.proc.kill("SIGTERM");
+    assert.equal((await run.exited).code, 0);
+    await until(() => !alive(pid), "the program to be gone", 5000);
+    const final = readOnlyRun(h);
+    assert.equal(final.summary.calls_without_host, 0);
+    assert.equal(final.summary.total_calls, final.calls.length);
     rmSync(h.home, { recursive: true, force: true });
   });
 });

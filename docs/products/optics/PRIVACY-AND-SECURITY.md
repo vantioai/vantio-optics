@@ -76,7 +76,7 @@ Reviewers should treat `~/.vantio` as local operational data, readable by the us
 
 ## Demo files
 
-`vantio demo` writes a normal run file for host `optics-demo.invalid`. In this source tree it carries `origin` `"demo"`, and the Node, Python and `vantio run` writers carry `origin` `"real"`. A file with no `origin` (an older file, or one you wrote by hand) reads as `origin: unknown`. Readers do not count it as real traffic, and `vantio export` leaves demo and unknown files out unless you pass `--include-demo` or `--include-unknown`. Discover, search, tail, diff, and prove still list every file. `origin` is a field in a local JSON file: anyone who can write the file can set it.
+`vantio demo` writes a normal run file for host `optics-demo.invalid`. In this source tree it carries `origin` `"demo"`, and the Node, Python and `vantio run` writers carry `origin` `"real"`. A file with no `origin` (an older file, or one you wrote by hand) reads as `origin: unknown`. Readers do not count it as real traffic, and `vantio export` leaves demo and unknown files out unless you pass `--include-demo` or `--include-unknown`. `discover`, `search`, `coverage` and `destinations` leave demo files out unless you pass `--include-demo`. `tail`, `diff` and `prove` still list every file. `origin` is a field in a local JSON file: anyone who can write the file can set it.
 
 ## Proof export
 

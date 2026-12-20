@@ -155,6 +155,33 @@ test("negative: a cite names the package it follows, so a stale SDK or MCP cite 
   assert.deepEqual(cites.filter((c) => c.version !== tree[c.family]).map((c) => c.version), ["0.2.4", "0.1.2"]);
 });
 
+test("VAN-729: publishing.md names the archived open-core tree and keeps publish disabled", () => {
+  const page = read("docs/publishing.md");
+  assert.match(page, /vantio-open-core` is a private archive at `0ec6bf815d2f17ada6534d35c3446203886abca1`/);
+  assert.match(page, /It is no longer a publishing source/);
+  assert.match(page, /publish jobs stay disabled with `if: false`/);
+  assert.doesNotMatch(page, /vantio-open-core` is the publishing source/);
+  assert.doesNotMatch(page, /Freeze while open-core publishes/);
+});
+
+test("negative: a publishing page that still names open-core as the publishing source fails", () => {
+  const stale = "Until the trusted publishers point here, `vantioai/vantio-open-core` is the publishing source.";
+  assert.match(stale, /vantio-open-core` is the publishing source/);
+  assert.doesNotMatch(read("docs/publishing.md"), /vantio-open-core` is the publishing source/);
+});
+
+test("VAN-516: privacy docs say discover leaves demo runs out", () => {
+  const page = read(`${MANUAL}/PRIVACY-AND-SECURITY.md`);
+  assert.match(page, /`discover`, `search`, `coverage` and `destinations` leave demo files out unless you pass `--include-demo`/);
+  assert.doesNotMatch(page, /Discover, search, tail, diff, and prove still list every file/);
+});
+
+test("negative: a privacy page that says discover lists every demo file fails the VAN-516 check", () => {
+  const stale = "Discover, search, tail, diff, and prove still list every file.";
+  assert.match(stale, /Discover, search, tail, diff, and prove still list every file/);
+  assert.doesNotMatch(read(`${MANUAL}/PRIVACY-AND-SECURITY.md`), /Discover, search, tail, diff, and prove still list every file/);
+});
+
 test("VAN-645: no doc says the CLI readers ignore VANTIO_HOME", () => {
   const stale = [
     /VANTIO_HOME` is ignored/,
