@@ -8,7 +8,8 @@
 // hard timeout so it can never block, slow, or crash the agent.
 //
 // Opt in:  VANTIO_TELEMETRY=1
-// Opt out (when opted in): VANTIO_TELEMETRY_DISABLED=1  or  DO_NOT_TRACK=1
+// Opt out (when opted in): VANTIO_TELEMETRY_DISABLED or DO_NOT_TRACK set to
+// any value other than empty, "0" or "false" (trimmed, case-insensitive).
 
 "use strict";
 
@@ -38,13 +39,25 @@ const _fetch = typeof globalThis.fetch === "function" ? globalThis.fetch : undef
 // Fields explicitly allowed onto the wire. Anything not in this whitelist is
 // never transmitted — a deliberate guard against accidentally leaking content.
 //
+// An opt-out variable counts as set for any value other than unset, empty,
+// "0" or "false" (trimmed, case-insensitive). This follows the usual
+// DO_NOT_TRACK rule and fails safe: "true", "yes", "on" or any value we do not
+// recognize turns telemetry off.
+function optOutSet(value) {
+  if (value === undefined || value === null) return false;
+  const v = String(value).trim().toLowerCase();
+  return v !== "" && v !== "0" && v !== "false";
+}
+
 // Telemetry is disabled by default. Only enabled when VANTIO_TELEMETRY=1 is
-// explicitly set. VANTIO_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1 always
-// override the opt-in (useful when opt-in is set system-wide and a user wants
-// to override it for a specific invocation).
+// explicitly set. The opt-in stays exact: only "1" turns telemetry on, so a
+// value we do not recognize never starts collection. VANTIO_TELEMETRY_DISABLED
+// or DO_NOT_TRACK (see optOutSet) always override the opt-in (useful when
+// opt-in is set system-wide and a user wants to override it for a specific
+// invocation).
 function telemetryDisabled() {
-  if (process.env.VANTIO_TELEMETRY_DISABLED === "1") return true;
-  if (process.env.DO_NOT_TRACK === "1") return true;
+  if (optOutSet(process.env.VANTIO_TELEMETRY_DISABLED)) return true;
+  if (optOutSet(process.env.DO_NOT_TRACK)) return true;
   // Not opted in → disabled.
   if (process.env.VANTIO_TELEMETRY !== "1") return true;
   return false;
@@ -113,4 +126,4 @@ function sendTelemetry(payload = {}) {
   }
 }
 
-module.exports = { sendTelemetry, telemetryDisabled };
+module.exports = { sendTelemetry, telemetryDisabled, optOutSet };

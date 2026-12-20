@@ -309,6 +309,8 @@ class VantioPolicy:
     shadowing the module-level ``redact_pii()`` function.
     """
     enforce: bool = False
+    # Accepted for compatibility only. Optics never acts on it: it stores no
+    # prompts or completions and does not redact request text.
     pii_redact: bool = False
     pii_types: List[str] = field(default_factory=lambda: ["ssn", "email", "credit_card", "phone"])
     allowed_hosts: List[str] = field(default_factory=list)
@@ -395,6 +397,9 @@ def redact_pii(
     This writes a loud line and returns the original text with an empty
     redaction list. Phantom Engine is in development (Roadmap).
     """
+    # Intentionally a no-op. Optics stores no prompts or completions, so there
+    # is nothing for it to scrub. The function and its pii_types argument stay
+    # so existing callers keep working. It does not remove PII from text.
     del pii_types
     sys.stderr.write(
         "[ ∅ VANTIO ] redact_pii does not rewrite request text. "
