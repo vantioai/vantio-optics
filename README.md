@@ -62,6 +62,7 @@ Optics records. It does not enroll a system and does not apply policy. A call Op
 - [Install and versions](docs/products/optics/INSTALLATION.md)
 - [Quickstart](docs/products/optics/QUICKSTART.md)
 - [Public manual](docs/products/optics/README.md)
+- [Recipes for coding agents](docs/products/optics/recipes/README.md) (Roadmap: Claude Code, Gemini CLI, Codex CLI, Aider, OpenHands)
 - [Publishing](docs/publishing.md) (manual, disabled)
 
 ## Links
