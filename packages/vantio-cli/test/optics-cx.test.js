@@ -281,28 +281,42 @@ describe("empty results and usage errors", () => {
     }
   });
 
-  test("a corrupt run file is skipped, and exit 1 only when named, without a stack", async () => {
+  test("a corrupt run file is skipped alongside valid runs; exit 1 only when named", async () => {
     const home = mkdtempSync(join(tmpdir(), "vantio-corrupt-"));
     const dir = join(home, ".vantio", "runs");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "0xbroken.json"), "{");
+    writeRun(home, "0xgood", [call(200, true)]);
+    writeFileSync(join(dir, "0xbroken.json"), "{ not valid json");
     try {
       // A run the user named (VAN-404).
       for (const args of [
         ["prove", "--run=0xbroken"],
         ["diff", "0xbroken", "0xbroken"],
+        ["search", "openai", "--run=0xbroken"],
       ]) {
         const result = await runCli(args, { HOME: home });
         assert.equal(result.code, 1, args.join(" "));
         assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, STACK);
       }
-      // Not named: skipped with one line, exit 2 (VAN-404).
-      for (const args of [["search", "openai"], ["tail"], ["discover"]]) {
+      // Bulk readers: one stderr line, exit 2, valid runs still returned (VAN-404).
+      for (const [args, expectStdout] of [
+        [["prove", "--list"], /0xgood/],
+        [["prove", "--list", "--json"], /"trace_id": "0xgood"/],
+        [["search", "openai"], /api\.openai\.com/],
+        [["search", "openai", "--json"], /"optics_status": "SUCCESS"/],
+        [["discover"], /api\.openai\.com/],
+        [["discover", "--json"], /"scanned_runs": 1/],
+        [["tail"], /0xgood/],
+      ]) {
         const result = await runCli(args, { HOME: home });
-        assert.equal(result.code, 2, args.join(" "));
+        assert.equal(result.code, 2, `${args.join(" ")} ${result.stderr}`);
         assert.match(result.stderr, /skipped .*0xbroken\.json: could not read the file/);
+        assert.match(result.stdout, expectStdout, args.join(" "));
         assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, STACK);
       }
+      const listed = JSON.parse((await runCli(["prove", "--list", "--json"], { HOME: home })).stdout);
+      assert.equal(listed.skipped_records, 1);
+      assert.deepEqual(listed.runs.map((r) => r.trace_id), ["0xgood"]);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
