@@ -1153,6 +1153,7 @@ function listRuns(dir, asJson = false) {
           const loaded = readJsonFile(join(dir, f));
           if (loaded.unreadable || loaded.corrupt) {
             skippedRecords++;
+            markSkipped();
             process.stderr.write(skippedLine("prove", join(dir, f), skipUnreadable(loaded.error)));
             return null;
           }
