@@ -1,0 +1,9 @@
+[1:v]format=yuv420p,setsar=1[still];
+[0:v][still]overlay=eof_action=pass:enable='gte(t,24.183)'[v0];
+[v0]drawbox=x=0:y=48:w=iw:h=220:color=black:t=fill:enable='between(t,19.800,24.600)'[v1];
+[v1]drawbox=x=0:y=1310:w=iw:h=250:color=black:t=fill:enable='between(t,19.800,24.600)'[v2];
+[v2]drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile=docs/social/optics-pin-2026-12/evidence/captions/mark1.txt:fontsize=40:fontcolor=white:x=(w-text_w)/2:y=64:enable='between(t,19.800,24.600)'[d0];
+[d0]drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile=docs/social/optics-pin-2026-12/evidence/captions/mark2.txt:fontsize=40:fontcolor=white:x=(w-text_w)/2:y=140:enable='between(t,19.800,24.600)'[d1];
+[d1]drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile=docs/social/optics-pin-2026-12/evidence/captions/sum1.txt:fontsize=36:fontcolor=white:x=(w-text_w)/2:y=1330:enable='between(t,19.800,24.600)'[d2];
+[d2]drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile=docs/social/optics-pin-2026-12/evidence/captions/sum2.txt:fontsize=40:fontcolor=white:x=(w-text_w)/2:y=1400:enable='between(t,19.800,24.600)'[d3];
+[d3]drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:textfile=docs/social/optics-pin-2026-12/evidence/captions/sum3.txt:fontsize=34:fontcolor=white:x=(w-text_w)/2:y=1488:enable='between(t,19.800,24.600)'[out]
