@@ -41,14 +41,14 @@ Do this once per environment name: `npm-publish`, `mcp-registry-publish`, `pypi`
 6. Click **Configure environment**.
 7. Optional, recommended: under **Deployment protection rules**, check **Required reviewers**. Add yourself. Leave **Prevent self-review** unchecked unless a second reviewer will approve every dispatch.
 8. Leave **Wait timer** unchecked. Wait minutes: none.
-9. Leave **Allow administrators to bypass configured protection rules** checked, unless you want a hard gate.
+9. Set **Allow administrators to bypass configured protection rules** to none. Leave it unchecked.
 10. Under **Deployment branches and tags**, choose **Selected branches and tags**.
 11. Click **Add deployment branch or tag rule**.
 12. **Ref type**: `Branch`. **Name pattern**: `main`. Click **Add rule**.
 13. Do **not** add environment secrets. Do **not** add environment variables. These jobs use OIDC, not stored tokens.
 14. Repeat steps 4–13 for the other two environment names.
 
-After this, the Environments page lists exactly:
+After this, the Environments page lists:
 
 - `npm-publish`
 - `mcp-registry-publish`
@@ -141,7 +141,7 @@ You already created the `mcp-registry-publish` environment in section 1. No furt
 ## 5. What not to do
 
 - Do not add `NPM_TOKEN`, `NODE_AUTH_TOKEN`, `PYPI_TOKEN`, or an MCP token to repository secrets or environment secrets.
-- Do not dispatch `publish.yml` until billing is restored, CI is green, this runbook is done, and you intend to publish `@vantio/cli@0.4.0`, `@vantio/agent-sdk@0.3.0`, `@vantio/optics-mcp@0.2.0`, and `vantio-agent-sdk==3.2.0`.
+- Do not dispatch `publish.yml` until billing is restored, CI is green, this runbook is done, and you intend to publish `@vantio/cli@0.5.0`, `@vantio/agent-sdk@0.4.0`, `@vantio/optics-mcp@0.3.0`, and `vantio-agent-sdk==3.2.0`.
 - Do not dispatch from a branch other than `main`. The workflow checks `GITHUB_WORKFLOW_REF` = `vantioai/vantio-optics/.github/workflows/publish.yml@refs/heads/main`.
 - Do not use a self-hosted runner. npm trusted publishing requires a GitHub-hosted runner. The workflow uses `ubuntu-latest`.
 
@@ -154,7 +154,30 @@ This runbook does not dispatch. When you do:
 1. Open https://github.com/vantioai/vantio-optics/actions/workflows/publish.yml
 2. Click **Run workflow**.
 3. **Use workflow from**: Branch `main`.
-4. Click **Run workflow**.
-5. If environments have required reviewers, approve `npm-publish`, then `mcp-registry-publish`, then `pypi` as each job waits.
+4. Leave **dry_run** checked for the first dispatch. The default is true, so the jobs pack and check and do not upload.
+5. Click **Run workflow**.
+6. If environments have required reviewers, approve `npm-publish`, then `mcp-registry-publish`, then `pypi` as each job waits.
+7. When you intend to upload, dispatch again and uncheck **dry_run**.
 
 A version already on the registry is skipped. A re-dispatch after a partial failure publishes only the rest.
+
+---
+
+## 7. After a publish
+
+Check npm provenance and PyPI attestations. These commands read the registry. They do not publish.
+
+```bash
+npm view @vantio/cli@0.5.0 dist.attestations
+npm view @vantio/agent-sdk@0.4.0 dist.attestations
+npm view @vantio/optics-mcp@0.3.0 dist.attestations
+npm audit signatures
+```
+
+`npm view` should show attestations for each published version. `npm audit signatures` checks registry signatures for the installed packages.
+
+For PyPI attestations, open the published files and confirm each file shows a provenance attestation from the `pypi` environment:
+
+- https://pypi.org/project/vantio-agent-sdk/3.2.0/#files
+- https://pypi.org/integrity/vantio-agent-sdk/3.2.0/vantio_agent_sdk-3.2.0-py3-none-any.whl/provenance
+- https://pypi.org/integrity/vantio-agent-sdk/3.2.0/vantio_agent_sdk-3.2.0.tar.gz/provenance

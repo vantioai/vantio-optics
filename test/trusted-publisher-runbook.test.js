@@ -30,9 +30,13 @@ test("the trusted-publisher runbook is in the tree and names the filled values",
     "https://github.com/vantioai/vantio-optics/settings/environments",
     "https://pypi.org/manage/project/vantio-agent-sdk/settings/publishing/",
     "GitHub OIDC",
+    "npm audit signatures",
+    "attestations",
   ]) {
     assert.ok(page.includes(value), `missing ${value}`);
   }
+  assert.match(page, /Allow administrators to bypass configured protection rules.*(?:none|unchecked|off)/i);
+  assert.doesNotMatch(page, /lists exactly/);
   assert.match(readFileSync(join(ROOT, "docs/publishing.md"), "utf8"), /docs\/publishing-trusted-publishers\.md/);
 });
 
@@ -44,4 +48,6 @@ test("negative: a runbook that omits the pypi environment or stores a token fail
   assert.match(withToken, /NPM_TOKEN/);
   assert.doesNotMatch(page, /secrets\.(NPM_TOKEN|PYPI_TOKEN|NODE_AUTH_TOKEN)/);
   assert.match(page, /Do \*\*not\*\* add environment secrets/);
+  const withBypass = page.replace(/Allow administrators to bypass configured protection rules[^\n]*/, "Leave Allow administrators to bypass configured protection rules checked");
+  assert.match(withBypass, /bypass configured protection rules checked/);
 });

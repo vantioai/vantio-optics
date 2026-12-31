@@ -210,6 +210,23 @@ test("the server.json check passes on this tree and fails on a mismatch", () => 
   }
 });
 
+test("publish.yml serializes runs, defaults to dry-run, checks tag versions, and pins npm", () => {
+  assert.match(PUBLISH, /^concurrency:\n {2}group: publish-\$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: false$/m);
+  assert.match(PUBLISH, /dry_run:\n(?: {8}.+\n)* {8}default: true/);
+  assert.match(PUBLISH, /npm install -g npm@11\.21\.3/);
+  assert.doesNotMatch(PUBLISH, /npm install -g npm@11\n/);
+  assert.match(PUBLISH, /GITHUB_REF/);
+  assert.match(PUBLISH, /package\.json/);
+  assert.match(PUBLISH, /pyproject\.toml/);
+  assert.match(PUBLISH, /inputs\.dry_run/);
+});
+
+test("negative: a missing concurrency group, a dry-run default of false, or npm@11 is caught", () => {
+  assert.doesNotMatch("on:\n  workflow_dispatch:\n", /cancel-in-progress: false/);
+  assert.doesNotMatch("default: false", /default: true/);
+  assert.match("npm install -g npm@11\n", /npm install -g npm@11\n/);
+});
+
 test("negative: a disabled MCP job, a missing publish-npm need, a token or an unpinned publisher is caught", () => {
   const block = jobBlock(PUBLISH, MCP_JOB);
   const disabled = `    if: false\n${block}`;
