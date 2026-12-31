@@ -3382,7 +3382,12 @@ function liveToExportEvent(event) {
 // call. A one-shot export sends such a call as a flagged observation plus a
 // new_destination event; --follow does the same, so every call has its span.
 function liveToExportEvents(event) {
-  const observation = liveToExportEvent(Object.assign({}, event, { kind: "observation" }));
+  const observationEvent = Object.assign({}, event, { kind: "observation" });
+  // Object.assign copies enumerable keys only. lineKey stays off JSON, so copy it here.
+  if (event && event.lineKey) {
+    Object.defineProperty(observationEvent, "lineKey", { value: event.lineKey, enumerable: false });
+  }
+  const observation = liveToExportEvent(observationEvent);
   if (event.kind !== "new_destination") return [observation];
   const trace = event.trace_id || `${event.program}\n${event.destination}`;
   const alert = Object.assign(liveToExportEvent(event), {
