@@ -1,0 +1,64 @@
+{
+  "schema": "vantio.docs-source.public-exports/v1",
+  "note": "Ported from vantio-open-core docs/governance/PUBLIC-EXPORTS.json (main a56bdfe2). Each package's names must be in that package's README, the doc that ships with it.",
+  "removed": ["VantioSession", "VANTIO_PROXY_ENDPOINT"],
+  "historical_heading": "removed|breaking|migrate|old \\(v2|from python v2",
+  "removed_docs": [
+    "README.md",
+    "packages/vantio-cli/README.md",
+    "packages/vantio-agent-sdk/README.md",
+    "packages/vantio-agent-sdk-py/README.md",
+    "packages/vantio-optics-mcp/README.md",
+    "docs/products/optics/AI-GUIDE.md",
+    "docs/products/optics/INSTALLATION.md",
+    "docs/products/optics/NODE-GUIDE.md",
+    "docs/products/optics/PYTHON-GUIDE.md",
+    "docs/products/optics/QUICKSTART.md",
+    "docs/products/optics/README.md",
+    "docs/products/optics/TROUBLESHOOTING.md",
+    "docs/products/optics/UPGRADE-ROLLBACK-UNINSTALL.md",
+    "docs/products/optics/USER-MANUAL.md"
+  ],
+  "packages": [
+    {
+      "id": "node-sdk",
+      "source": "packages/vantio-agent-sdk/src/index.ts",
+      "kind": "ts-export",
+      "doc": "packages/vantio-agent-sdk/README.md",
+      "names": [
+        "VantioContext",
+        "WithVantioOptions",
+        "VantioEventPayload",
+        "VantioActionTaken",
+        "VantioPolicy",
+        "DEFAULT_POLICY",
+        "normalizePolicy",
+        "withVantio",
+        "shield",
+        "getCurrentTraceId",
+        "getCurrentContext",
+        "reportAnomaly",
+        "FetchPolicyOptions",
+        "fetchPolicy",
+        "RedactionResult",
+        "redactPII"
+      ]
+    },
+    {
+      "id": "python-sdk",
+      "source": "packages/vantio-agent-sdk-py/vantio/__init__.py",
+      "kind": "python-all",
+      "doc": "packages/vantio-agent-sdk-py/README.md",
+      "names": [
+        "shield",
+        "report_anomaly",
+        "get_current_trace_id",
+        "VantioContext",
+        "fetch_policy",
+        "redact_pii",
+        "VantioPolicy",
+        "RedactionResult"
+      ]
+    }
+  ]
+}

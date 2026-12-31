@@ -1,0 +1,267 @@
+{
+  "schema": "vantio.docs-source.env-vars/v1",
+  "note": "Ported from vantio-open-core docs/governance/ENV-VARS.json (main a56bdfe2). Every VANTIO_* or DO_NOT_TRACK name in the runtime source below must be listed and read. A public name must be in each doc listed for it. An internal or removed name needs a reason.",
+  "scan": [
+    "packages/vantio-cli/bin",
+    "packages/vantio-agent-sdk/src",
+    "packages/vantio-agent-sdk-py/vantio",
+    "packages/vantio-optics-mcp/src",
+    "packages/vantio-optics-mcp/bin",
+    "extensions/vantio-optics/extension.js"
+  ],
+  "vars": [
+    {
+      "name": "DO_NOT_TRACK",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md",
+        "packages/vantio-agent-sdk-py/README.md",
+        "docs/products/optics/TELEMETRY.md"
+      ]
+    },
+    {
+      "name": "VANTIO_API_KEY",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-agent-sdk/README.md",
+        "docs/products/optics/PRIVACY-AND-SECURITY.md"
+      ]
+    },
+    {
+      "name": "VANTIO_AUDIT_MODE",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-agent-sdk/README.md",
+        "packages/vantio-agent-sdk-py/README.md",
+        "docs/products/optics/NODE-GUIDE.md"
+      ]
+    },
+    {
+      "name": "VANTIO_CLI_VERSION",
+      "audience": "internal",
+      "reason": "Set by vantio run so the Python SDK writes cli_version in its run record. Not a customer setting."
+    },
+    {
+      "name": "VANTIO_CLOUD_INGEST",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-agent-sdk/README.md",
+        "packages/vantio-agent-sdk-py/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_EXPORT_JSONL",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_EXPORT_OTLP",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_EXPORT_OTLP_GRPC",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_EXPORT_SYSLOG",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_EXPORT_WEBHOOK",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_EXPORT_WEBHOOK_TOKEN",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_EXTRA_LLM_HOSTS",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md",
+        "docs/products/optics/SUPPORTED-PATHS.md"
+      ]
+    },
+    {
+      "name": "VANTIO_HOME",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md",
+        "docs/products/optics/INSTALLATION.md"
+      ]
+    },
+    {
+      "name": "VANTIO_IDENTITY",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-agent-sdk/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_INGEST_URL",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-agent-sdk/README.md",
+        "packages/vantio-agent-sdk-py/README.md",
+        "docs/products/optics/TELEMETRY.md"
+      ]
+    },
+    {
+      "name": "VANTIO_JSON",
+      "audience": "public",
+      "docs": [
+        "docs/products/optics/NODE-GUIDE.md"
+      ]
+    },
+    {
+      "name": "VANTIO_LIVE_JOURNAL_MAX_BYTES",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_MCP_AWARENESS",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_MCP_INJECTION",
+      "audience": "removed",
+      "reason": "Removed withhold setting (VAN-583). vantio run reads it only to say once on stderr that `block` is ignored, and sets `log` for its children. scripts/check_packed_claims.mjs keeps the `=block` form out of shipped prose."
+    },
+    {
+      "name": "VANTIO_MCP_LIB",
+      "audience": "internal",
+      "reason": "Override path for the in-process MCP awareness library, read by mcp-awareness-paths.js. Not a customer setting."
+    },
+    {
+      "name": "VANTIO_MCP_MODE",
+      "audience": "removed",
+      "reason": "Removed withhold setting (VAN-583). vantio run reads it only to say once on stderr that `enforce` is ignored, and sets `observe` for its children. scripts/check_packed_claims.mjs keeps the `=enforce` form out of shipped prose."
+    },
+    {
+      "name": "VANTIO_MCP_POLICY",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_MCP_RUG_PULL",
+      "audience": "removed",
+      "reason": "Removed withhold setting (VAN-583). vantio run reads it only to say once on stderr that `block` is ignored, and sets `log` for its children. scripts/check_packed_claims.mjs keeps the `=block` form out of shipped prose."
+    },
+    {
+      "name": "VANTIO_MCP_RULES_NOTED",
+      "audience": "internal",
+      "reason": "Set by vantio run after its one stderr note that allow/deny rules in VANTIO_MCP_POLICY are ignored, so child processes do not repeat it. Not a customer setting."
+    },
+    {
+      "name": "VANTIO_PROC_SAMPLE_INTERVAL_MS",
+      "audience": "public",
+      "docs": [
+        "docs/products/optics/KNOWN-LIMITATIONS.md"
+      ]
+    },
+    {
+      "name": "VANTIO_RUN_ID",
+      "audience": "internal",
+      "reason": "Read by the Python hook to mark processes of one run in the run record. No shipped command sets it. Not a customer setting."
+    },
+    {
+      "name": "VANTIO_RUN_ISSUED_TRACE_ID",
+      "audience": "internal",
+      "reason": "Set by vantio run to the trace id it gave the program, so a nested vantio run takes its own id. Not a customer setting."
+    },
+    {
+      "name": "VANTIO_RUN_RECORD_INTERVAL_MS",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_RUN_RECORD_MAX_CALLS",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md"
+      ]
+    },
+    {
+      "name": "VANTIO_RUN_RECORD_OWNER_PID",
+      "audience": "internal",
+      "reason": "Set by the run hook so only the first process of a run writes the running record. Not a customer setting."
+    },
+    {
+      "name": "VANTIO_SOAK_LOCAL",
+      "audience": "internal",
+      "reason": "Soak harness flag read by the CLI interceptor. Not a supported customer setting."
+    },
+    {
+      "name": "VANTIO_SUMMARY",
+      "audience": "public",
+      "docs": [
+        "docs/products/optics/NODE-GUIDE.md"
+      ]
+    },
+    {
+      "name": "VANTIO_TELEMETRY",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md",
+        "packages/vantio-agent-sdk-py/README.md",
+        "docs/products/optics/TELEMETRY.md"
+      ]
+    },
+    {
+      "name": "VANTIO_TELEMETRY_DISABLED",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md",
+        "packages/vantio-agent-sdk-py/README.md",
+        "docs/products/optics/TELEMETRY.md"
+      ]
+    },
+    {
+      "name": "VANTIO_TRACE_ID",
+      "audience": "public",
+      "docs": [
+        "docs/products/optics/NODE-GUIDE.md",
+        "docs/products/optics/RECORD-REFERENCE.md"
+      ]
+    },
+    {
+      "name": "VANTIO_UNMASK",
+      "audience": "public",
+      "docs": [
+        "packages/vantio-cli/README.md",
+        "docs/products/optics/PRIVACY-AND-SECURITY.md"
+      ]
+    },
+    {
+      "name": "VANTIO_UNMASK_WARNED",
+      "audience": "internal",
+      "reason": "Set after the VANTIO_UNMASK warning prints once, so child processes do not print it again. Not a customer setting."
+    }
+  ]
+}

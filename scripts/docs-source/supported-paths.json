@@ -1,0 +1,357 @@
+{
+  "schema": "vantio.docs-source.supported-paths/v1",
+  "note": "Ported from vantio-open-core docs/governance/SUPPORTED-PATHS.json (main a56bdfe2). Source needles are unchanged where optics' source keeps them. Doc phrases are the wording of this repository's Node guide, Python guide and supported-paths page, which describe each path.",
+  "paths": [
+    {
+      "id": "node-fetch",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "globalThis.fetch",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "- `globalThis.fetch`"
+    },
+    {
+      "id": "node-undici",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "undici.fetch",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`undici` `fetch`"
+    },
+    {
+      "id": "node-undici-request",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "undici.request",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`undici` `fetch`, `request`"
+    },
+    {
+      "id": "node-client-dispatch",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "Client/Pool/Agent request() and dispatch()",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`dispatch`, `connect`, `upgrade`, and `Client` / `Pool` / `Agent` request paths"
+    },
+    {
+      "id": "node-undici-stream",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "undici.stream/pipeline/connect/upgrade",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`stream`, `pipeline`, `dispatch`, `connect`, `upgrade`"
+    },
+    {
+      "id": "node-http",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "http/https.request|get and ClientRequest",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "Node `http` / `https` `request`, `get`, and `ClientRequest`"
+    },
+    {
+      "id": "node-http-get",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "http/https.request|get and ClientRequest",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`request`, `get`, and `ClientRequest`"
+    },
+    {
+      "id": "node-clientrequest",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "http/https.request|get and ClientRequest",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "and `ClientRequest`"
+    },
+    {
+      "id": "node-http2",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "http2.connect / session.request",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "Node `http2.connect` and session `request`"
+    },
+    {
+      "id": "node-http2-session",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "http2.connect / session.request",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "session `request`"
+    },
+    {
+      "id": "node-net-tls",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "net.Socket.connect / tls.connect",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`net.Socket.connect` and `tls.connect` to in-scope hosts"
+    },
+    {
+      "id": "node-websocket",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "globalThis.WebSocket / undici.WebSocket",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`globalThis.WebSocket` and undici `WebSocket`"
+    },
+    {
+      "id": "node-undici-websocket",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "globalThis.WebSocket / undici.WebSocket",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "undici `WebSocket`"
+    },
+    {
+      "id": "node-undici-upgrade",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "undici.upgrade / CONNECT tunnel writes",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "bytes after `undici.upgrade` / CONNECT"
+    },
+    {
+      "id": "node-curl",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "spawn/exec of curl, wget, httpie, and aria2c",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`child_process` spawn/exec of `curl`, `wget`, `httpie`, and `aria2c`"
+    },
+    {
+      "id": "node-wget",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "spawn/exec of curl, wget, httpie, and aria2c",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`child_process` spawn/exec of `curl`, `wget`, `httpie`, and `aria2c`"
+    },
+    {
+      "id": "node-httpie",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "spawn/exec of curl, wget, httpie, and aria2c",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`child_process` spawn/exec of `curl`, `wget`, `httpie`, and `aria2c`"
+    },
+    {
+      "id": "node-aria2c",
+      "state": "supported",
+      "runtime": "node",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "spawn/exec of curl, wget, httpie, and aria2c",
+      "doc": "docs/products/optics/NODE-GUIDE.md",
+      "doc_phrase": "`child_process` spawn/exec of `curl`, `wget`, `httpie`, and `aria2c`"
+    },
+    {
+      "id": "python-urllib",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "urllib.request.urlopen and OpenerDirector.open",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "`urllib.request.urlopen` and custom opener `open`"
+    },
+    {
+      "id": "python-opener",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "urllib.request.urlopen and OpenerDirector.open",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "custom opener `open`"
+    },
+    {
+      "id": "python-requests",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "requests",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "`requests`, `httpx` (sync and async), `aiohttp`, when installed"
+    },
+    {
+      "id": "python-httpx",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "httpx",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "`httpx` (sync and async)"
+    },
+    {
+      "id": "python-aiohttp",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "aiohttp",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "`aiohttp`, when installed"
+    },
+    {
+      "id": "python-urllib3",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "urllib3",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "`urllib3`, when installed"
+    },
+    {
+      "id": "python-pycurl",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "pycurl",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "`pycurl`, when installed"
+    },
+    {
+      "id": "python-socket",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "socket.connect / connect_ex / create_connection / ssl.SSLSocket.connect and http.client request/putrequest",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "`socket.connect`, `connect_ex`, and `create_connection`"
+    },
+    {
+      "id": "python-ssl-socket",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "socket.connect / connect_ex / create_connection / ssl.SSLSocket.connect and http.client request/putrequest",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "a distinct `SSLSocket.connect`"
+    },
+    {
+      "id": "python-http-client",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "socket.connect / connect_ex / create_connection / ssl.SSLSocket.connect and http.client request/putrequest",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "- `http.client`"
+    },
+    {
+      "id": "python-curl",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "subprocess / os.system / asyncio curl, wget, httpie, and aria2c",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "subprocess `curl`, `wget`, `httpie`, and `aria2c`"
+    },
+    {
+      "id": "python-wget",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "subprocess / os.system / asyncio curl, wget, httpie, and aria2c",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "subprocess `curl`, `wget`, `httpie`, and `aria2c`"
+    },
+    {
+      "id": "python-httpie",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "subprocess / os.system / asyncio curl, wget, httpie, and aria2c",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "subprocess `curl`, `wget`, `httpie`, and `aria2c`"
+    },
+    {
+      "id": "python-aria2c",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "subprocess / os.system / asyncio curl, wget, httpie, and aria2c",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "subprocess `curl`, `wget`, `httpie`, and `aria2c`"
+    },
+    {
+      "id": "python-sdk-required",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-cli/bin/python-wrap/sitecustomize.py",
+      "source_needle": "Python wrap needs vantio-agent-sdk on this interpreter.",
+      "doc": "docs/products/optics/PYTHON-GUIDE.md",
+      "doc_phrase": "If the SDK is missing, the process prints a warning and continues without interception."
+    },
+    {
+      "id": "regional-patterns",
+      "state": "supported",
+      "runtime": "node-and-python",
+      "source": "packages/vantio-cli/bin/llm-hosts.cjs",
+      "source_needle": "function hostMatchesRegional",
+      "doc": "docs/products/optics/SUPPORTED-PATHS.md",
+      "doc_phrase": "Regional Amazon Bedrock runtime, Mantle, and agents runtime hostnames; Google Vertex AI hostnames; Hugging Face Inference Endpoints"
+    },
+    {
+      "id": "python-regional",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_outcome.py",
+      "source_needle": "def _regional_provider",
+      "doc": "docs/products/optics/SUPPORTED-PATHS.md",
+      "doc_phrase": "Regional Amazon Bedrock runtime, Mantle, and agents runtime hostnames"
+    },
+    {
+      "id": "local-ollama",
+      "state": "supported",
+      "runtime": "node-and-python",
+      "source": "packages/vantio-cli/bin/llm-hosts.cjs",
+      "source_needle": "\"11434\"",
+      "doc": "docs/products/optics/SUPPORTED-PATHS.md",
+      "doc_phrase": "Ollama on `localhost`, `127.0.0.1`, or `::1` port `11434`."
+    },
+    {
+      "id": "python-extra-hosts",
+      "state": "supported",
+      "runtime": "python",
+      "source": "packages/vantio-agent-sdk-py/vantio/_http_observe.py",
+      "source_needle": "In-scope LLM hosts (plus VANTIO_EXTRA_LLM_HOSTS)",
+      "doc": "docs/products/optics/SUPPORTED-PATHS.md",
+      "doc_phrase": "Hosts you add with `VANTIO_EXTRA_LLM_HOSTS` (comma-separated)."
+    },
+    {
+      "id": "browser",
+      "state": "unsupported",
+      "runtime": "browser",
+      "source": "packages/vantio-cli/bin/interceptor.cjs",
+      "source_needle": "Browsers stay outside this wrap",
+      "doc": "docs/products/optics/SUPPORTED-PATHS.md",
+      "doc_phrase": "Browser pages and browser extensions"
+    },
+    {
+      "id": "python-without-sdk",
+      "state": "unsupported",
+      "runtime": "python",
+      "source": "packages/vantio-cli/bin/python-wrap/sitecustomize.py",
+      "source_needle": "Python wrap needs vantio-agent-sdk on this interpreter.",
+      "doc": "docs/products/optics/SUPPORTED-PATHS.md",
+      "doc_phrase": "`vantio run python` when `vantio-agent-sdk` is not installed on that interpreter"
+    }
+  ]
+}
