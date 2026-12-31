@@ -2,6 +2,8 @@
 
 This repository does not publish when a pull request merges. `.github/workflows/publish.yml` is `workflow_dispatch` only. The publish jobs use GitHub OIDC and the `npm-publish`, `mcp-registry-publish`, and `pypi` environments. Do not dispatch that workflow from this pull request.
 
+The click path for the trusted publishers and those three environments is `docs/publishing-trusted-publishers.md`.
+
 ## Publishing source after the open-core archive
 
 `vantioai/vantio-open-core` is a private archive at `0ec6bf815d2f17ada6534d35c3446203886abca1`. It is no longer a publishing source. Live npm and PyPI metadata for the versions already published still names that repository; those records cannot be edited. The next versions in this tree are unpublished.
