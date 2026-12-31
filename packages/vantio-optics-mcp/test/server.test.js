@@ -142,5 +142,5 @@ test("optics_upgrade_path and optics_explain carry no price and no enforce claim
     assert.doesNotMatch(t, /Observe,? Enforce|Enforcement (requires|is provided)|enforce status|Governance \+ proof/i, t.slice(0, 200));
     assert.ok(!t.toLowerCase().includes(["sight", "loop"].join(" ")), t.slice(0, 200));
   }
-  assert.match(texts[0], /Phantom Engine is in development \(Roadmap\)/);
+  assert.match(texts[0], /Phantom Engine is Early Access/);
 });

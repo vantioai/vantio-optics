@@ -1,4 +1,4 @@
-"""Mask secrets in recorded metadata before it is written (VAN-592).
+"""Mask secrets in recorded metadata before it is written.
 
 The same rules live in packages/vantio-cli/bin/optics-mask.cjs. Both test
 suites read one shared case list (tests/mask_cases.json here and

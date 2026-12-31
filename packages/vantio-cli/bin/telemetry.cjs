@@ -7,8 +7,8 @@
 // content/PII — that is the entire privacy contract. Fire-and-forget with a
 // hard timeout so it can never block, slow, or crash the agent.
 //
-// Opt in:  VANTIO_TELEMETRY=1
-// Opt out (when opted in): VANTIO_TELEMETRY_DISABLED=1  or  DO_NOT_TRACK=1
+// Opt in: VANTIO_TELEMETRY=1
+// Opt out (when opted in): VANTIO_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1
 
 "use strict";
 

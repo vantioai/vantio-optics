@@ -6,7 +6,7 @@ the Python `@shield` decorator) requires zero code changes for the common path.
 
 This guide shows the minimal wiring for the most popular agentic frameworks.
 
-Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap).
+Optics observes and records. Control over what agents can reach is Phantom Engine, which is Early Access.
 <!-- needs Kate: wording (VAN-583) -->
 
 ---

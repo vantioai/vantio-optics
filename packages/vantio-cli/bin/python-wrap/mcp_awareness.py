@@ -1,6 +1,6 @@
 """MCP stdio awareness for Python children of `vantio run`.
 
-Observe only (VAN-583). Every write goes to the child first, unchanged and
+Observe only. Every write goes to the child first, unchanged and
 at once. The Node library then evaluates a copy of each complete line for the
 record. This module does not listen, does not replace the child process, and
 never withholds or rewrites a byte.
@@ -36,7 +36,7 @@ def install() -> None:
     if os.environ.get("VANTIO_MCP_RULES_NOTED") != "1" and _policy_has_rules(os.environ.get("VANTIO_MCP_POLICY")):
         sys.stderr.write(
             "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. "
-            "Rule-based control is Phantom Engine (Roadmap).\n"
+            "Rule-based control is Phantom Engine (Early Access).\n"
         )
     original = subprocess.Popen
 
@@ -57,7 +57,7 @@ _RULE_KEYS = ("default", "tools", "class_defaults", "argument_rules", "server_re
 
 
 def _policy_has_rules(path) -> bool:
-    """The operator file keeps only its `approved` pins (VAN-583)."""
+    """The operator file keeps only its `approved` pins."""
     if not path:
         return False
     try:
@@ -184,7 +184,7 @@ def _log(records: list) -> None:
 
 
 def _masked(record: dict) -> dict:
-    """Server and tool names pass the same mask as recorded paths (VAN-592)."""
+    """Server and tool names pass the same mask as recorded paths."""
     try:
         from vantio._mask import mask_text
     except Exception:

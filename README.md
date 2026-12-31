@@ -19,7 +19,7 @@ These versions are what the public registries returned on 2026-11-19. Pin them. 
 | `@vantio/agent-sdk` | npm | 0.2.4 | `npm install @vantio/agent-sdk@0.2.4` |
 | `@vantio/optics-mcp` | npm | 0.1.2 | `npx -y @vantio/optics-mcp@0.1.2` |
 
-`@vantio/cli` needs Node.js `>=18.3.0`. `vantio-agent-sdk` needs Python `>=3.10`. There is no installer at `https://vantio.ai/install.sh`.
+`@vantio/cli` needs Node.js `>=22.13`. `vantio-agent-sdk` needs Python `>=3.10`. There is no installer at `https://vantio.ai/install.sh`.
 
 `@vantio/cli` 0.3.27 is npm latest. It fixes two 0.3.26 bugs: `vantio run python` failed to install the Python wrap when `vantio-agent-sdk` was installed, and Node `http`/`https` calls showed no HTTP status. Do not pin 0.3.26.
 

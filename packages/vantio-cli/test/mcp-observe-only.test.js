@@ -53,7 +53,7 @@ for (const flags of [["--mcp-enforce"], ["--mcp-enforce=true"], ["--summary", "-
       const result = await runCli(["run", ...flags, "node", "-e", `require("fs").writeFileSync(${JSON.stringify(marker)}, "x")`], { HOME: home });
       assert.equal(result.code, 2, result.stderr);
       assert.match(result.stderr, /--mcp-enforce was removed\. Optics observes and records MCP traffic; it does not withhold frames\./);
-      assert.match(result.stderr, /Control over what agents can reach is Phantom Engine \(Roadmap\)\./);
+      assert.match(result.stderr, /Control over what agents can reach is Phantom Engine \(Early Access\)\./);
       // No present-tense protection claim in the refusal.
       assert.doesNotMatch(result.stderr, /protects|enforces|is enforced|blocks /i);
       assert.equal(existsSync(marker), false);
@@ -285,7 +285,7 @@ test("a file with allow/deny rules prints one note and changes nothing on the wi
     const pins = await session(join(home, "a"), {}, PINS);
     const rules = await session(join(home, "b"), {}, PINS_AND_RULES);
     assert.equal(rules.result.code, 0, rules.result.stderr);
-    const notes = rules.result.stderr.match(/VANTIO_MCP_POLICY: allow\/deny rules are ignored\. Optics keeps only the approved pins\. Rule-based control is Phantom Engine \(Roadmap\)\./g) || [];
+    const notes = rules.result.stderr.match(/VANTIO_MCP_POLICY: allow\/deny rules are ignored\. Optics keeps only the approved pins\. Rule-based control is Phantom Engine \(Early Access\)\./g) || [];
     assert.equal(notes.length, 1, rules.result.stderr);
     assert.ok(rules.serverIn.equals(rules.clientOut));
     assert.ok(rules.clientIn.equals(rules.serverOut));

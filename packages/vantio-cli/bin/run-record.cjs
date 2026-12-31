@@ -1,15 +1,15 @@
 "use strict";
-// Run record schema check (VAN-593). The schema is schemas/run-record.v3.json.
+// Run record schema check. The schema is schemas/run-record.v3.json.
 // No dependency: this checks the JSON Schema keywords that file uses (type,
 // const, required, properties, additionalProperties, items, minimum,
 // minLength, $ref to #/$defs). `format` and `description` are annotations.
 //
 // A record is read in one of four ways:
-//   legacy  no schema_version, or a whole number below 3: read as before.
-//   valid   schema_version 3 and the record matches the schema.
-//   invalid schema_version 3 that does not match, or a schema_version that is
-//           not a whole number: skipped.
-//   newer   schema_version above 3: skipped, this reader does not know it.
+// legacy no schema_version, or a whole number below 3: read as before.
+// valid schema_version 3 and the record matches the schema.
+// invalid schema_version 3 that does not match, or a schema_version that is
+// not a whole number: skipped.
+// newer schema_version above 3: skipped, this reader does not know it.
 // A JSON file without vantio_run_log "1" is not a run record ("other"), as before.
 
 const { readFileSync } = require("node:fs");

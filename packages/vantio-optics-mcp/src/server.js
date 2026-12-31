@@ -20,7 +20,7 @@ import {
   runOrigin,
 } from "./runs.js";
 
-// The handshake version comes from this package's own package.json (VAN-310).
+// The handshake version comes from this package's own package.json.
 const PACKAGE_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 function text(data) {
@@ -71,13 +71,13 @@ export function createOpticsMcpServer() {
         brand: "Vantio Optics",
         runs_dir: shownPath(runsDir()),
         count: runs.length,
-        // Records left out because they do not match the run-record schema (VAN-593).
+        // Records left out because they do not match the run-record schema.
         skipped_records: all.skipped_records || 0,
         runs,
         note: runs.length
           ? "Use optics_get_run or optics_prove with a trace_id."
           : "No runs yet. Instrument an agent: vantio run <command>",
-        upgrade: "Optics observes only. Phantom Engine is in development (Roadmap) — see optics_upgrade_path.",
+        upgrade: "Optics observes only. Phantom Engine is Early Access — see optics_upgrade_path.",
       });
     }),
   );
@@ -169,7 +169,7 @@ export function createOpticsMcpServer() {
         demo_runs_skipped: hosts.demo_runs_skipped || 0,
         unknown_origin_runs: hosts.unknown_origin_runs || 0,
         hosts,
-        note: "Hosts seen in local Optics run records on this machine. Demo runs are left out unless include_demo is true. Runs of unknown origin are included and counted in unknown_origin_runs. Phantom Engine is in development (Roadmap).",
+        note: "Hosts seen in local Optics run records on this machine. Demo runs are left out unless include_demo is true. Runs of unknown origin are included and counted in unknown_origin_runs. Phantom Engine is Early Access.",
         upgrade: UPGRADE_PATH.next[0],
       });
     }),
@@ -197,8 +197,8 @@ export function createOpticsMcpServer() {
         ],
         does_not: [
           "Capture prompts or completions (blind by design)",
-          "Stop, redact, or cap spend (Optics observes and does not stop the call; Phantom Engine is in development (Roadmap))",
-          "Filter hosts on the wire (Optics observes and does not stop the call; Phantom Engine is in development (Roadmap))",
+          "Stop, redact, or cap spend (Optics observes and does not stop the call; Phantom Engine is Early Access)",
+          "Filter hosts on the wire (Optics observes and does not stop the call; Phantom Engine is Early Access)",
         ],
         fence: UPGRADE_PATH.fence,
         latest_run: latest
@@ -218,7 +218,7 @@ export function createOpticsMcpServer() {
 
   server.tool(
     "optics_upgrade_path",
-    "Return the Vantio product ladder: Optics (this MCP, observe only) → Phantom Engine (in development, Roadmap) → Vantio Enterprise (contact Vantio). No prices.",
+    "Return the Vantio product ladder: Optics (this MCP, observe only) → Phantom Engine (Early Access) → Vantio Enterprise (contact Vantio). No prices.",
     {},
     async () => text(UPGRADE_PATH),
   );

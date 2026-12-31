@@ -8,9 +8,9 @@ Free Optics needs no account and no API key. The CLI does not read a saved key f
 | --- | --- |
 | Package | `@vantio/cli` |
 | Public version | `0.3.27` (npm latest on 2026-11-19) |
-| Source in this commit | `0.4.0`, an unpublished release candidate. These pages describe the published npm release `0.3.27`. |
+| Source in this commit | `0.5.0`, an unpublished release candidate. These pages describe the published npm release `0.3.27`. |
 | Command | `vantio` |
-| Engine | Node.js `>=18.3.0` |
+| Engine | Node.js `>=22.13` |
 | License | MIT |
 
 ```bash
@@ -51,7 +51,7 @@ Pin `==3.1.2` for the current published package. An unpinned Python install foll
 | --- | --- |
 | Package | `@vantio/agent-sdk` |
 | Public version | `0.2.4` |
-| Engine | Node.js `>=18.0.0` |
+| Engine | Node.js `>=22.13` |
 
 ```bash
 # Example status: illustrative
@@ -66,7 +66,7 @@ This package does not write `~/.vantio/runs`. Recording for Node is the CLI inte
 | --- | --- |
 | Package | `@vantio/optics-mcp` |
 | Public version | `0.1.2` |
-| Engine (0.2.0 candidate in this tree, not published) | Node.js `>=20` |
+| Engine (0.3.0 candidate in this tree, not published) | Node.js `>=22.13` |
 | Role | Read local run logs. |
 
 ```bash
@@ -78,7 +78,7 @@ The npm description text still contains an older product phrase. This manual's n
 
 The MCP reader and the CLI readers both honor `VANTIO_HOME`. See [RECORD-REFERENCE.md](RECORD-REFERENCE.md).
 
-The published package version is 0.1.2, and its server object reports version `0.1.0`. In this source tree, `@vantio/optics-mcp` is 0.2.0 (unpublished candidate) and the server reports the package version. Use the package version when you talk about what npm installed.
+The published package version is 0.1.2, and its server object reports version `0.1.0`. In this source tree, `@vantio/optics-mcp` is 0.3.0 (unpublished candidate) and the server reports the package version. Use the package version when you talk about what npm installed.
 
 ## What install does not do
 

@@ -71,6 +71,10 @@ describe("application status ignores stored ok", () => {
     const lying = optics.displayCall({ status: 500, ok: true, hostname: "api.openai.com" });
     assert.equal(lying.applicationStatus, "APPLICATION_ERROR");
     assert.equal(lying.opticsStatus, "SUCCESS");
+    assert.equal(lying.opticsLabel, "Observed");
+    assert.equal(optics.displayCall({ status: 200, hostname: "api.openai.com" }).opticsLabel, "Successful");
+    assert.equal(optics.opticsLabelFor("SUCCESS", "APPLICATION_ERROR"), "Observed");
+    assert.equal(optics.opticsLabelFor("SUCCESS", "SUCCESS"), "Successful");
     const healthy = optics.displayCall({ status: 200, ok: false });
     assert.equal(healthy.applicationStatus, "SUCCESS");
     assert.equal(optics.rollupCalls([{ status: 200 }, { status: 500 }]).applicationStatus, "PARTIAL");

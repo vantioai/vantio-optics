@@ -6,7 +6,7 @@ This repository does not publish when a pull request merges. `.github/workflows/
 
 `vantioai/vantio-open-core` is a private archive at `0ec6bf815d2f17ada6534d35c3446203886abca1`. It is no longer a publishing source. Live npm and PyPI metadata for the versions already published still names that repository; those records cannot be edited. The next versions in this tree are unpublished.
 
-Do not publish `@vantio/cli` 0.3.27 or `vantio-agent-sdk` 3.1.2 from this repository. npm and PyPI reject a second upload of a version that already exists. The next CLI release is 0.4.0. The next Python SDK release is 3.2.0, which skips 3.1.3 because open-core holds a different sealed 3.1.3.
+Do not publish `@vantio/cli` 0.3.27 or `vantio-agent-sdk` 3.1.2 from this repository. npm and PyPI reject a second upload of a version that already exists. The next CLI release is 0.5.0. The next Python SDK release is 3.2.0, which skips 3.1.3 because open-core holds a different sealed 3.1.3.
 
 Package code in this repository is the Optics source. `.github/workflows/publish.yml` stays `workflow_dispatch` only, and its publish jobs stay disabled with `if: false`, until the trusted publishers point here and Zach gives the publish go.
 
@@ -14,9 +14,9 @@ Registry check on 2026-11-19:
 
 | Package | Registry | Latest | Tree on 2026-11-19 | Tree now (VAN-729, proposed, not published) |
 | --- | --- | --- | --- | --- |
-| `@vantio/cli` | npm | 0.3.27 | 0.3.27 | 0.4.0 |
-| `@vantio/agent-sdk` | npm | 0.2.4 | 0.2.4 | 0.3.0 |
-| `@vantio/optics-mcp` | npm | 0.1.2 | 0.1.2 | 0.2.0 |
+| `@vantio/cli` | npm | 0.3.27 | 0.3.27 | 0.5.0 |
+| `@vantio/agent-sdk` | npm | 0.2.4 | 0.2.4 | 0.4.0 |
+| `@vantio/optics-mcp` | npm | 0.1.2 | 0.1.2 | 0.3.0 |
 | `vantio-agent-sdk` | PyPI | 3.1.2 | 3.1.2 | 3.2.0 |
 
 npm and PyPI reject a second upload of a version that already exists. A later publish from this tree is a new version, not a copy of 0.3.24 or 3.1.1.

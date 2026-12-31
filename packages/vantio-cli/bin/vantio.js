@@ -14,6 +14,7 @@ const {
   VOCABULARY,
   PROVIDER_SDKS,
   humanStatus,
+  opticsLabelFor,
   displayCall,
   hasNoHostField,
   logCountedCalls,
@@ -51,7 +52,7 @@ const { buildNodeOptions } = require("./node-options.cjs");
 
 const MCP_ENFORCE_REMOVED =
   "vantio run: --mcp-enforce was removed. Optics observes and records MCP traffic; it does not withhold frames.\n" +
-  "Control over what agents can reach is Phantom Engine (Roadmap).\n";
+  "Control over what agents can reach is Phantom Engine (Early Access).\n";
 const {
   NO_RECORD_NOTE,
   REPORT_TITLE,
@@ -390,7 +391,7 @@ function parseArgsSafe(command, config) {
   }
 }
 
-// VAN-583: the operator file keeps only its `approved` pins. Allow/deny rules
+// the operator file keeps only its `approved` pins. Allow/deny rules
 // are ignored; this reads the file only to say so once.
 const MCP_RULE_KEYS = ["default", "tools", "class_defaults", "argument_rules", "server_requests"];
 function mcpPolicyHasRules(file) {
@@ -420,7 +421,7 @@ function runCommand(rest) {
     process.exit(0);
   }
 
-  // VAN-583: Optics observes only. The removed withhold flag is refused by
+  // Optics observes only. The removed withhold flag is refused by
   // name, before the parser, so it never reads as an unknown typo.
   if (ourArgs.some((a) => a === "--mcp-enforce" || a.startsWith("--mcp-enforce="))) {
     process.stderr.write(MCP_ENFORCE_REMOVED);
@@ -520,7 +521,7 @@ function runCommand(rest) {
   const childEnv = Object.assign(Object.create(null), process.env, {
     VANTIO_TRACE_ID: runTraceId,
     VANTIO_RUN_ISSUED_TRACE_ID: runTraceId,
-    // The Python SDK writes this into its run record (VAN-589).
+    // The Python SDK writes this into its run record.
     VANTIO_CLI_VERSION: getVersion(),
     ...(values.audit     ? { VANTIO_AUDIT_MODE: "1" } : {}),
     ...(values.summary   ? { VANTIO_SUMMARY:    "1" } : {}),
@@ -539,14 +540,14 @@ function runCommand(rest) {
   // This run starts its own record, nested or not. Do not inherit the owner mark.
   delete childEnv.VANTIO_RUN_RECORD_OWNER_PID;
 
-  // VAN-600: the outcome comes from the final record. A recorded call reads
+  // the outcome comes from the final record. A recorded call reads
   // as recorded; NOT_OBSERVED only when the record holds no counted call.
   let finalLog = null;
   function writeRunJson(exitCode, signal) {
     const counted = finalLog ? logCountedCalls(finalLog) : [];
     if (!values.json) {
       if (finalLog && counted.length === 0) process.stderr.write(`[ ∅ VANTIO ] ${ZERO_CALLS_TEXT} ${NO_RECORD_NOTE}\n`);
-      // VAN-600: one final line when the record is partial or unknown, in
+      // one final line when the record is partial or unknown, in
       // prove's wording. A complete record prints nothing more.
       const line = finalLog ? completenessLine(describeRecord(finalLog, Date.now(), runStateOf).completeness) : null;
       if (line) process.stderr.write(`[ ∅ VANTIO ] ${line}. Optics status: ${humanStatus("PARTIAL")}.\n`);
@@ -555,7 +556,7 @@ function runCommand(rest) {
     const rollup = rollupCalls(counted);
     const record = finalLog ? describeRecord(finalLog, Date.now(), runStateOf) : null;
     const completeness = record ? record.completeness : { state: "unknown", reason: "no run record was written" };
-    // VAN-611: SUCCESS only when the record is complete. A record Optics
+    // SUCCESS only when the record is complete. A record Optics
     // could only partly see (no hook attached, calls left out, the program
     // ended by a signal) is PARTIAL; completeness_reason names the signal.
     // OPTICS_ERROR is kept for Optics' own failure: no record was written.
@@ -579,7 +580,7 @@ function runCommand(rest) {
   process.stderr.write(`[ ∅ VANTIO ] run trace_id=${runTraceId}\n`);
   if (mcpRulesIgnored && (nodeRuntime || pythonRuntime) && !awarenessOff) {
     process.stderr.write(
-      "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. Rule-based control is Phantom Engine (Roadmap).\n",
+      "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. Rule-based control is Phantom Engine (Early Access).\n",
     );
   }
   if (removedMcpSettings.length && (nodeRuntime || pythonRuntime) && !awarenessOff) {
@@ -588,7 +589,7 @@ function runCommand(rest) {
     );
   }
 
-  // VAN-581. A Node run that records no calls says so once at exit. The
+  //. A Node run that records no calls says so once at exit. The
   // Python SDK prints the same line itself, because only it knows that it
   // loaded. --json keeps stderr to the JSON events.
   const journalOffset = nodeRuntime ? liveJournalOffset() : 0;
@@ -609,7 +610,7 @@ function runCommand(rest) {
   // process before that.
   // Ctrl+C, Ctrl+\ and a hangup from the terminal go to the whole foreground
   // process group, so the child already has them. Those are not sent again
-  // (VAN-402): a program that treats a second Ctrl+C as "quit now" would skip
+  // : a program that treats a second Ctrl+C as "quit now" would skip
   // its cleanup. The same signals from kill, a supervisor or a parent are
   // passed on. SIGTERM is always passed on.
   const forwardedSignals = ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"];
@@ -627,7 +628,7 @@ function runCommand(rest) {
     for (const [name, handler] of forwarders) process.removeListener(name, handler);
   }
 
-  // VAN-588: with --json, stdout carries only the JSON document. The program's
+  // with --json, stdout carries only the JSON document. The program's
   // own stdout goes to stderr, so `vantio run --json … | jq` always parses.
   const childStdio = values.json ? ["inherit", process.stderr, "inherit"] : "inherit";
   const child = spawn(program, programArgs, { stdio: childStdio, env: childEnv, shell: false });
@@ -644,7 +645,7 @@ function runCommand(rest) {
   let runningFlush = null;
   let finished = false;
 
-  // VAN-709: the interval is written into the record (sampler_interval_ms).
+  // the interval is written into the record (sampler_interval_ms).
   const sampleIntervalMs = procSampleIntervalMs();
   const sampler = child.pid && process.platform === "linux"
     ? createWrapSampler({
@@ -764,7 +765,7 @@ function runCommand(rest) {
 // Deletes ~/.vantio/config.json only. Does not read or print the file and
 // does not contact the network.
 function logoutCommand(args = []) {
-  // VAN-588: --help and -h only describe the command. They delete nothing.
+  // --help and -h only describe the command. They delete nothing.
   if (args.includes("--help") || args.includes("-h")) {
     process.stdout.write(
       "vantio logout — delete the local ~/.vantio/config.json\n\n" +
@@ -845,8 +846,8 @@ function formatBytes(n) {
   return (n / (1024 * 1024)).toFixed(2) + " MB";
 }
 
-// Total bytes, or null when the log does not know them (VAN-589). A Python
-// record before VAN-589 has no total_bytes and no per-call bytes; a missing
+// Total bytes, or null when the log does not know them. A Python
+// record before that change has no total_bytes and no per-call bytes; a missing
 // size is unknown, not 0.
 function knownTotalBytes(log, counted) {
   const summary = log.summary || {};
@@ -868,7 +869,7 @@ function durationText(log, fallback) {
   return log.duration_ms != null ? `${Number(log.duration_ms).toLocaleString()} ms` : fallback;
 }
 
-// Owner decision, option A (VAN-394): a call with no known host is listed,
+// Owner decision, option A : a call with no known host is listed,
 // but it is left out of the call count, the byte totals and the run status.
 // The rule itself is countedCalls in optics-cx.cjs.
 function noHostNote(noHost) {
@@ -978,7 +979,7 @@ ${recordRows}
       <div class="metric"><div class="metric-value">${escHtml(totalBytes == null ? "unknown" : (totalBytes > 0 ? formatBytes(Number(totalBytes)) : "—"))}</div><div class="metric-label">Total bytes</div></div>
       <div class="metric"><div class="metric-value">${escHtml(hosts.length)}</div><div class="metric-label">Unique hosts</div></div>
       <div class="metric"><div class="metric-value">unknown</div><div class="metric-label">Cost (no token counts recorded)</div></div>
-      <div class="metric"><div class="metric-value">${escHtml(humanStatus(summaryOpticsStatus(rollup.opticsStatus, reportCompleteness(log, Date.now(), runStateOf))))}</div><div class="metric-label">Optics status</div></div>
+      <div class="metric"><div class="metric-value">${escHtml(opticsLabelFor(summaryOpticsStatus(rollup.opticsStatus, reportCompleteness(log, Date.now(), runStateOf)), rollup.applicationStatus))}</div><div class="metric-label">Optics status</div></div>
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.applicationStatus))}</div><div class="metric-label">Application outcome</div></div>
     </div>
 
@@ -1005,13 +1006,13 @@ ${rows}
 </html>`;
 }
 
-// VAN-600: the prove Summary row. A record that is not complete reads
+// the prove Summary row. A record that is not complete reads
 // Partial with prove's completeness wording, never Successful.
 function summaryStatusText(log, rollup) {
   const completeness = reportCompleteness(log, Date.now(), runStateOf);
   const status = summaryOpticsStatus(rollup.opticsStatus, completeness);
   const line = status === rollup.opticsStatus ? null : completenessLine(completeness);
-  return line ? `${humanStatus(status)}: ${line.replace(/^Completeness: /, "completeness ")}` : humanStatus(status);
+  return line ? `${humanStatus(status)}: ${line.replace(/^Completeness: /, "completeness ")}` : opticsLabelFor(status, rollup.applicationStatus);
 }
 
 function proofJson(log) {
@@ -1019,7 +1020,7 @@ function proofJson(log) {
   const counted = logCountedCalls(log);
   const rollup = rollupCalls(counted);
   const record = describeRecord(log, Date.now(), runStateOf);
-  // VAN-600: PARTIAL, not SUCCESS, when the record is not complete.
+  // PARTIAL, not SUCCESS, when the record is not complete.
   const opticsStatus = summaryOpticsStatus(rollup.opticsStatus, record.completeness);
   return withSchema({
     command: "prove",
@@ -1027,10 +1028,10 @@ function proofJson(log) {
     origin: record.origin,
     scope: record.scope,
     completeness: record.completeness,
-    // VAN-611: how the program ended, as `vantio run` wrote it.
+    // how the program ended, as `vantio run` wrote it.
     exit_code: record.exit.code,
     exit_signal: record.exit.signal,
-    // VAN-404: run files skipped while picking the latest run. 0 with --run.
+    // run files skipped while picking the latest run. 0 with --run.
     skipped_records: latestRunSkips,
     signed: false,
     unsigned_note: record.unsigned_note,
@@ -1048,7 +1049,7 @@ function proofJson(log) {
       total_bytes: knownTotalBytes(log, counted),
       // Left out for a log written before option A.
       ...(hasNoHostField(log) ? { calls_without_host: calls.length - counted.length } : {}),
-      // No token counts are recorded, so the cost is unknown (VAN-583).
+      // No token counts are recorded, so the cost is unknown.
       est_spend_usd: null,
       optics_status: opticsStatus,
       application_status: rollup.applicationStatus,
@@ -1177,7 +1178,7 @@ function listRuns(dir, asJson = false) {
       });
   } catch { /* dir doesn't exist */ }
 
-  // VAN-588: --list honours --json. Key names follow diff's run totals.
+  // --list honours --json. Key names follow diff's run totals.
   if (asJson) {
     const runs = entries.map(({ log }) => ({
       trace_id: log.trace_id || null,
@@ -1256,7 +1257,7 @@ function readJsonFile(path, options) {
     return { unreadable: true, error: err };
   }
   try {
-    // A run record from before VAN-592 is masked on read.
+    // A run record from before that change is masked on read.
     return { json: maskRunLog(JSON.parse(text)) };
   } catch (err) {
     return { corrupt: true, error: err };
@@ -1323,7 +1324,7 @@ function writeOwnerOnly(path, text) {
   }
 }
 
-// VAN-588: a run named on the command line that matches no run log is exit 1,
+// a run named on the command line that matches no run log is exit 1,
 // as a named run that cannot be read is.
 function failNoRun(cmd, ids) {
   const which = ids.map((id) => `'${id}'`).join(" and ");
@@ -1337,7 +1338,7 @@ function failUnreadable(cmd, path, err) {
   process.exit(1);
 }
 
-// VAN-404 (owner decision, option 3): a run file that cannot be read or is
+// (owner decision, option 3): a run file that cannot be read or is
 // not valid JSON (for example a record cut short by a crash) is skipped with
 // one stderr line, the other runs are still read, and the command exits 2. A
 // run the user named that cannot be read is still exit 1.
@@ -1346,7 +1347,7 @@ const EXIT_SKIPPED = 2;
 let latestRunSkips = 0;
 
 // Any skipped run file sets exit 2: one that cannot be read, and one that
-// does not match its schema or is newer (VAN-593). Zach, Dec 3: non-zero
+// does not match its schema or is newer. Zach, Dec 3: non-zero
 // "when anything was skipped".
 function markSkipped() {
   if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
@@ -1359,7 +1360,7 @@ function skipUnreadable(err) {
 }
 
 // A record that does not match its schema, or is from a newer schema, is
-// skipped with one line through onSkip (VAN-593).
+// skipped with one line through onSkip.
 function findMostRecentRun(dir, onSkip = null) {
   let files = [];
   try { files = readdirSync(dir).filter((f) => f.endsWith(".json")); } catch { return null; }
@@ -1373,9 +1374,9 @@ function findMostRecentRun(dir, onSkip = null) {
       let t = 0;
       const loaded = readJsonFile(p);
       const log = loaded.json;
-      // A JSON file that is not a run log is never the latest run (VAN-415).
+      // A JSON file that is not a run log is never the latest run.
       // prove --list, search, discover and coverage skip it too. A file that
-      // could not be read or parsed is skipped with one line (VAN-404).
+      // could not be read or parsed is skipped with one line.
       if (loaded.unreadable || loaded.corrupt) {
         latestRunSkips++;
         if (onSkip) onSkip(p, skipUnreadable(loaded.error));
@@ -1452,13 +1453,13 @@ async function proveCommand(args) {
     process.exit(1);
   }
   // A file picked from the runs folder must be a run log, as for tail,
-  // search and diff (VAN-415). An explicit --from file is read as before.
+  // search and diff. An explicit --from file is read as before.
   if (!values.from && log.vantio_run_log !== "1") {
     process.stderr.write(`vantio prove: not a Vantio run log: ${logPath}\n`);
     process.exit(1);
   }
   // A run record that does not match its schema, or is newer than this
-  // reader, is not rendered (VAN-593). A --from file that is not a run record
+  // reader, is not rendered. A --from file that is not a run record
   // is rendered as before.
   const recordKind = classifyRunRecord(log);
   if (recordKind.kind !== "other" && !isReadable(recordKind)) {
@@ -1515,23 +1516,23 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
 
   const hostMap = new Map();
   let scannedRuns = 0;
-  // VAN-394: a call with no known host is left out of the host rows and the
+  // a call with no known host is left out of the host rows and the
   // totals. It is counted on its own line.
   let noHostCalls = 0;
   let runningRuns = 0;
   let unfinishedRuns = 0;
   let skippedRecords = 0;
-  // VAN-516 / VAN-611: the origin rule. Demo runs stay out of the history
+  // the origin rule. Demo runs stay out of the history
   // unless asked; runs of unknown origin are kept and counted apart.
   let demoRunsSkipped = 0;
   let unknownOriginRuns = 0;
-  // VAN-600: runs whose record is not complete (prove's rule), and how many
+  // runs whose record is not complete (prove's rule), and how many
   // of those ended by a signal. Their calls are listed, but not as SUCCESS.
   let partialRuns = 0;
   let unknownCompletenessRuns = 0;
   let signalEndedRuns = 0;
   const hostNeedle = hostFilter ? String(hostFilter).toLowerCase() : "";
-  // VAN-641: the calls behind the host rows, so the JSON rollup reads their
+  // the calls behind the host rows, so the JSON rollup reads their
   // HTTP status. A host whose calls got HTTP 500 is not SUCCESS.
   const listedCalls = [];
   for (const f of files) {
@@ -1541,7 +1542,7 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       if (s.mtimeMs < cutoff) continue;
       const loaded = readJsonFile(filePath);
       if (loaded.unreadable || loaded.corrupt) {
-        // VAN-404: one stderr line, even with --json; stdout stays the JSON.
+        // one stderr line, even with --json; stdout stays the JSON.
         skippedRecords++;
         process.stderr.write(skippedLine("discover", filePath, skipUnreadable(loaded.error)));
         continue;
@@ -1551,7 +1552,7 @@ function discoverLocalCommand(since, hostFilter, asJson, includeDemo = false) {
       if (kind.kind !== "other" && !isReadable(kind)) {
         skippedRecords++;
         markSkipped();
-        // One stderr line, also with --json; stdout stays the JSON (VAN-404).
+        // One stderr line, also with --json; stdout stays the JSON.
         process.stderr.write(skippedLine("discover", filePath, kind));
         continue;
       }
@@ -1732,7 +1733,7 @@ function resolveRunPath(dir, runPrefix, cmd) {
 }
 
 // A record that does not match its schema, or is newer, is left out and
-// passed to onSkip (VAN-593).
+// passed to onSkip.
 function listValidRunEntries(dir, sinceMs = null, onSkip = null) {
   let files = [];
   try { files = readdirSync(dir).filter((f) => f.endsWith(".json")); } catch { return []; }
@@ -1850,11 +1851,11 @@ async function searchCommand(args) {
     const sinceMs = values.since ? parseSincePeriod(values.since) : null;
     entries = listValidRunEntries(dir, sinceMs, (p, kind) => {
       skippedRecords++;
-      // VAN-404: an unreadable file is named on stderr even with --json.
+      // an unreadable file is named on stderr even with --json.
       process.stderr.write(skippedLine("search", p, kind));
     });
   }
-  // VAN-516 / VAN-611: the origin rule, as in discover. A run named by --run
+  // the origin rule, as in discover. A run named by --run
   // is searched even when it is a demo run.
   let demoRunsSkipped = 0;
   if (!values.run && !values["include-demo"]) {
@@ -1880,7 +1881,7 @@ async function searchCommand(args) {
   const providerF = (values.provider || "").toLowerCase();
   const actionF = (values.action || "").toLowerCase();
   const hits = [];
-  // The hits that count (VAN-394). A call with no known host is listed, but
+  // The hits that count. A call with no known host is listed, but
   // it does not count, except in a log from before option A.
   const countedHits = [];
 
@@ -1907,7 +1908,7 @@ async function searchCommand(args) {
       skipped_records: skippedRecords,
       demo_runs_skipped: demoRunsSkipped,
       // A hit with no known host is listed, but it is not counted for the
-      // status (VAN-394), as in prove and discover.
+      // status, as in prove and discover.
       optics_status: countedHits.length ? "SUCCESS" : "NOT_OBSERVED",
       application_status: rollupCalls(countedHits.map((hit) => ({ status: displayCall(hit.call).httpStatus }))).applicationStatus,
       calls: hits.map((hit) => Object.assign({ trace_id: hit.trace_id, index: hit.index }, publicCall(hit.call))),
@@ -1942,12 +1943,12 @@ function printTailCalls(log, lines, asJson, showAll) {
     process.stdout.write(JSON.stringify(withSchema({
       command: "tail",
       trace_id: log.trace_id || null,
-      // Same counting rule as prove and discover (VAN-394): a call with no
+      // Same counting rule as prove and discover : a call with no
       // known host is listed in `calls`, but it is not counted here.
       total_calls: counted.length,
       ...(hasNoHostField(log) ? { calls_without_host: noHost } : {}),
       shown: shown.length,
-      // VAN-404: run files skipped while picking the latest run. 0 with --run.
+      // run files skipped while picking the latest run. 0 with --run.
       skipped_records: latestRunSkips,
       // From the whole run's counted calls, not from the rows shown, so that
       // `-n 1` says what prove, search and the run summary say.
@@ -2011,7 +2012,7 @@ async function tailCommand(args) {
   let log = null;
   if (!found.path && !values.follow) {
     // A run named with --run that does not exist is exit 1. No run at all
-    // is an empty result, exit 0 (VAN-588). --follow still waits, as before.
+    // is an empty result, exit 0. --follow still waits, as before.
     if (values.run) failNoRun("tail", [values.run]);
     process.stdout.write("No run log matched the local run directory.\nNext: vantio run node agent.js\n");
     return;
@@ -2094,9 +2095,9 @@ function hostRollup(log) {
   }
   const out = {};
   // No by_host (a Python run log): count from the calls. A call with no known
-  // host is left out, as in the run summary (VAN-394). A log from before
+  // host is left out, as in the run summary. A log from before
   // option A is read as main read it: such a call is a host named `unknown`.
-  // A call with no size makes its host's bytes unknown (null), not 0 (VAN-589).
+  // A call with no size makes its host's bytes unknown (null), not 0.
   for (const call of logCountedCalls(log)) {
     const h = call.hostname || "unknown";
     out[h] = out[h] || { calls: 0, bytes: 0 };
@@ -2171,7 +2172,7 @@ async function diffCommand(args) {
       delta_calls: b.hosts[h].calls - a.hosts[h].calls,
       delta_bytes: bytesDelta(a.hosts[h].bytes, b.hosts[h].bytes),
     }))
-    // An unknown size is not a byte change (VAN-589).
+    // An unknown size is not a byte change.
     .filter((row) => row.delta_calls !== 0 || (row.delta_bytes != null && row.delta_bytes !== 0));
 
   const result = {
@@ -2254,14 +2255,14 @@ function demoCommand(args) {
     action: "OBSERVED",
     mediation: null,
   };
-  // Run record schema v3 (VAN-593): the demo writes every required field.
+  // Run record schema v3 : the demo writes every required field.
   const log = {
     vantio_run_log: "1",
     schema_version: RUN_RECORD_SCHEMA_VERSION,
     plane: "optics",
     data_note: "Metadata only. Prompts and completions are never stored.",
     trace_id: traceId,
-    // VAN-600: a demo record says it is one. No hook ran: the call is a stub.
+    // a demo record says it is one. No hook ran: the call is a stub.
     origin: "demo",
     scope: { runtimes: [], hooks: [], proc_sampling: false },
     truncated: false,
@@ -2351,7 +2352,7 @@ function sdkRows() {
       catch { importable = false; }
     }
     // optics_status keeps its token for --json readers. `installed` says what
-    // it means: the package does not resolve from this folder (VAN-589).
+    // it means: the package does not resolve from this folder.
     return {
       name: sdk.name,
       spec: sdk.spec,
@@ -2461,7 +2462,7 @@ function statusCommand(args) {
     ? (registry.version || humanStatus("UNAVAILABLE"))
     : "not checked";
   const sdkLines = report.sdks.map((sdk) => `  ${sdk.name}  ${sdk.installed ? humanStatus(sdk.optics_status) : "not installed here"}`).join("\n");
-  // The demo is the first step only until a real run exists (VAN-589).
+  // The demo is the first step only until a real run exists.
   const nextLine = runs.real_runs > 0 ? "Next: vantio prove --list\n" : "Next: vantio demo\n";
   process.stdout.write(
     "Vantio Optics | Free Observability for AI Agents\n" +
@@ -2483,7 +2484,7 @@ function statusCommand(args) {
 
 const [command, ...rest] = process.argv.slice(2);
 
-// VAN-588: a reader that closes early (`vantio export --jsonl=- | head`)
+// a reader that closes early (`vantio export --jsonl=- | head`)
 // ends the command quietly, with no stack trace.
 process.stdout.on("error", (err) => {
   if (err && err.code === "EPIPE") process.exit(0);

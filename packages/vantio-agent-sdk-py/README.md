@@ -2,20 +2,20 @@
 
 **Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics observes and does not stop, redact, or cap spend on its own.
 
-Optics helps you see supported calls. Phantom Engine is in development (Roadmap). Enterprise is Roadmap.
+Optics helps you see supported calls. Phantom Engine is Early Access. Enterprise is not part of this release.
 
-> **Optics** (Free) · **Phantom Engine** (in development, Roadmap) · **Enterprise** (Roadmap)
+> **Optics** (Free) · **Phantom Engine** (Early Access) · **Enterprise**
 
 ```bash
-pip install 'vantio-agent-sdk==3.1.2'
+pip install 'vantio-agent-sdk==3.2.0'
 ```
 
-3.1.2 is the PyPI release checked on 2026-11-19. This directory's `pyproject.toml` is 3.2.0, an unpublished release candidate.
+This directory's `pyproject.toml` is 3.2.0. Install that version with the command above.
 
 Prefixing `vantio run python` without this SDK does not intercept. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
 ```bash
-pip install 'vantio-agent-sdk==3.1.2'
+pip install 'vantio-agent-sdk==3.2.0'
 vantio run python agent.py
 ```
 
@@ -136,7 +136,7 @@ result = redact_pii("Contact bob@example.com")
 
 `RedactionResult` has `text` (the input, unchanged) and `redactions` (always empty).
 
-Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is in development. They are not built, and nothing in this package depends on them.
+A control-plane policy service and local redaction are part of Phantom Engine, which is Early Access. They are not built, and nothing in this package depends on them.
 
 ---
 
@@ -210,4 +210,4 @@ Core tracing requires only the Python standard library (`contextvars`, `asyncio`
 `hmac`, `re`). Cloud ingest and anonymous telemetry use `urllib.request` and `threading`.
 No aiohttp, no httpx, no requests.
 
-MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom-engine](https://vantio.ai/phantom-engine) (Roadmap) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)
+MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom-engine](https://vantio.ai/phantom-engine) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)

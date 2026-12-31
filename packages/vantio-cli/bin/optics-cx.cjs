@@ -5,7 +5,7 @@
 
 const SCHEMA_STATUS = "unstable-pre-1.0";
 
-// VAN-588: one version for every `--json` document the CLI prints. A change to
+// one version for every `--json` document the CLI prints. A change to
 // a key name or meaning in that output bumps it. Run files on disk are not
 // covered by this identifier.
 const CLI_SCHEMA = "vantio.optics.cli.v1";
@@ -46,6 +46,15 @@ function humanStatus(token) {
   return HUMAN[token] || String(token || "Unavailable");
 }
 
+// Human label for the Optics status of a call or a run. The token stays
+// SUCCESS in records and JSON. The word "Successful" is shown only next to a
+// successful application outcome, so an HTTP 4xx or 5xx, a failed call, or a
+// call with no status never reads as successful. Optics observed it.
+function opticsLabelFor(opticsStatus, applicationStatus) {
+  if (opticsStatus === "SUCCESS" && applicationStatus !== "SUCCESS") return humanStatus("OBSERVED");
+  return humanStatus(opticsStatus);
+}
+
 function normalizeHttpStatus(status) {
   if (status == null || status === "") return null;
   const n = typeof status === "number" ? status : Number(String(status).trim());
@@ -64,7 +73,7 @@ function applicationStatusFromHttp(status) {
 }
 
 // A recorded call with no known host never gets the success word. It gets the
-// token the run summary uses for a run with nothing counted (VAN-394).
+// token the run summary uses for a run with nothing counted.
 function opticsStatusForRecordedCall(call) {
   if (call && typeof call === "object" && !call.hostname) return "NOT_OBSERVED";
   return "SUCCESS";
@@ -93,12 +102,12 @@ function displayCall(call) {
     httpStatus,
     opticsStatus,
     applicationStatus,
-    opticsLabel: humanStatus(opticsStatus),
+    opticsLabel: opticsLabelFor(opticsStatus, applicationStatus),
     applicationLabel: humanStatus(applicationStatus),
   };
 }
 
-// Owner decision, option A (VAN-394). The one rule for what counts: a call
+// Owner decision, option A. The one rule for what counts: a call
 // with no known host stays in `calls`, but it is left out of the call count,
 // the byte totals, the host lists and the run status. Every writer and reader
 // of a run summary in this package uses this function.
@@ -108,7 +117,7 @@ function countedCalls(calls) {
 
 // A log written before option A has no `calls_without_host` in its summary.
 // Every reader reads such a log as main read it: every call counts, and no
-// no-host count or line is shown (VAN-394).
+// no-host count or line is shown.
 function hasNoHostField(log) {
   const summary = log && log.summary;
   return !!summary && typeof summary.calls_without_host === "number";
@@ -146,7 +155,7 @@ function withSchema(body) {
   return Object.assign({ schema: CLI_SCHEMA, schema_status: SCHEMA_STATUS }, body, { schema: CLI_SCHEMA });
 }
 
-// VAN-588: one call in `--json` output. `host` is the destination host of the
+// one call in `--json` output. `host` is the destination host of the
 // call. Every key is snake_case.
 function publicCallView(call) {
   const view = displayCall(call);
@@ -163,7 +172,7 @@ function publicCallView(call) {
   };
 }
 
-// VAN-588: ANSI colour only when NO_COLOR is unset or empty, stdout is a
+// ANSI colour only when NO_COLOR is unset or empty, stdout is a
 // terminal, and the stream the colour is written to is a terminal too.
 function useColor(stream, env, stdout) {
   const source = env || {};
@@ -172,7 +181,7 @@ function useColor(stream, env, stdout) {
   return Boolean(stream) && stream.isTTY === true;
 }
 
-// VAN-588: edit distance (optimal string alignment: insert, delete, replace,
+// edit distance (optimal string alignment: insert, delete, replace,
 // swap two neighbours) for "did you mean" hints.
 function editDistance(a, b) {
   const s = String(a);
@@ -233,6 +242,7 @@ module.exports = {
   HUMAN,
   PROVIDER_SDKS,
   humanStatus,
+  opticsLabelFor,
   normalizeHttpStatus,
   applicationStatusFromHttp,
   opticsStatusForRecordedCall,

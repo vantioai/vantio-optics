@@ -1,9 +1,9 @@
 /**
  * Operator pins and the recorded judgement of one frame.
- * Optics observes only (VAN-583): the judgement is written to the record and
+ * Optics observes only : the judgement is written to the record and
  * never withholds or changes a frame. The operator file keeps only its
  * `approved` pins (tool-definition pinning, which feeds rug-pull findings).
- * Allow/deny rules are not read: rule-based control is Phantom Engine (Roadmap).
+ * Allow/deny rules are not read: rule-based control is Phantom Engine (Early Access).
  * A frame with a finding that could make two readers disagree is WOULD_FLAG.
  */
 
@@ -99,7 +99,7 @@ function posture(flag, informational) {
 export function decideEnvelope(input) {
   const listed = Boolean(input.policy && input.policy.servers && input.policy.servers[input.session.serverId]);
   const out = decideFrame(input, listed);
-  // VAN-599: a server with no entry in the operator file gets the same scan.
+  // a server with no entry in the operator file gets the same scan.
   // The record keeps a marker so readers can tell listed from unlisted.
   if (!listed && out.partial) out.partial.server_unlisted = true;
   return out;

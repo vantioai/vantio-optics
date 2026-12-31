@@ -431,7 +431,7 @@ def apply_customer_outcome(rec: dict[str, Any]) -> None:
     rec["nextAction"] = action
 
 
-# VAN-600: the same sentence as ZERO_CALLS_TEXT in the CLI's optics-origin.cjs.
+# the same sentence as ZERO_CALLS_TEXT in the CLI's optics-origin.cjs.
 ZERO_CALLS_TEXT = "No supported calls were recorded."
 
 

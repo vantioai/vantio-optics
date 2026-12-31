@@ -65,6 +65,6 @@ test("optics_list_runs entries carry origin", () => {
 
 test("optics_prove makes no present-tense enforcement claim; Phantom Engine is Roadmap", () => {
   const md = proveMarkdown(base({ origin: "real", truncated: false }));
-  assert.match(md, /Phantom Engine is in development \(Roadmap\)\./);
+  assert.match(md, /Phantom Engine is Early Access\./);
   assert.doesNotMatch(md, /Enforce|enforces|blocks|protects|\$799/);
 });

@@ -1,6 +1,6 @@
 /**
  * Observe taps. A tap reads a copy of bytes the stream already delivers and
- * never changes, holds or drops a byte (VAN-583: Optics observes only).
+ * never changes, holds or drops a byte (Optics observes only).
  * Nothing here listens on a socket or spawns a process.
  */
 

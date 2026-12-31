@@ -28,7 +28,7 @@ export interface VantioEventPayload {
  * record OBSERVED, and they never stop, change or hold back a call.
  *
  * The other values are names the ingest contract keeps for Phantom Engine,
- * which is in development (Roadmap). Optics does not produce them. They stay
+ * which is Early Access. Optics does not produce them. They stay
  * in this type so code written against it still compiles.
  */
 export type VantioActionTaken =
@@ -44,27 +44,27 @@ export type VantioActionTaken =
   | "DRY_RUN_BLOCKED_SPEND";
 
 /**
- * The shape of a policy for Phantom Engine, which is in development (Roadmap).
+ * The shape of a policy for Phantom Engine, which is Early Access.
  * Optics does not load or apply a policy: fetchPolicy() returns
  * DEFAULT_POLICY, and no field changes what Optics records or sends. The
  * fields stay so code written against this type still compiles.
  */
 export interface VantioPolicy {
-  /** Reserved for Phantom Engine (Roadmap). Optics does not read it; fetchPolicy() returns false. */
+  /** Reserved for Phantom Engine (Early Access). Optics does not read it; fetchPolicy() returns false. */
   enforce: boolean;
-  /** Reserved (Roadmap). Optics does not scan or rewrite request bodies; fetchPolicy() returns false. */
+  /** Reserved. Optics does not scan or rewrite request bodies; fetchPolicy() returns false. */
   redact_pii: boolean;
-  /** Reserved (Roadmap). PII category names, e.g. "ssn", "email", "credit_card", "phone". Optics does not use them. */
+  /** Reserved. PII category names, e.g. "ssn", "email", "credit_card", "phone". Optics does not use them. */
   pii_types: string[];
-  /** Reserved (Roadmap). LLM host names. Optics does not use this list. */
+  /** Reserved. LLM host names. Optics does not use this list. */
   allowed_hosts: string[];
-  /** Reserved (Roadmap). LLM host names. Optics does not use this list and every call still goes out. */
+  /** Reserved. LLM host names. Optics does not use this list and every call still goes out. */
   blocked_hosts: string[];
-  /** Reserved (Roadmap). A request size in bytes; 0 means none. Optics does not use it. */
+  /** Reserved. A request size in bytes; 0 means none. Optics does not use it. */
   max_request_bytes: number;
-  /** Reserved (Roadmap). A USD amount; 0 means none. Optics does not use it. */
+  /** Reserved. A USD amount; 0 means none. Optics does not use it. */
   spend_cap_usd: number;
-  /** Reserved (Roadmap). Optics does not use it. */
+  /** Reserved. Optics does not use it. */
   dry_run: boolean;
 }
 
@@ -286,7 +286,7 @@ export interface FetchPolicyOptions {
  * Optics does not fetch a policy and does not send VANTIO_API_KEY.
  *
  * This function warns and returns a permissive copy of DEFAULT_POLICY with
- * enforce and redact_pii false. Phantom Engine is in development (Roadmap).
+ * enforce and redact_pii false. Phantom Engine is Early Access.
  * The returned object is a fresh copy and safe to mutate.
  */
 export async function fetchPolicy(
@@ -296,7 +296,7 @@ export async function fetchPolicy(
   void apiKey;
   void opts;
   console.warn(
-    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Phantom Engine is in development (Roadmap). Optics stays observational.",
+    "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Phantom Engine is Early Access. Optics stays observational.",
   );
   return {
     ...DEFAULT_POLICY,
@@ -311,7 +311,7 @@ export async function fetchPolicy(
 export interface RedactionResult {
   /** The input text, unchanged: Optics does not rewrite request text. */
   text: string;
-  /** Always empty in Optics. Rewriting is Phantom Engine, in development (Roadmap). */
+  /** Always empty in Optics. Rewriting is Phantom Engine, Early Access. */
   redactions: string[];
 }
 
@@ -319,7 +319,7 @@ export interface RedactionResult {
  * Optics does not rewrite request text.
  *
  * This function warns and returns the original text with an empty redaction
- * list. Phantom Engine is in development (Roadmap).
+ * list. Phantom Engine is Early Access.
  */
 export function redactPII(
   text: string,
@@ -327,7 +327,7 @@ export function redactPII(
 ): RedactionResult {
   void piiTypes;
   console.warn(
-    "[vantio] redactPII does not rewrite request text. Phantom Engine is in development (Roadmap).",
+    "[vantio] redactPII does not rewrite request text. Phantom Engine is Early Access.",
   );
   return { text, redactions: [] };
 }

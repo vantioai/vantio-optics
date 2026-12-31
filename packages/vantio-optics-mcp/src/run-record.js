@@ -1,15 +1,15 @@
-// Run record schema check (VAN-593). A copy of bin/run-record.cjs in
+// Run record schema check. A copy of bin/run-record.cjs in
 // @vantio/cli: this package does not depend on the CLI. A CLI test keeps the
 // two copies, and the two schema files, in step.
 // The schema is schemas/run-record.v3.json. No dependency: this checks the
 // JSON Schema keywords that file uses (type, const, required, properties,
 // additionalProperties, items, minimum, minLength, $ref to #/$defs).
 //
-// legacy  no schema_version, or a whole number below 3: read as before.
-// valid   schema_version 3 and the record matches the schema.
+// legacy no schema_version, or a whole number below 3: read as before.
+// valid schema_version 3 and the record matches the schema.
 // invalid schema_version 3 that does not match, or one that is not a whole
-//         number: skipped.
-// newer   schema_version above 3: skipped.
+// number: skipped.
+// newer schema_version above 3: skipped.
 // A JSON file without vantio_run_log "1" is not a run record ("other").
 import { readFileSync } from "node:fs";
 

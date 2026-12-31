@@ -113,7 +113,7 @@ test("the closures are what the release notes say", () => {
   assert.ok(mcp.some((d) => d.key.startsWith("@modelcontextprotocol/sdk@")));
   assert.ok(mcp.length > 50, `closure has ${mcp.length} packages`);
   const mcpManifest = JSON.parse(readFileSync(join(ROOT, "packages/vantio-optics-mcp/package.json"), "utf8"));
-  assert.equal(mcpManifest.engines.node, ">=20");
+  assert.equal(mcpManifest.engines.node, ">=22.13");
 });
 
 test("negative: a floor below a dependency's, an unknown range and a missing entry are caught", () => {

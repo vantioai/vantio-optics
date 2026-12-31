@@ -6,7 +6,7 @@ This manual is version 1. It is a docs set. It does not bump `@vantio/cli`, `van
 
 | You installed | Read |
 | --- | --- |
-| `@vantio/cli@0.3.27` | The published CLI is 0.3.27. This tree is the unpublished 0.4.0 candidate. Node pages that name 0.3.24 describe that older release. |
+| `@vantio/cli@0.3.27` | The published CLI is 0.3.27. This tree is the unpublished 0.5.0 candidate. Node pages that name 0.3.24 describe that older release. |
 | `vantio-agent-sdk==3.1.2` | [PYTHON-GUIDE.md](PYTHON-GUIDE.md) for the current PyPI release. |
 | `vantio-agent-sdk==3.0.14` | The 3.0.14 sections of [PYTHON-GUIDE.md](PYTHON-GUIDE.md). That pin is older than PyPI latest. |
 | A checkout of this repository | `pyproject.toml` says 3.2.0. That string is source. `pip install` does not install it. |
@@ -31,7 +31,7 @@ Command `--json` output includes `schema` `vantio.optics.cli.v1` and `schema_sta
 
 | Manual version | Meaning |
 | --- | --- |
-| 1 | Public manual under `docs/products/optics/`. Registry check 2026-11-19 (see [VERSION-METADATA.json](VERSION-METADATA.json)): CLI 0.3.27 and PyPI Python 3.1.2. This tree is CLI 0.4.0 (unpublished candidate) and Python 3.2.0. |
+| 1 | Public manual under `docs/products/optics/`. Registry check 2026-11-19 (see [VERSION-METADATA.json](VERSION-METADATA.json)): CLI 0.3.27 and PyPI Python 3.1.2. This tree is CLI 0.5.0 (unpublished candidate) and Python 3.2.0. |
 
 When a later manual version is cut, it should name the registry versions it was checked against. Keep published versions and source versions in separate columns.
 
@@ -39,4 +39,4 @@ When a later manual version is cut, it should name the registry versions it was 
 
 The product name in this manual is Vantio Optics. Older package summaries contain the phrase Sight Loop. Published Python run files still store `workflow` `sight_loop`. Support should recognize the string and should not use it as the name of the product.
 
-Older published package summaries name a product and a price that are retired and not sold. Phantom Engine is Roadmap. This manual does not document either as something to install or buy.
+Older published package summaries name a product and a price that are retired and not sold. Phantom Engine is Early Access. This manual does not document either as something to install or buy.
