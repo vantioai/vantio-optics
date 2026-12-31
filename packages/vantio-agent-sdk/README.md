@@ -5,7 +5,7 @@
 Optics observes only: it does not block, redact, or change a call. Phantom Engine is Early Access.
 
 ```bash
-npm install @vantio/agent-sdk@0.3.0
+npm install @vantio/agent-sdk@0.4.0
 ```
 
 ## Quick start
@@ -121,7 +121,7 @@ Scope: this API is part of Vantio Phantom Engine / Enterprise and requires a sep
 No code changes for Node — use the CLI:
 
 ```bash
-npx -y @vantio/cli@0.4.0 run node agent.js
+npx -y @vantio/cli@0.5.0 run node agent.js
 ```
 
 Python needs [`vantio-agent-sdk`](https://pypi.org/project/vantio-agent-sdk) on that interpreter. Prefixing `vantio run python` does not intercept by itself.

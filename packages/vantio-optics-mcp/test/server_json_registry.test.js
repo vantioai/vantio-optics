@@ -118,10 +118,10 @@ test("server.json is valid for the registry schema 2025-12-11", () => {
   assert.deepEqual(schemaErrors(SERVER), []);
 });
 
-test("server.json matches package.json and the registry rules, at version 0.2.0", () => {
+test("server.json matches package.json and the registry rules, at the package version", () => {
   assert.deepEqual(registryProblems(SERVER, MANIFEST), []);
-  assert.equal(SERVER.version, "0.2.0");
-  assert.equal(SERVER.packages[0].version, "0.2.0");
+  assert.equal(SERVER.version, MANIFEST.version);
+  assert.equal(SERVER.packages[0].version, MANIFEST.version);
   assert.ok(existsSync(join(REPO, SERVER.repository.subfolder, "package.json")));
   assert.ok(MANIFEST.files.includes("server.json"), "server.json ships in the npm package");
 });
@@ -133,7 +133,7 @@ test("negative: schema violations are caught", () => {
   assert.equal(schemaErrors(noSlash).length, 1);
   const { version: _v, ...noVersion } = SERVER;
   assert.deepEqual(schemaErrors(noVersion), ["/ must have required property 'version'"]);
-  const noTransport = { ...SERVER, packages: [{ registryType: "npm", identifier: "@vantio/optics-mcp", version: "0.2.0" }] };
+  const noTransport = { ...SERVER, packages: [{ registryType: "npm", identifier: "@vantio/optics-mcp", version: MANIFEST.version }] };
   assert.equal(schemaErrors(noTransport).length > 0, true);
 });
 
@@ -149,12 +149,12 @@ test("negative: registry and package mismatches are caught", () => {
 
   const stale = { ...SERVER, version: "0.1.2", packages: [{ ...SERVER.packages[0], version: "0.1.2" }] };
   assert.deepEqual(registryProblems(stale, MANIFEST), [
-    "version 0.1.2 is not package.json 0.2.0",
-    "package version 0.1.2 is not 0.2.0",
+    `version 0.1.2 is not package.json ${MANIFEST.version}`,
+    `package version 0.1.2 is not ${MANIFEST.version}`,
   ]);
-  assert.deepEqual(registryProblems({ ...SERVER, version: "^0.2.0" }, { ...MANIFEST, version: "^0.2.0" }), [
-    "version ^0.2.0 is a range",
-    "package version 0.2.0 is not ^0.2.0",
+  assert.deepEqual(registryProblems({ ...SERVER, version: `^${MANIFEST.version}` }, { ...MANIFEST, version: `^${MANIFEST.version}` }), [
+    `version ^${MANIFEST.version} is a range`,
+    `package version ${MANIFEST.version} is not ^${MANIFEST.version}`,
   ]);
   assert.deepEqual(registryProblems(SERVER, { ...MANIFEST, mcpName: undefined }), [
     "name io.github.vantioai/vantio-optics is not package.json mcpName undefined",

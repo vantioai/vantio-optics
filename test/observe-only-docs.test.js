@@ -16,7 +16,7 @@ const ALLOWED_LINKS = [
 const CLAIM_WORD = /\b(?:block|enforce|protect|contain)\b/i;
 
 const PUBLIC_COPY_FILES = [
-  "docs/release-notes/0.4.0.md",
+  "docs/release-notes/0.5.0.md",
   "CHANGELOG.md",
   "packages/vantio-agent-sdk-py/README.md",
   "packages/vantio-optics-mcp/src/server.js",

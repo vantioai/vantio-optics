@@ -80,5 +80,5 @@ Packaging metadata correction only. No SDK behavior change.
 Packaging metadata only. PyPI long description and project URLs matched the public ladder then in effect. Continuous Assurance is named as the platform trust loop, not a fifth product. No SDK behavior change.
 
 > **Historical note:** this release originally listed a retired product as a separate paid SKU. That name was an
-> internal name for planned Phantom Engine controls (Roadmap); it is not a current standalone
+> internal name for planned Phantom Engine controls; it is not a current standalone
 > public product.

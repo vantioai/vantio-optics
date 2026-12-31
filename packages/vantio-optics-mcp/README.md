@@ -13,13 +13,13 @@ This MCP lists local run logs, inspects traffic metadata, exports an observation
 pnpm install --filter @vantio/optics-mcp
 
 # published package, npm latest on 2026-10-21
-npm install -g @vantio/optics-mcp@0.2.0
+npm install -g @vantio/optics-mcp@0.3.0
 ```
 
 Generate Optics traffic first (optional but recommended):
 
 ```bash
-npm install -g @vantio/cli@0.4.0
+npm install -g @vantio/cli@0.5.0
 vantio run node your-agent.js
 ```
 

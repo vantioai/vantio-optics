@@ -9,10 +9,10 @@
 > The running version is `vantio --version`. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
 ```bash
-npm install -g @vantio/cli@0.4.0
+npm install -g @vantio/cli@0.5.0
 ```
 
-This directory's `package.json` is 0.4.0. Install that version with the command above. There is no curl installer at `https://vantio.ai/install.sh`. [vantio.ai/install](https://vantio.ai/install) goes to the install docs. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
+This directory's `package.json` is 0.5.0. Install that version with the command above. There is no curl installer at `https://vantio.ai/install.sh`. [vantio.ai/install](https://vantio.ai/install) goes to the install docs. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
 ---
 
@@ -21,7 +21,7 @@ This directory's `package.json` is 0.4.0. Install that version with the command 
 ### Step 1 — Install
 
 ```bash
-npm install -g @vantio/cli@0.4.0
+npm install -g @vantio/cli@0.5.0
 ```
 
 That's the install step for the npm release. Works on macOS, Linux, and Windows (WSL).
@@ -400,7 +400,7 @@ Browser paths stay outside this wrap.
 For explicit trace correlation across async hops, use the SDK alongside the CLI:
 
 ```bash
-npm install @vantio/agent-sdk@0.3.0
+npm install @vantio/agent-sdk@0.4.0
 ```
 
 ```ts

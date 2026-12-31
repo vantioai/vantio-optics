@@ -52,19 +52,19 @@ export type VantioActionTaken =
 export interface VantioPolicy {
   /** Reserved for Phantom Engine (Early Access). Optics does not read it; fetchPolicy() returns false. */
   enforce: boolean;
-  /** Reserved (Roadmap). Optics does not scan or rewrite request bodies; fetchPolicy() returns false. */
+  /** Reserved. Optics does not scan or rewrite request bodies; fetchPolicy() returns false. */
   redact_pii: boolean;
-  /** Reserved (Roadmap). PII category names, e.g. "ssn", "email", "credit_card", "phone". Optics does not use them. */
+  /** Reserved. PII category names, e.g. "ssn", "email", "credit_card", "phone". Optics does not use them. */
   pii_types: string[];
-  /** Reserved (Roadmap). LLM host names. Optics does not use this list. */
+  /** Reserved. LLM host names. Optics does not use this list. */
   allowed_hosts: string[];
-  /** Reserved (Roadmap). LLM host names. Optics does not use this list and every call still goes out. */
+  /** Reserved. LLM host names. Optics does not use this list and every call still goes out. */
   blocked_hosts: string[];
-  /** Reserved (Roadmap). A request size in bytes; 0 means none. Optics does not use it. */
+  /** Reserved. A request size in bytes; 0 means none. Optics does not use it. */
   max_request_bytes: number;
-  /** Reserved (Roadmap). A USD amount; 0 means none. Optics does not use it. */
+  /** Reserved. A USD amount; 0 means none. Optics does not use it. */
   spend_cap_usd: number;
-  /** Reserved (Roadmap). Optics does not use it. */
+  /** Reserved. Optics does not use it. */
   dry_run: boolean;
 }
 

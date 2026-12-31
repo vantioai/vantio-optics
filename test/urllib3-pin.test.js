@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
-const PIN = "urllib3==2.8.1";
+const PIN = "urllib3>=2.8.1";
 const INSTALL = /python -m pip install --disable-pip-version-check requests httpx aiohttp '([^']+)' build/;
 
 function urllib3Pin(yml) {
@@ -17,7 +17,7 @@ function urllib3Pin(yml) {
   return match ? match[1] : null;
 }
 
-test("CI and publish test jobs pin urllib3==2.8.1", () => {
+test("CI and publish test jobs pin urllib3>=2.8.1", () => {
   for (const rel of [".github/workflows/ci.yml", ".github/workflows/publish.yml"]) {
     const pin = urllib3Pin(read(rel));
     assert.equal(pin, PIN, `${rel} pins ${pin}`);

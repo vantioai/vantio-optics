@@ -1,5 +1,5 @@
 """
-Terminal feedback for `vantio run python ...` (VAN-589).
+Terminal feedback for `vantio run python ...`.
 
 Same live block and Run Summary as the Node interceptor (interceptor.cjs
 logFreeObservation and its exit handler). Same rules: VANTIO_JSON=1 prints one

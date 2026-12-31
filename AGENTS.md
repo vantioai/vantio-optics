@@ -48,7 +48,7 @@ node scripts/check_llms_full.mjs --write
 Python dependencies from the CI test job, then Python tests:
 
 ```bash
-python3 -m pip install --disable-pip-version-check requests httpx aiohttp 'urllib3==2.8.1' build
+python3 -m pip install --disable-pip-version-check requests httpx aiohttp 'urllib3>=2.8.1' build
 pnpm test:python
 ```
 

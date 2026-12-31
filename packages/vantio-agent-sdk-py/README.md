@@ -4,7 +4,7 @@
 
 Optics helps you see supported calls. Phantom Engine is Early Access. Enterprise is Roadmap.
 
-> **Optics** (Free) · **Phantom Engine** (Early Access) · **Enterprise** (Roadmap)
+> **Optics** (Free) · **Phantom Engine** (Early Access) · **Enterprise**
 
 ```bash
 pip install 'vantio-agent-sdk==3.2.0'
@@ -210,4 +210,4 @@ Core tracing requires only the Python standard library (`contextvars`, `asyncio`
 `hmac`, `re`). Cloud ingest and anonymous telemetry use `urllib.request` and `threading`.
 No aiohttp, no httpx, no requests.
 
-MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom-engine](https://vantio.ai/phantom-engine) (Roadmap) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)
+MIT License · [vantio.ai/optics](https://vantio.ai/optics) · [vantio.ai/phantom-engine](https://vantio.ai/phantom-engine) · [vantio.ai/enterprise](https://vantio.ai/enterprise) · [vantio.ai/pricing](https://vantio.ai/pricing) · [vantio.ai/docs](https://vantio.ai/docs)

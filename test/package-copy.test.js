@@ -23,7 +23,7 @@ export const SHIPPED_COPY = [
 const TICKET = /\bVAN-\d+\b/;
 const GATE = /\bGate\b/;
 const REVIEW_COMMENT = /<!--[\s\S]*?-->/;
-const ROADMAP_PE = /in development \(Roadmap\)|in development, Roadmap/;
+const ROADMAP = /\(Roadmap\)/;
 const PROVEN = /\bproven\b/i;
 const OLD_PIN = /@vantio\/cli@0\.3\.27|@vantio\/agent-sdk@0\.2\.4|@vantio\/optics-mcp@0\.1\.2|vantio-agent-sdk==3\.1\.2/;
 const GATE_VERB = /\b(?:does not Gate|second Gate|Gate already|Gate the|Gate event)\b/;
@@ -56,18 +56,20 @@ export function packageCopyProblems(text, label) {
 /** Packed README / Python metadata wording and install pins. */
 export function packedCopyProblems(text, label) {
   const problems = packageCopyProblems(text, label);
-  if (ROADMAP_PE.test(text)) problems.push(`${label}: Phantom Engine still called in development (Roadmap)`);
+  if (ROADMAP.test(text)) problems.push(`${label}: packed copy still says (Roadmap)`);
   if (PROVEN.test(text)) problems.push(`${label}: uses proven`);
   if (OLD_PIN.test(text)) problems.push(`${label}: install line pinned to an old version`);
   return problems;
 }
 
-/** Ticket IDs and Gate-as-verb in shipped CLI / MCP source comments. */
+const PACKED_TEXT = /\.(?:js|cjs|mjs|py|json|md|toml|d\.ts)$/;
+
+/** Ticket IDs and Gate-as-verb in shipped source, including json, md, and toml. */
 export function packedSourceProblems(text, label) {
   const problems = [];
   if (TICKET.test(text)) problems.push(`${label}: internal ticket id`);
   if (GATE_VERB.test(text) || /\bGate\b/.test(text)) problems.push(`${label}: Gate used as a verb or name`);
-  if (ROADMAP_PE.test(text)) problems.push(`${label}: Phantom Engine still called in development (Roadmap)`);
+  if (ROADMAP.test(text)) problems.push(`${label}: packed copy still says (Roadmap)`);
   if (PROVEN.test(text)) problems.push(`${label}: uses proven`);
   return problems;
 }
@@ -96,6 +98,32 @@ function packNpm(pkg, dest) {
 
 function pythonShippingRoot() {
   return path.join(root, "packages", "vantio-agent-sdk-py");
+}
+
+function packPython(dest) {
+  execFileSync("python3", ["-m", "build", "--outdir", dest, pythonShippingRoot()], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const names = fs.readdirSync(dest);
+  const sdist = names.find((name) => name.endsWith(".tar.gz"));
+  const wheel = names.find((name) => name.endsWith(".whl"));
+  if (!sdist || !wheel) throw new Error(`python build missing sdist or wheel: ${names.join(", ")}`);
+  const sdistDir = fs.mkdtempSync(path.join(dest, "sdist-"));
+  execFileSync("tar", ["-xzf", path.join(dest, sdist), "-C", sdistDir]);
+  const wheelDir = fs.mkdtempSync(path.join(dest, "wheel-"));
+  execFileSync("python3", ["-m", "zipfile", "-e", path.join(dest, wheel), wheelDir]);
+  return { sdist: sdistDir, wheel: wheelDir };
+}
+
+function scanPackedTree(dir, label, problems) {
+  for (const file of walkFiles(dir)) {
+    if (!PACKED_TEXT.test(file) && !/(?:^|\/)(?:PKG-INFO|METADATA)$/.test(file)) continue;
+    const rel = path.relative(dir, file);
+    const text = fs.readFileSync(file, "utf8");
+    problems.push(...packedSourceProblems(text, `${label}/${rel}`));
+    if (OLD_PIN.test(text)) problems.push(`${label}/${rel}: install line pinned to an old version`);
+  }
 }
 
 test("shipped package copy has no ticket IDs, Gate name, or HTML comments", () => {
@@ -131,19 +159,16 @@ test("packed READMEs and Python metadata use Early Access, current pins, and no 
   assert.deepEqual(problems, []);
 });
 
-test("packed CLI and MCP source comments have no ticket IDs or Gate verb", (t) => {
+test("packed npm tarballs, sdist, and wheel have no ticket IDs, Gate verb, or (Roadmap)", (t) => {
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "package-copy-src-"));
   t.after(() => fs.rmSync(dest, { recursive: true, force: true }));
   const problems = [];
-  for (const pkg of ["vantio-cli", "vantio-optics-mcp"]) {
-    const packed = packNpm(pkg, dest);
-    for (const file of walkFiles(packed)) {
-      if (!/\.(?:js|cjs|mjs|py)$/.test(file)) continue;
-      const rel = path.relative(packed, file);
-      const text = fs.readFileSync(file, "utf8");
-      problems.push(...packedSourceProblems(text, `${pkg}/${rel}`));
-    }
+  for (const pkg of ["vantio-cli", "vantio-agent-sdk", "vantio-optics-mcp"]) {
+    scanPackedTree(packNpm(pkg, dest), pkg, problems);
   }
+  const py = packPython(dest);
+  scanPackedTree(py.sdist, "sdist", problems);
+  scanPackedTree(py.wheel, "wheel", problems);
   assert.deepEqual(problems, []);
 });
 
@@ -165,7 +190,11 @@ test("negative: a ticket ID, Gate name, or HTML comment is reported", () => {
 test("negative: Roadmap wording, old pins, proven, Gate verb, and ticket IDs in packed copy are reported", () => {
   assert.deepEqual(
     packedCopyProblems("Phantom Engine is in development (Roadmap).", "README.md"),
-    ["README.md: Phantom Engine still called in development (Roadmap)"],
+    ["README.md: packed copy still says (Roadmap)"],
+  );
+  assert.deepEqual(
+    packedCopyProblems("[vantio.ai/phantom-engine](https://vantio.ai/phantom-engine) (Roadmap)", "README.md"),
+    ["README.md: packed copy still says (Roadmap)"],
   );
   assert.deepEqual(
     packedCopyProblems("npm install -g @vantio/cli@0.3.27", "README.md"),
@@ -180,6 +209,14 @@ test("negative: Roadmap wording, old pins, proven, Gate verb, and ticket IDs in 
     ["bin/optics-cx.cjs: internal ticket id"],
   );
   assert.deepEqual(
+    packedSourceProblems('{ "description": "Minor 1 (VAN-709)." }\n', "schemas/run-record.v3.json"),
+    ["schemas/run-record.v3.json: internal ticket id"],
+  );
+  assert.deepEqual(
+    packedSourceProblems('version = "3.2.0"  # VAN-729\n', "pyproject.toml"),
+    ["pyproject.toml: internal ticket id"],
+  );
+  assert.deepEqual(
     packedSourceProblems("// undiciWrapDepth skips a second Gate.\n", "bin/interceptor.cjs"),
     ["bin/interceptor.cjs: Gate used as a verb or name"],
   );
@@ -188,7 +225,7 @@ test("negative: Roadmap wording, old pins, proven, Gate verb, and ticket IDs in 
 test("negative: observe-only package copy with Early Access and current pins passes", () => {
   assert.deepEqual(
     packedCopyProblems(
-      `${EARLY_ACCESS}\nnpm install -g @vantio/cli@0.4.0\npip install 'vantio-agent-sdk==3.2.0'\n`,
+      `${EARLY_ACCESS}\nnpm install -g @vantio/cli@0.5.0\npip install 'vantio-agent-sdk==3.2.0'\n`,
       "ok.md",
     ),
     [],

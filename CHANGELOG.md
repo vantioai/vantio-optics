@@ -10,9 +10,9 @@ These four versions are proposed for the first publish from this repository. Zac
 
 | Package | Published | Proposed | Changes counted from |
 | --- | --- | --- | --- |
-| `@vantio/cli` | 0.3.27 | 0.4.0 | `69f511b` (tree matched npm 0.3.27) |
-| `@vantio/agent-sdk` | 0.2.4 | 0.3.0 | `69f511b` (tree matched npm 0.2.4) |
-| `@vantio/optics-mcp` | 0.1.2 | 0.2.0 | `69f511b` (tree matched npm 0.1.2) |
+| `@vantio/cli` | 0.3.27 | 0.5.0 | `69f511b` (tree matched npm 0.3.27) |
+| `@vantio/agent-sdk` | 0.2.4 | 0.4.0 | `69f511b` (tree matched npm 0.2.4) |
+| `@vantio/optics-mcp` | 0.1.2 | 0.3.0 | `69f511b` (tree matched npm 0.1.2) |
 | `vantio-agent-sdk` | 3.1.2 | 3.2.0 | `69f511b` (tree matched PyPI 3.1.2). 3.1.3 is skipped: open-core holds a different sealed 3.1.3. |
 
 Optics observes and records metadata. It does not stop or change a call. Phantom Engine is in development (Roadmap).
@@ -21,7 +21,7 @@ Optics observes and records metadata. It does not stop or change a call. Phantom
 
 All four are minor bumps because of these changes. Read them before you upgrade a script or a reader.
 
-1. **One `--json` contract, `vantio.optics.cli.v1`** (`@vantio/cli`). Every `--json` document starts with `"schema": "vantio.optics.cli.v1"`, every key is snake_case, and `host` is the destination host everywhere. Export lines, syslog bodies and the webhook body move to `vantio.optics.export.v2`. `vantio run --json` keeps stdout for the JSON and sends the program's stdout to stderr. The full key table is under "`@vantio/cli` 0.4.0 candidate (unreleased): BREAKING `--json` output" below.
+1. **One `--json` contract, `vantio.optics.cli.v1`** (`@vantio/cli`). Every `--json` document starts with `"schema": "vantio.optics.cli.v1"`, every key is snake_case, and `host` is the destination host everywhere. Export lines, syslog bodies and the webhook body move to `vantio.optics.export.v2`. `vantio run --json` keeps stdout for the JSON and sends the program's stdout to stderr. The full key table is under "`@vantio/cli` 0.5.0 candidate (unreleased): BREAKING `--json` output" below.
 2. **Run-record schema v3** (all four packages). The Node hook, `vantio demo`, `vantio run` and the Python SDK write `schema_version` `3`, described by `run-record.v3.json` (shipped in `@vantio/cli`, `@vantio/optics-mcp` and `vantio-agent-sdk`). No key is renamed. Every reader (the CLI commands and the optics-mcp server) skips a record that does not match v3, or has a newer `schema_version`. A record with no `schema_version`, or a version below 3, is read as before. See [docs/run-record-schema.md](docs/run-record-schema.md).
 3. **Exit code 2 when a record was skipped** (`@vantio/cli`). `prove --list`, `prove` and `tail` without `--run`, `search`, `discover`, `coverage`, `destinations` and `export` read the other runs, print one stderr line per skipped file, count it in `skipped_records` with `--json`, and exit 2. They exit 0 when nothing was skipped. A run named with `--run`, `--from` or in `diff` that cannot be read exits 1. A named run that matches no run log now exits 1; it used to print a message and exit 0.
 
@@ -31,9 +31,9 @@ Also changed for callers:
 - `@vantio/agent-sdk`: `reportAnomaly()` does not send to an ingest URL that is not http or https, that holds credentials, or that is plain http to another machine, and it does not follow redirects. It warns instead.
 - `vantio-agent-sdk`: `@shield` on a function that is not async raises `TypeError` when it is applied.
 - `@vantio/optics-mcp`: moves from zod 3 to zod 4. `tools/list` input schemas drop `"additionalProperties": false`, and validation error wording changes.
-- `@vantio/optics-mcp`: needs Node.js 20 or later (`engines.node` `>=20`, was `>=18.3.0`). Its `@modelcontextprotocol/sdk` dependency pulls in `@hono/node-server` 2.x, which declares Node 20, and Node 18 is past end of life. `@vantio/cli` and `@vantio/agent-sdk` have no production dependencies and keep `>=18.3.0` and `>=18.0.0`.
+- **Breaking:** `@vantio/cli`, `@vantio/agent-sdk`, and `@vantio/optics-mcp` need Node.js 22.13 or later (`engines.node` `>=22.13`). The previous floors were `>=18.3.0`, `>=18.0.0`, and `>=20`. With npm's `engine-strict`, an install on an older Node fails; without it, npm warns.
 
-### `@vantio/cli` 0.4.0 (proposed)
+### `@vantio/cli` 0.5.0 (proposed)
 
 Output and exit codes:
 
@@ -81,7 +81,7 @@ Removed: the unused operator host-deny list and the byte-based cost estimate (co
 
 Package: `bin/vantio.js` ships executable (VAN-254). `repository.url` names `vantioai/vantio-optics`. Shipped files name no retired product (VAN-582) and no prices.
 
-### `@vantio/agent-sdk` 0.3.0 (proposed)
+### `@vantio/agent-sdk` 0.4.0 (proposed)
 
 - `reportAnomaly()` refuses an ingest URL that is not http or https, holds credentials, or is plain http to a host other than `localhost`, `127.0.0.1` or `::1`. It warns and does not send. It no longer follows redirects, so the identity header is not sent on to another host.
 - CommonJS TypeScript consumers (`.cts`, `module` `node16`/`nodenext`) get `dist/cjs/index.d.ts` for the `require` condition, so TS1471 and TS1479 no longer appear. The build fails if an exports target is missing. Optional options accept `undefined` under `exactOptionalPropertyTypes` (VAN-591).
@@ -89,9 +89,9 @@ Package: `bin/vantio.js` ships executable (VAN-254). `repository.url` names `van
 - The package description and keywords name no retired product and no upgrade path.
 - The package ships its MIT `LICENSE` file.
 
-### `@vantio/optics-mcp` 0.2.0 (proposed)
+### `@vantio/optics-mcp` 0.3.0 (proposed)
 
-- **Breaking:** needs Node.js 20 or later (`engines.node` `>=20`, was `>=18.3.0`), because `@hono/node-server` 2.x, which `@modelcontextprotocol/sdk` 1.32 depends on, declares Node 20. With npm's `engine-strict`, an install on Node 18 fails; without it, npm warns (VAN-306).
+- **Breaking:** needs Node.js 22.13 or later (`engines.node` `>=22.13`, was `>=20`). With npm's `engine-strict`, an install on an older Node fails; without it, npm warns.
 - The `initialize` handshake reports the package version. 0.1.2 reported `0.1.0` (VAN-310).
 - Run records are checked against `schemas/run-record.v3.json`, which now ships in the package. A record that does not match, or that cannot be read, is skipped and counted in `skipped_records`; a cut-short line in `mcp-observations.jsonl` is skipped the same way (VAN-593, VAN-404).
 - `optics_prove` writes an Optics observation report: origin, scope, completeness and a Program exit row, unsigned. A missing error count reads unknown. Cost reads unknown (VAN-600, VAN-601, VAN-611, VAN-583).
@@ -192,7 +192,7 @@ Not released. Merging does not publish.
 - The operator file (`VANTIO_MCP_POLICY`) keeps only its `approved` pins, which feed rug-pull findings. Allow/deny rules in it (`default`, `tools`, `class_defaults`, `argument_rules`, `server_requests`) are ignored, with one stderr note. Rule-based control is Phantom Engine (Roadmap).
 - The unused operator host-deny list and the byte-based cost estimate were removed. The run summary and `vantio prove` show the cost as unknown.
 - An MCP server with no entry in the operator file gets the same injection and naming scan as a listed one (VAN-599). It was recorded as `server_unlisted` and not scanned. Its records now carry `"server_unlisted": true`; findings only, no frame changes. Rug-pull findings still need `approved` pins.
-### `@vantio/cli` 0.4.0 candidate (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
+### `@vantio/cli` 0.5.0 candidate (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`
 
 Not on npm. For the next minor release. VAN-588, approved by Zach on 2026-12-09 (VAN-599 item 14): one breaking change, with no period that prints both key sets.
 
@@ -235,7 +235,7 @@ Output streams:
 | --- | --- | --- |
 | `vantio run --json <program>` | The program's stdout and the JSON shared stdout | stdout is the JSON only. The program's stdout goes to stderr |
 | `vantio export --jsonl=-` / `--syslog=-` | `Exported N event(s) …` printed on stdout after the events | That line goes to stderr |
-### `@vantio/cli` 0.4.0 candidate (unreleased)
+### `@vantio/cli` 0.5.0 candidate (unreleased)
 
 Not on npm. VAN-588:
 

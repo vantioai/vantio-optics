@@ -123,7 +123,7 @@ _orig_create_connection: Any = None
 _orig_getaddrinfo: Any = None
 # Addresses DNS gave this process for in-scope hosts, as "ip|port" per host.
 # `vantio run` reads sockets from /proc and sees only the IP. With these it can
-# tell the socket of a call that is already recorded by name (VAN-407).
+# tell the socket of a call that is already recorded by name.
 _remote_addresses: dict[str, set[str]] = {}
 _remote_addresses_lock = threading.Lock()
 _REMOTE_ADDRESSES_PER_HOST = 64
@@ -139,7 +139,7 @@ _orig_os_system: Any = None
 _orig_asyncio_exec: Any = None
 _orig_asyncio_shell: Any = None
 _calls: list[dict[str, Any]] = []
-# VAN-590: _calls, each session's calls and the run record hold at most
+# _calls, each session's calls and the run record hold at most
 # _run_max_calls calls. A call past the limit is not kept: it is counted in an
 # overflow tally so the summary totals stay right. VANTIO_RUN_RECORD_MAX_CALLS
 # sets the limit, same rule as the CLI.
@@ -159,7 +159,7 @@ _written_generation = -1
 _started_ms = 0.0
 _trace_id = ""
 # One session per trace id passed to install(). Concurrent shield() calls each
-# keep their own calls and write their own run log (VAN-387).
+# keep their own calls and write their own run log.
 _sessions: dict[str, dict[str, Any]] = {}
 _active_trace: ContextVar[Optional[str]] = ContextVar("vantio_active_trace", default=None)
 # Host lists stay empty. Optics does not load a cloud policy.
@@ -167,7 +167,7 @@ _policy: dict[str, Any] = {
     "allowed_hosts": [],
     "blocked_hosts": [],
 }
-# Cost is unknown (VAN-583): no token counts are recorded, so no cost figure
+# Cost is unknown: no token counts are recorded, so no cost figure
 # is kept. A byte-based guess is not a cost.
 
 # HTTP orig calls mark this so inner socket.connect is not ingested twice.
@@ -197,7 +197,7 @@ def _http_orig(fn: Any, *args: Any, **kwargs: Any) -> Any:
 
 async def _http_orig_async(fn: Any, *args: Any, **kwargs: Any) -> Any:
     # Only the task's own context is marked. The thread-local depth would stay
-    # raised across the await and hide other tasks' calls (VAN-387).
+    # raised across the await and hide other tasks' calls.
     token = _http_owns_connect.set(True)
     try:
         return await fn(*args, **kwargs)
@@ -291,7 +291,7 @@ def _is_control_plane(hostname: str, path: str) -> bool:
 
 
 def _is_control_plane_dest(hostname: str, port: Optional[str]) -> bool:
-    """True when this TCP dest is the Gate control plane (any path)."""
+    """True when this TCP dest is the configured ingest host (any path)."""
     try:
         ingest = urlparse(os.environ.get("VANTIO_INGEST_URL") or "https://vantio.ai")
         host = (ingest.hostname or "").lower()
@@ -310,7 +310,7 @@ def _load_policy() -> None:
     _reset_policy()
     key = os.environ.get("VANTIO_API_KEY") or ""
     if key.strip():
-        # VAN-641: this line states only the check it performs: the variable is set.
+        # this line states only the check it performs: the variable is set.
         sys.stderr.write("[ ∅ VANTIO ] VANTIO_API_KEY is set in this environment.\n")
     return
 
@@ -401,7 +401,7 @@ def _run_record_max_calls(value: Optional[str] = None) -> int:
 
 
 def _append_bounded(calls: list[dict[str, Any]], overflow: dict[str, Any], rec: dict[str, Any]) -> None:
-    """Keep rec in calls, or count it in overflow once calls is full (VAN-590)."""
+    """Keep rec in calls, or count it in overflow once calls is full."""
     if len(calls) < _run_max_calls:
         calls.append(rec)
         return
@@ -473,7 +473,7 @@ def _allowlist_suppresses(destination: str, allowlist: dict[str, Any]) -> bool:
 
 # The seen lock is held only while seen-destinations.json is rewritten. A lock
 # older than this was left by a process that died holding it, and is taken
-# over (VAN-386). Same rule as the Node CLI.
+# over. Same rule as the Node CLI.
 _SEEN_LOCK_STALE_S = 10.0
 
 
@@ -507,7 +507,7 @@ def _pid_alive(pid: int) -> bool:
 def _take_stale_seen_lock(lock: str) -> bool:
     """Return True when the caller should retry mkdir at once. A lock is stale
     when its owner pid is not running, or, with no owner file, when it is older
-    than _SEEN_LOCK_STALE_S (VAN-386). Used for seen.lock and journal.lock."""
+    than _SEEN_LOCK_STALE_S. Used for seen.lock and journal.lock."""
     owner = _lock_owner(lock)
     owner_dead = owner is not None and int(owner) != os.getpid() and not _pid_alive(int(owner))
     limit = _LOCK_OWNER_STALE_S if owner is not None else _SEEN_LOCK_STALE_S
@@ -561,7 +561,7 @@ def _release_lock(lock: str) -> None:
         pass
 
 
-# Per-process state for live calls (VAN-584). A destination this process has
+# Per-process state for live calls. A destination this process has
 # already recorded takes no seen lock and does not rewrite
 # seen-destinations.json. A first sighting tries the lock once; when it is
 # busy, the sighting goes to a background thread, so a caller (and an asyncio
@@ -579,7 +579,7 @@ _live_worker: Optional[threading.Thread] = None
 # One drain round at a time (worker or exit), so the exit flush waits for
 # sightings the worker has already taken off the queue.
 _live_drain_lock = threading.Lock()
-# Per-process writer id and monotonic line counter (VAN-450), matching the Node CLI.
+# Per-process writer id and monotonic line counter, matching the Node CLI.
 _live_writer: str = secrets.token_hex(8)
 _live_seq_lock = threading.Lock()
 _live_seq: int = 0
@@ -631,7 +631,7 @@ def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool, trace
         "program": program,
         "destination": host,
         "trace_id": trace_id or _trace_id or None,
-        # VAN-600: a live line says where it came from, as the Node writer does.
+        # a live line says where it came from, as the Node writer does.
         "origin": "real",
         "method": rec.get("method"),
         "path": mask_path(str(rec.get("path") or "").split("?", 1)[0]) or None,
@@ -641,8 +641,8 @@ def _live_event(rec: dict[str, Any], program: str, host: str, fresh: bool, trace
     }
 
 
-# live.jsonl: one lock for every append and every rotation (VAN-584 +
-# VAN-590), the same as the Node CLI. Lines are appended, and the journal is
+# live.jsonl: one lock for every append and every rotation,
+# the same as the Node CLI. Lines are appended, and the journal is
 # rotated, only under <home>/journal.lock, so no line lands in a file already
 # renamed to live.jsonl.1. A writer does not rotate over a live.jsonl.1 that a
 # running reader (live.readers/<pid>.json) has not finished, up to
@@ -661,7 +661,7 @@ _live_deferred = [0]
 
 
 def _live_journal_counts() -> dict[str, int]:
-    """Run-record fields (VAN-584 + VAN-590, read by VAN-600). 0 when none."""
+    """Run-record fields. 0 when none."""
     d = _journal_dropped
     return {
         "calls_deferred": _live_deferred[0],
@@ -812,7 +812,7 @@ def _write_journal(home: str, text: str) -> None:
 
 # Journal lines are buffered per process and written by a background thread
 # every _JOURNAL_FLUSH_S, at once when _JOURNAL_BATCH lines wait, and at exit
-# (VAN-584). A known destination's caller thread never writes them. A first
+# A known destination's caller thread never writes them. A first
 # sighting tries to write at once, without waiting for any lock.
 _JOURNAL_FLUSH_S = 0.25
 _JOURNAL_BATCH = 64
@@ -1106,7 +1106,7 @@ atexit.register(_flush_live_at_exit)
 
 
 def _live_after_fork_in_child() -> None:
-    """The parent's worker thread and its lock state do not exist in a child (VAN-492)."""
+    """The parent's worker thread and its lock state do not exist in a child."""
     global _live_lock, _live_worker, _live_wake, _live_pending, _live_pending_keys, _live_drain_lock
     global _journal_buf, _journal_buf_lock, _journal_write_lock, _journal_wake, _journal_flusher
     global _journal_gaps, _journal_dropped, _live_deferred
@@ -1128,7 +1128,7 @@ def _live_after_fork_in_child() -> None:
     _live_pending = []
     _live_pending_keys = set()
     _live_draining.clear()
-    # VAN-450: the child needs its own live journal identity, not the parent's copy.
+    # the child needs its own live journal identity, not the parent's copy.
     _live_writer = secrets.token_hex(8)
     _live_seq = 0
     _live_seq_lock = threading.Lock()
@@ -1263,7 +1263,7 @@ def _duration_ms(t0: float) -> int:
     return max(0, int((time.time() - t0) * 1000))
 
 
-# Request and response sizes for the HTTP call in progress (VAN-589). Set by
+# Request and response sizes for the HTTP call in progress. Set by
 # _dispatch_gate and _account_response_bytes, taken by the _record_http_*
 # helpers. A ContextVar keeps two asyncio tasks on one thread apart.
 _req_bytes_cv: ContextVar[Optional[int]] = ContextVar("vantio_req_bytes", default=None)
@@ -1372,14 +1372,14 @@ def _record(
         "ts": datetime.now(timezone.utc).isoformat(),
         **extra,
     }
-    # Every record passes here before it is stored or written (VAN-592).
+    # Every record passes here before it is stored or written.
     rec["hostname"] = mask_host(rec["hostname"])
     if "path" in rec:
         rec["path"] = mask_path(rec["path"])
     for key in ("error", "error_class"):
         if key in rec:
             rec[key] = mask_text(rec[key])
-    # A call with no known host never gets the success word (VAN-394). It gets
+    # A call with no known host never gets the success word. It gets
     # the token the run summary uses for a run with nothing counted.
     optics = "SUCCESS" if hostname else "NOT_OBSERVED"
     application = _application_status(rec.get("status"))
@@ -1412,7 +1412,7 @@ def _dispatch_gate(
 
 
 def _account_response_bytes(headers: Any) -> None:
-    """Record the response Content-Length for the call (VAN-589). No spend estimate (VAN-583)."""
+    """Record the response Content-Length for the call. No spend estimate."""
     if not headers:
         return
     try:
@@ -1451,7 +1451,7 @@ def _urllib_method(url: Any, data: Any) -> str:
 
 def _observe_urlopen(url, data=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, *args, **kwargs):
     # The default must be the stdlib's sentinel, not None: None means "no
-    # timeout" and would override socket.setdefaulttimeout (VAN-384).
+    # timeout" and would override socket.setdefaulttimeout.
     hostname, port, path = _host_port_from_url(url)
     try:
         raw_url = url
@@ -1635,7 +1635,7 @@ def _httpx_body(request: Any) -> Any:
     `Request.content` raises `httpx.RequestNotRead` for a streaming body (a
     generator, an async iterator, or a multipart upload with a file). The body
     is only used for its length here, so a streaming body counts as unknown
-    length instead of failing the user's call (VAN-384).
+    length instead of failing the user's call.
     """
     try:
         return request.content
@@ -2132,7 +2132,7 @@ def _observe_http_client_getresponse(self: Any, *args: Any, **kwargs: Any) -> An
     except Exception as exc:
         self._vantio_pending = None
         # The record was written when the request was sent. Without this it
-        # would stay ok=True for a call the user saw fail (VAN-387).
+        # would stay ok=True for a call the user saw fail.
         if pending and isinstance(pending.get("rec"), dict):
             try:
                 kind, phrase = classify_exception(exc)
@@ -2476,7 +2476,7 @@ def _bytes_from_curl_form_value(value: Any, treat_at_as_file: bool, stdin_size: 
     return len(rhs.encode("utf-8"))
 
 
-# Limits on what is read to find a URL (VAN-394). A curl -K config is read up
+# Limits on what is read to find a URL. A curl -K config is read up
 # to 1 MiB and a wget -i list up to 64 KiB (the list cap is as on main).
 _CLI_CONFIG_CAP = 1024 * 1024
 _CLI_LIST_CAP = 64 * 1024
@@ -2494,7 +2494,7 @@ def _read_regular_file(path: str, cap: int, skipped: Optional[list[str]] = None)
     """Read up to cap bytes of a regular file, or return None.
 
     The child curl or wget reads this file after we do, so only a regular file
-    is opened (VAN-394). Stat comes first: opening a FIFO, even non-blocking,
+    is opened. Stat comes first: opening a FIFO, even non-blocking,
     lets a waiting writer through and the close then breaks its pipe. The open
     is still non-blocking and checked again with fstat, in case the path
     changed after the stat; then it is closed without a read.
@@ -2857,7 +2857,7 @@ def _apply_cli_gate(
         if _decide(hostname, port, path, data_bytes) != "observe":
             continue
         # Same sizes as the CLI's recordCli: the request body is the size
-        # known here (VAN-589).
+        # known here.
         _record(
             hostname,
             "OBSERVED",
@@ -2869,7 +2869,7 @@ def _apply_cli_gate(
         )
     # Main would have read a -K or -i file to find the URL, and it could not
     # be read in full: a FIFO, device or socket that the child alone may read,
-    # or a file over the cap (VAN-394). That file could hold a watched URL, so
+    # or a file over the cap. That file could hold a watched URL, so
     # the call is recorded with no host. The run summary
     # leaves it out of the call count.
     if not urls and skipped:
@@ -3064,7 +3064,7 @@ def _program_label(argv: Optional[list[str]] = None) -> str:
 
 
 def _counted_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The one rule for what counts (owner decision, option A, VAN-394).
+    """The one rule for what counts (owner decision, option A).
 
     A call with no known host stays in `calls`, but it is left out of the
     call count, the host list and the run status. This is the same rule as
@@ -3103,7 +3103,7 @@ _run_sent: dict[int, Any] = {}
 
 
 def _run_after_fork_in_child() -> None:
-    """A forked child starts with new locks and none of its parent's calls (VAN-492).
+    """A forked child starts with new locks and none of its parent's calls.
 
     A lock another thread held at fork() would stay locked in the child for
     ever: that thread does not exist there. A `with` block the forking thread
@@ -3199,7 +3199,7 @@ def start_running_record() -> None:
 
     def loop() -> None:
         while not stop.wait(interval / 1000.0):
-            # VAN-590: no rewrite when no call changed, except a heartbeat that
+            # no rewrite when no call changed, except a heartbeat that
             # keeps generated_at fresh enough to read as running.
             if _written_generation == _generation and time.monotonic() - _run_last_write < heartbeat:
                 continue
@@ -3242,7 +3242,7 @@ def _write_running() -> None:
             return
         now = time.monotonic()
         # The gap is checked under the same lock as the write. Two callers
-        # (a new host and a timer) cannot both pass it (VAN-492).
+        # (a new host and a timer) cannot both pass it.
         if _run_last_write != 0.0:
             wait = _RUN_MIN_GAP_S - (now - _run_last_write)
         if wait <= 0:
@@ -3264,7 +3264,7 @@ def _note_running(rec: dict[str, Any]) -> None:
     try:
         if _run_closed:
             return
-        # The first call with no known host (VAN-394) is written at once too,
+        # The first call with no known host is written at once too,
         # under the key "": it stays in `calls`, and a child process of the
         # run can add its calls only to a record the owner has written.
         host = str(rec.get("hostname") or "")
@@ -3356,7 +3356,7 @@ def _read_existing_run_log(path: str, trace_id: str, run_id: Optional[str]) -> O
 
 
 def _known_total_bytes(counted: list[dict[str, Any]]) -> Optional[int]:
-    """Sum of call sizes, or None when any counted call has no size (VAN-589).
+    """Sum of call sizes, or None when any counted call has no size.
 
     A reader then shows the total as unknown instead of a smaller number.
     """
@@ -3370,7 +3370,7 @@ def _known_total_bytes(counted: list[dict[str, Any]]) -> Optional[int]:
 
 
 def _dropped_from(record: Any) -> tuple[int, int, set[str]]:
-    """Calls a truncated record counts but does not list (VAN-590).
+    """Calls a truncated record counts but does not list.
 
     Returns (counted calls, calls without a host, hosts). Worked out from the
     record's own summary less its listed calls, so a merge keeps them.
@@ -3404,7 +3404,7 @@ def _merged_summary(
     dropped: tuple[int, int, set[str]] = (0, 0, set()),
 ) -> dict[str, Any]:
     valid = [c for c in calls if isinstance(c, dict)]
-    # The same rule as the writer of one process (VAN-394): a call with no
+    # The same rule as the writer of one process: a call with no
     # known host stays in `calls`, and it is left out of every count below.
     counted = _counted_calls(valid)
     summary = dict(existing.get("summary") if isinstance(existing.get("summary"), dict) else {})
@@ -3471,7 +3471,7 @@ def _merge_run_log(existing: Optional[dict[str, Any]], mine: dict[str, Any]) -> 
     _mark_truncated(merged, dropped[0] + dropped[1])
     mediations = {m for m in str(existing.get("mediation") or "").split(",") if m} | {m for m in str(mine.get("mediation") or "").split(",") if m}
     merged["mediation"] = ",".join(sorted(mediations))
-    # A legacy record keeps its version (VAN-593): its calls were not written
+    # A legacy record keeps its version: its calls were not written
     # to schema v3, so the merged record is read with legacy tolerance.
     old = existing.get("schema_version")
     if not (isinstance(old, int) and not isinstance(old, bool) and old >= RUN_RECORD_SCHEMA_VERSION):
@@ -3486,7 +3486,7 @@ _run_write_warned = False
 
 
 def _warn_run_write_once(exc: BaseException) -> None:
-    """Name the first failed run-record write on stderr (VAN-590)."""
+    """Name the first failed run-record write on stderr."""
     global _run_write_warned
     if _run_write_warned:
         return
@@ -3531,12 +3531,12 @@ def _write_run_log(
     trace_id = trace_id if trace_id is not None else _trace_id
     calls = list(calls if calls is not None else _calls)
     started = started if started is not None else _started_ms
-    # Under the process-wide wrap one process owns the run's record (VAN-458).
+    # Under the process-wide wrap one process owns the run's record.
     wrap_trace = _run_owner_pid is not None and trace_id == _trace_id
     owner = wrap_trace and _run_owner_pid == os.getpid()
     if not trace_id:
         return
-    # VAN-600: the process-wide wrap (`vantio run python`) writes a record
+    # the process-wide wrap (`vantio run python`) writes a record
     # with zero calls, as Node does, so the record says which hooks were
     # attached. A short shield() block with no call still writes nothing.
     if not calls and not owner:
@@ -3547,7 +3547,7 @@ def _write_run_log(
         runs = os.path.join(home, "runs")
         os.makedirs(runs, mode=0o700, exist_ok=True)
         now = datetime.now(timezone.utc)
-        # Owner decision, option A (VAN-394): a call with no known host stays
+        # Owner decision, option A: a call with no known host stays
         # in `calls`, but it is left out of the call count. It is shown as its
         # own count instead.
         counted = _counted_calls(calls)
@@ -3559,7 +3559,7 @@ def _write_run_log(
         run_id = (os.environ.get("VANTIO_RUN_ID") or "")[:128] or None
         payload: dict[str, Any] = {
             "vantio_run_log": "1",
-            # Run record schema v3: vantio/schemas/run-record.v3.json (VAN-593).
+            # Run record schema v3: vantio/schemas/run-record.v3.json.
             "schema_version": RUN_RECORD_SCHEMA_VERSION,
             "schema_status": SCHEMA_STATUS,
             "plane": "optics",
@@ -3572,7 +3572,7 @@ def _write_run_log(
                 "providerResponse": "Provider response",
             },
             "trace_id": trace_id,
-            # VAN-600: say what the record is. The Node writer writes the same keys.
+            # say what the record is. The Node writer writes the same keys.
             "origin": "real",
             "scope": {"runtimes": ["python"], "hooks": list(_PY_HOOKS), "proc_sampling": False},
             "truncated": False,
@@ -3588,10 +3588,10 @@ def _write_run_log(
             # The final record says the hook finished its last write. A reader
             # may then read a run ended by a signal (not SIGKILL) as complete.
             **({"run_state": "running", "update_interval_ms": _run_interval_ms} if running else {"final_flush": True}),
-            # VAN-590: `calls` lists at most calls_limit calls. The summary counts all.
+            # `calls` lists at most calls_limit calls. The summary counts all.
             "truncated": over_calls > 0,
             **({"calls_limit": _run_max_calls, "calls_dropped": over_calls} if over_calls > 0 else {}),
-            # VAN-584 + VAN-590: first sightings that waited for a busy seen
+            # first sightings that waited for a busy seen
             # lock, and live.jsonl lines not written. 0 when none.
             **_live_journal_counts(),
             "calls": calls,
@@ -3614,9 +3614,9 @@ def _write_run_log(
         with _run_log_lock(path):
             existing = _read_existing_run_log(path, trace_id, run_id)
             if wrap_trace and not owner:
-                # Not the owner (VAN-458). It never starts or replaces the
+                # Not the owner. It never starts or replaces the
                 # record. It may add its calls to the record of the same run
-                # (VAN-387); that keeps the owner's run_state.
+                #; that keeps the owner's run_state.
                 if existing is None:
                     return
                 # Only calls this process made and has not added yet. The
@@ -3675,7 +3675,7 @@ def _write_run_log(
         _warn_run_write_once(exc)
 
 
-# VAN-709: a child process of a `vantio run` (a subprocess, or a
+# a child process of a `vantio run` (a subprocess, or a
 # multiprocessing or os.fork child) does not own the run record. Its calls go
 # to a part file next to the record, runs/<trace>.json.child-<pid>, which
 # `vantio run` merges into the final record. The part is written at the first

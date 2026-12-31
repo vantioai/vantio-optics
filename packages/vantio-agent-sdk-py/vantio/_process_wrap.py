@@ -15,7 +15,7 @@ import uuid
 from vantio import _http_observe, _terminal
 from vantio._http_observe import install, start_running_record, uninstall
 
-# VAN-581. Same line as the CLI prints for a Node run that records no calls.
+# Same line as the CLI prints for a Node run that records no calls.
 ZERO_CALL_HINT = (
     "[ ∅ VANTIO ] 0 calls recorded. Only known AI hosts are recorded by default. "
     "To add hosts, set VANTIO_EXTRA_LLM_HOSTS=host1,host2.\n"
@@ -31,7 +31,7 @@ def install_process_wrap() -> None:
     tid = os.environ.get("VANTIO_TRACE_ID") or str(uuid.uuid4())
     os.environ.setdefault("VANTIO_TRACE_ID", tid)
     install(tid)
-    # Same live block and Run Summary as `vantio run node` (VAN-589).
+    # Same live block and Run Summary as `vantio run node`.
     _terminal.enable()
     # Registered first: nothing in the running-record setup may stop the final write.
     atexit.register(_shutdown)
@@ -61,7 +61,7 @@ def _shutdown() -> None:
 
 
 def _zero_call_hint(owner: bool) -> None:
-    """VAN-581: under `vantio run`, a run that recorded no calls says so once.
+    """Under `vantio run`, a run that recorded no calls says so once.
 
     Only the process that owns the run record prints it. --json (VANTIO_JSON=1)
     keeps stderr to the JSON events.
