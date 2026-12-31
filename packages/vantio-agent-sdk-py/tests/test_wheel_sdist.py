@@ -77,6 +77,16 @@ class WheelSdistEquivalenceTests(unittest.TestCase):
             version = _project_version()
             self.assertIn(version, wheel.name)
             self.assertIn(version, sdist.name)
+            with tarfile.open(sdist, "r:gz") as archive:
+                names = archive.getnames()
+            self.assertFalse(
+                any("/tests/" in name or name.endswith("/tests") for name in names),
+                "sdist ships tests/",
+            )
+            self.assertFalse(
+                any(name.endswith("/.gitignore") or name.endswith(".gitignore") for name in names),
+                "sdist ships .gitignore",
+            )
             wheel_src = _runtime_from_wheel(wheel)
             sdist_src = _runtime_from_sdist(sdist)
             self.assertTrue(wheel_src)
@@ -127,3 +137,15 @@ class WheelSdistEquivalenceTests(unittest.TestCase):
 
     def test_py_typed_marker_is_in_the_source_tree(self) -> None:
         self.assertTrue((ROOT / "vantio" / "py.typed").is_file())
+
+    def test_sdist_exclude_lists_tests_and_gitignore(self) -> None:
+        text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("[tool.hatch.build.targets.sdist]", text)
+        self.assertIn('"vantio"', text)
+        self.assertIn("only-include", text)
+        self.assertIn("hatch_build.py", text)
+
+    def test_negative_sdist_names_with_tests_or_gitignore_are_rejected(self) -> None:
+        names = ["vantio_agent_sdk-3.2.0/tests/test_sdk.py", "vantio_agent_sdk-3.2.0/.gitignore"]
+        self.assertTrue(any("/tests/" in name or name.endswith("/tests") for name in names))
+        self.assertTrue(any(name.endswith("/.gitignore") or name.endswith(".gitignore") for name in names))

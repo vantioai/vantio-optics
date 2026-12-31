@@ -1,19 +1,19 @@
 "use strict";
 
-// Masks secrets in recorded metadata before it is written (VAN-592).
+// Masks secrets in recorded metadata before it is written.
 // The same rules live in packages/vantio-agent-sdk-py/vantio/_mask.py. Both
 // test suites read one shared case list (test/fixtures/mask-cases.json and
 // its copy in the Python tests), so the two runtimes cannot drift.
 //
 // A path is split on "/". Each segment that looks like a secret is replaced
 // as a whole:
-//   {secret}  known key prefixes (sk-, sk-ant-, sk_live_ and the like,
-//             ghp_ and other gh?_, github_pat_, xox?-, AKIA, ASIA, AIza,
-//             npm_, glpat-, hf_) and JSON Web Tokens
-//   {email}   an email address, plain or percent-encoded
-//   {id}      a long random ID: 24+ hex characters, or a 24+ character
-//             base64 / base64url run that mixes character classes the way
-//             random text does (see randomRun)
+// {secret} known key prefixes (sk-, sk-ant-, sk_live_ and the like,
+// ghp_ and other gh?_, github_pat_, xox?-, AKIA, ASIA, AIza,
+// npm_, glpat-, hf_) and JSON Web Tokens
+// {email} an email address, plain or percent-encoded
+// {id} a long random ID: 24+ hex characters, or a 24+ character
+// base64 / base64url run that mixes character classes the way
+// random text does (see randomRun)
 // Short IDs, UUIDs (8-4-4-4-12), model names and normal words stay readable.
 // VANTIO_UNMASK=1 turns masking off for local debugging and prints one
 // warning on stderr.
@@ -155,7 +155,7 @@ function maskCall(call) {
   return out;
 }
 
-// A run record read from disk. Records written before VAN-592 were not
+// A run record read from disk. Records written before were not
 // masked, so every reader applies the same rules again. Anything that is not
 // a run record is returned as it is.
 function maskRunLog(log) {

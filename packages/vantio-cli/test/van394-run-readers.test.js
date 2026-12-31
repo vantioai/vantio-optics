@@ -180,7 +180,8 @@ async function checkReaders(runtime, name) {
   const mdRows = md.split("\n").filter((l) => /^\| \d+ \|/.test(l));
   assert.equal(mdRows.length, rows);
   assert.equal(mdRows.filter((l) => l.includes("| `—` | Not observed |")).length, noHost, say("prove md no-host rows"));
-  assert.equal(mdRows.filter((l) => l.includes("| Successful |")).length, known, say("prove md success rows"));
+  assert.equal(mdRows.filter((l) => l.includes("| Observed |")).length, known, say("prove md observed rows"));
+  assert.equal(mdRows.filter((l) => l.includes("| Successful |")).length, 0, say("prove md success rows"));
   assert.match(md, new RegExp(`\\| Total calls \\| \\*\\*${known}\\*\\* \\|`), say("prove md total"));
   assert.equal(md.includes(listedLine), noHost > 0, say("prove md line"));
   const htmlPath = join(mkdtempSync(join(tmpdir(), "van394-proof-")), "proof.html");
@@ -190,7 +191,8 @@ async function checkReaders(runtime, name) {
   assert.match(html, new RegExp(`<div class="metric-value">${known}</div><div class="metric-label">Total calls</div>`));
   assert.equal(html.includes(listedLine), noHost > 0, say("prove html line"));
   assert.equal((html.match(/<td>Not observed<\/td>/g) || []).length, noHost, say("prove html no-host rows"));
-  assert.equal((html.match(/<td>Successful<\/td>/g) || []).length, known, say("prove html success rows"));
+  assert.equal((html.match(/<td>Observed<\/td>/g) || []).length, known, say("prove html observed rows"));
+  assert.equal((html.match(/<td>Successful<\/td>/g) || []).length, 0, say("prove html success rows"));
   const list = vantio(home, ["prove", "--list"]).stdout;
   assert.match(list, new RegExp(`^${trace} +${known} +`, "m"), say(`prove --list: ${list}`));
 
@@ -222,7 +224,8 @@ async function checkReaders(runtime, name) {
   rowsFollowTheRule(tail.calls, "tail");
   const tailText = vantio(home, ["tail", `--run=${trace}`, "--all"]).stdout.split("\n").filter((l) => l.endsWith(trace) && /^\d{4}-/.test(l));
   assert.equal(tailText.filter((l) => /\s—\s+Not observed\s/.test(l)).length, noHost, say("tail text no-host rows"));
-  assert.equal(tailText.filter((l) => /\sSuccessful\s/.test(l)).length, known, say("tail text success rows"));
+  assert.equal(tailText.filter((l) => /\sObserved\s/.test(l)).length, known, say("tail text observed rows"));
+  assert.equal(tailText.filter((l) => /\sSuccessful\s/.test(l)).length, 0, say("tail text success rows"));
   const search = JSON.parse(vantio(home, ["search", `--run=${trace}`, "--json"]).stdout);
   assert.equal(search.calls.length, rows, say("search lists every row"));
   assert.equal(search.optics_status, status, say("search status"));

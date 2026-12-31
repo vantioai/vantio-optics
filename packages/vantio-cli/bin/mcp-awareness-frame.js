@@ -1,7 +1,7 @@
 /**
  * One-shot evaluation of a single MCP frame, for the record only.
  * Python `vantio run` hands a copy here after the line was already forwarded.
- * This process does not own the child pipe and has no say over the frame (VAN-583).
+ * This process does not own the child pipe and has no say over the frame.
  */
 
 import { readFileSync, statSync } from "node:fs";

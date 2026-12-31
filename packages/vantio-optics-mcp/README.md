@@ -2,7 +2,7 @@
 
 **Vantio Optics** MCP server — read-only **Observe** for AI and editors.
 
-This MCP lists local run logs, inspects traffic metadata, exports an observation report of a local run, and lists the hosts in local run records. It observes only: it does not block, redact, cap spend, or change policy. Phantom Engine is in development (Roadmap).
+This MCP lists local run logs, inspects traffic metadata, exports an observation report of a local run, and lists the hosts in local run records. It observes only: it does not block, redact, cap spend, or change policy. Phantom Engine is Early Access.
 
 > Blind by design: no prompts or completions. Fence: observe only.
 
@@ -13,13 +13,13 @@ This MCP lists local run logs, inspects traffic metadata, exports an observation
 pnpm install --filter @vantio/optics-mcp
 
 # published package, npm latest on 2026-10-21
-npm install -g @vantio/optics-mcp@0.1.2
+npm install -g @vantio/optics-mcp@0.2.0
 ```
 
 Generate Optics traffic first (optional but recommended):
 
 ```bash
-npm install -g @vantio/cli@0.3.27
+npm install -g @vantio/cli@0.4.0
 vantio run node your-agent.js
 ```
 
@@ -65,7 +65,7 @@ Local checkout:
 ## Upgrade path
 
 1. **Optics** (free, this MCP) — observe only
-2. **Phantom Engine** — in development (Roadmap)
+2. **Phantom Engine** — Early Access
 3. **Enterprise** — Roadmap
 
 ## License

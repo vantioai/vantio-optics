@@ -172,14 +172,14 @@ test("VAN-583 negative: the same words in code are not read by the README rules"
 test("VAN-583 negative: the rewritten placeholder copy passes", (t) => {
   for (const file of ["packages/vantio-agent-sdk/README.md", "packages/vantio-agent-sdk-py/README.md"]) {
     const text = fs.readFileSync(path.join(repoRoot, file), "utf8");
-    assert.match(text, /Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is in development/, file);
+    assert.match(text, /Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is Early Access/, file);
     assert.doesNotMatch(text, /\/api\/v1\/config/, file);
   }
   const tgz = tgzWith(tempDir(t), "README.md", [
     "`fetchPolicy(apiKey, opts?)` makes no network call and does not send `apiKey`.",
     "`redactPII(text, piiTypes?)` does not change the text.",
     "Optics observes only: it does not block, redact, or change a call.",
-    "Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is in development.",
+    "Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is Early Access.",
   ].join("\n"));
   assert.equal(report(checkPackedClaims([tgz])).code, 0);
 });

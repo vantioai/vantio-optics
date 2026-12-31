@@ -2,7 +2,7 @@
  * In-process MCP awareness for `vantio run`.
  *
  * This module is not Phantom Engine and it does not open a socket, listen,
- * or spawn a proxy. It observes only (VAN-583): it reads a copy of bytes the
+ * or spawn a proxy. It observes only : it reads a copy of bytes the
  * process already holds, and every frame is forwarded unchanged. Injection
  * and rug-pull detection are findings in the record. Records keep the
  * library's closed fields. Payload text is not a field.
@@ -20,7 +20,7 @@ const MAX_LOG = 1024 * 1024;
 const MAX_POLICY = 64 * 1024;
 const ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const RULES_NOTE =
-  "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. Rule-based control is Phantom Engine (Roadmap).\n";
+  "[ ∅ VANTIO ] VANTIO_MCP_POLICY: allow/deny rules are ignored. Optics keeps only the approved pins. Rule-based control is Phantom Engine (Early Access).\n";
 
 const enabled = process.env.VANTIO_MCP_AWARENESS === "on" || process.env.VANTIO_MCP_AWARENESS === "1";
 
@@ -108,7 +108,7 @@ function openLog() {
   };
 }
 
-// Server and tool names pass the same mask as recorded paths (VAN-592).
+// Server and tool names pass the same mask as recorded paths.
 function maskMcpRecord(record) {
   return require("./optics-mask.cjs").maskMcpRecord(record);
 }
@@ -152,7 +152,7 @@ function observeResponse(runtime, policy, writeLog, input, response) {
     if (!type.includes("application/json") && !type.includes("text/event-stream")) return;
     // An event stream can stay open for the whole session. A clone tees the
     // body, and a tee keeps the server stream alive until both branches end,
-    // so the caller's cancel() would never finish (VAN-386). Record a gap
+    // so the caller's cancel() would never finish. Record a gap
     // instead of reading it.
     if (type.includes("text/event-stream")) {
       writeLog(gapRecord(serverIdFromInput(input), "stream_not_inspected", "server_to_client", "http"));
@@ -212,7 +212,7 @@ function attachChild(runtime, policy, writeLog, child, command) {
 // Observe treats a child as an MCP server only once the workload has sent it
 // a JSON-RPC frame: an MCP client always opens with initialize. Until then the
 // child's lines and size gaps are not records, so a child that prints JSON
-// logs or a large file is not shown as MCP traffic (VAN-399).
+// logs or a large file is not shown as MCP traffic.
 function attachObserve(runtime, writeLog, child, meta) {
   meta.rpcSeen = false;
   const childLog = (record) => {

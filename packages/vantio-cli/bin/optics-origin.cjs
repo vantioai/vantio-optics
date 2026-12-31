@@ -1,24 +1,24 @@
 "use strict";
 
-// VAN-600: what a run record is. Every report and reader in this package asks
+// what a run record is. Every report and reader in this package asks
 // these functions, so a record reads the same in prove (md, html, json), run
 // --json and export. @vantio/optics-mcp keeps a copy in src/runs.js; a test in
 // each package checks the same cases.
 //
-// origin       demo | real | unknown. Only an explicit `origin` field, or the
-//              shape `vantio demo` wrote before that field existed, settles it.
-//              Anything else is unknown and is never read as real traffic.
-// scope        which runtimes and hooks wrote the record, and whether /proc
-//              socket sampling was the only source.
+// origin demo | real | unknown. Only an explicit `origin` field, or the
+// shape `vantio demo` wrote before that field existed, settles it.
+// Anything else is unknown and is never read as real traffic.
+// scope which runtimes and hooks wrote the record, and whether /proc
+// socket sampling was the only source.
 // completeness complete | partial | unknown. Partial when the writer says it
-//              truncated, dropped or deferred calls. Unknown while the run
-//              is not finished, when the program was ended by a signal (a
-//              hook cannot write calls made after its last write) unless the
-//              hook recorded its final write (final_flush) and the signal is
-//              not SIGKILL, when the
-//              origin is unknown, when /proc sampling was the only source,
-//              or when the record does not say (VAN-600, VAN-611). Complete
-//              only when none of these hold.
+// truncated, dropped or deferred calls. Unknown while the run
+// is not finished, when the program was ended by a signal (a
+// hook cannot write calls made after its last write) unless the
+// hook recorded its final write (final_flush) and the signal is
+// not SIGKILL, when the
+// origin is unknown, when /proc sampling was the only source,
+// or when the record does not say. Complete
+// only when none of these hold.
 
 const REPORT_TITLE = "Optics observation report";
 const UNSIGNED_NOTE = "Unsigned. This report re-renders a local run file. It carries no signature or content hash, and it does not prove which program wrote the file.";
@@ -34,7 +34,7 @@ const DEMO_HOST = "optics-demo.invalid";
 const NODE_HOOKS = Object.freeze(["node_http", "node_https", "node_http2", "node_fetch", "undici", "node_net", "node_ws", "child_process_cli"]);
 
 // A record `vantio demo` wrote before `origin` existed: the demo program name
-// and only the demo host (the same rule as isDemoRun in VAN-590).
+// and only the demo host (the same rule as isDemoRun in).
 function legacyDemoShape(log) {
   if (log.program !== DEMO_PROGRAM || !Array.isArray(log.calls) || log.calls.length === 0) return false;
   return log.calls.every((call) => call && call.hostname === DEMO_HOST);
@@ -93,11 +93,11 @@ function reportCompleteness(log, nowMs, runStateOf) {
   const dropped = count(src.calls_dropped);
   const deferred = count(src.calls_deferred);
   const truncated = src.truncated === true;
-  // VAN-709: child processes of the run whose calls may not all be in it.
+  // child processes of the run whose calls may not all be in it.
   const children = count(src.child_processes_unfinished);
   const counts = { truncated, calls_dropped: dropped, calls_deferred: deferred, child_processes_unfinished: children };
   if (truncated || dropped > 0 || deferred > 0) return Object.assign({ state: "partial" }, counts);
-  // VAN-709: a slower /proc sample where /proc was the only source for some
+  // a slower /proc sample where /proc was the only source for some
   // process (a native child, or a hook that did not confirm it loaded).
   if (typeof src.sampling_gap === "string" && src.sampling_gap) {
     const ms = Number.isInteger(src.sampler_interval_ms) ? src.sampler_interval_ms : "unknown ";
@@ -202,7 +202,7 @@ function splitByOrigin(logs, options) {
   return { kept, demo_runs_skipped: demo, unknown_origin_runs_skipped: unknown };
 }
 
-// VAN-600 (full test run 2): a view that rolls calls up (the prove Summary,
+// (full test run 2): a view that rolls calls up (the prove Summary,
 // discover, the end of `vantio run`) never reads SUCCESS for a record whose
 // completeness is partial or unknown. It reads PARTIAL, the same token as
 // `run --json`. Any other rollup token is kept.
@@ -212,7 +212,7 @@ function summaryOpticsStatus(rollupStatus, completeness) {
 }
 
 // The completeness wording prove uses, as one line: "Completeness: unknown
-// (program ended by SIGKILL; ...)". Null for a complete record.
+// (program ended by SIGKILL;...)". Null for a complete record.
 function completenessLine(completeness) {
   if (!completeness || completeness.state === "complete") return null;
   return `Completeness: ${completenessText(completeness)}`;

@@ -46,21 +46,21 @@ const { splitByOrigin } = require("./optics-origin.cjs");
 const COVERAGE_SCHEMA = "vantio.optics.coverage.v1";
 const ALLOWLIST_SCHEMA = "vantio.optics.allowlist.v1";
 const SEEN_SCHEMA = "vantio.optics.seen_destinations.v1";
-// v2 (VAN-588): `destination` is `host`, and a recorded call's optics_status
+// v2 : `destination` is `host`, and a recorded call's optics_status
 // is SUCCESS, as in every other command. Only export output uses this.
 const EXPORT_SCHEMA = "vantio.optics.export.v2";
 const ALERT_SCHEMA = "vantio.optics.new_destination.v1";
 const LIVE_SCHEMA = "vantio.optics.live.v1";
 const LIVE_BUFFER_MAX = 1000;
-// live.jsonl is renamed to live.jsonl.1 once it reaches this size (VAN-590).
+// live.jsonl is renamed to live.jsonl.1 once it reaches this size.
 // VANTIO_LIVE_JOURNAL_MAX_BYTES changes it. One older file is kept.
 const LIVE_JOURNAL_MAX_BYTES_DEFAULT = 64 * 1024 * 1024;
 const LIVE_JOURNAL_MAX_BYTES_MIN = 4096;
 
-// VAN-516 (#58): a demo run is not real history. It is known by the program
+// (#58): a demo run is not real history. It is known by the program
 // name `vantio demo` writes and by its one demo host. `demo: true` alone does
 // not count: a local writer can set that flag on a real run. This is the rule
-// from #58; coverage, destinations and export use it too (VAN-590).
+// from #58; coverage, destinations and export use it too.
 const DEMO_PROGRAM = "vantio-demo";
 const DEMO_HOST = "optics-demo.invalid";
 
@@ -316,7 +316,7 @@ function normalizeHost(value) {
 
 function stripPath(value) {
   if (typeof value !== "string" || !value.trim()) return null;
-  // Masked by pattern; a path that cannot be handled safely is omitted (VAN-592).
+  // Masked by pattern; a path that cannot be handled safely is omitted.
   return maskStoredPath(value) || null;
 }
 
@@ -469,7 +469,7 @@ function readJsonObject(path, options) {
     return { error: err, missing: err && err.code === "ENOENT" };
   }
   try {
-    // A run record from before VAN-592 is masked on read.
+    // A run record from before is masked on read.
     return { json: maskRunLog(JSON.parse(text)) };
   } catch (err) {
     return { error: err, corrupt: true };
@@ -535,7 +535,7 @@ function readMachineId() {
 }
 
 // A run record that does not match its schema, or is from a newer schema, is
-// left out and listed in `skipped` with its reason (VAN-593).
+// left out and listed in `skipped` with its reason.
 function listRunLogs(roots) {
   const logs = [];
   const skipped = [];
@@ -556,7 +556,7 @@ function listRunLogs(roots) {
       seen.add(path);
       const loaded = readJsonObject(path, { nofollow: true });
       if (loaded.error) {
-        // VAN-404: one unreadable or cut-short record is skipped with one
+        // one unreadable or cut-short record is skipped with one
         // line; the other records are still read.
         skipped.push({ path, kind: skipUnreadable(`could not read the file (${detailOf(loaded.error)})`) });
         continue;
@@ -564,7 +564,7 @@ function listRunLogs(roots) {
       const log = loaded.json;
       const kind = classifyRunRecord(log);
       if (kind.kind !== "other" && !isReadable(kind)) {
-        // Any skipped record sets exit 2 (VAN-404, Zach Dec 3).
+        // Any skipped record sets exit 2 (, Zach Dec 3).
         if (!process.exitCode) process.exitCode = EXIT_SKIPPED;
         skipped.push({ path, kind });
         continue;
@@ -576,14 +576,14 @@ function listRunLogs(roots) {
   return { logs, skipped };
 }
 
-// VAN-583: the observe label WOULD_BLOCK was renamed WOULD_FLAG. A record
+// the observe label WOULD_BLOCK was renamed WOULD_FLAG. A record
 // written before the rename reads as WOULD_FLAG.
 function normalizeMcpRecord(record) {
   if (!record || !record.decision || record.decision.action !== "WOULD_BLOCK") return record;
   return { ...record, decision: { ...record.decision, action: "WOULD_FLAG" } };
 }
 
-// VAN-404 (owner decision, option 3): a record that could not be read is
+// (owner decision, option 3): a record that could not be read is
 // skipped with one stderr line, the other records are still read, and the
 // command exits 2.
 const EXIT_SKIPPED = 2;
@@ -615,7 +615,7 @@ function listMcpRecords(roots) {
       try {
         json = JSON.parse(lines[i]);
       } catch (err) {
-        // A line cut short (VAN-404) is skipped; the other lines are read.
+        // A line cut short is skipped; the other lines are read.
         skipped.push({ path: `${path}:${i + 1}`, kind: skipUnreadable(`could not read the line (${detailOf(err)})`) });
         continue;
       }
@@ -647,7 +647,7 @@ function observationFromCall(log, call, seq, localHost) {
     runtime: cleanToken(log.runtime, 32) || (log.node_version ? "node" : null),
     destination: destination || "unknown",
     display: destination || "unknown",
-    // VAN-394: a call with no known host is listed as a connection, but it
+    // a call with no known host is listed as a connection, but it
     // gets no destination row and is left out of the connection count. A log
     // from before option A is read as main read it: the call is `unknown`.
     no_host: !destination && hasNoHostField(log),
@@ -658,7 +658,7 @@ function observationFromCall(log, call, seq, localHost) {
     time,
     mediation: cleanToken(call && call.mediation, 64),
     provider: cleanToken(call && call.provider, 64),
-    // VAN-598: only whether the call carried a signature. The value is not kept.
+    // only whether the call carried a signature. The value is not kept.
     has_signature: hasSignatureValue(call && call.signature) ? true : undefined,
   };
 }
@@ -682,7 +682,7 @@ function observationFromMcp(record, seq, localHost) {
     path: null,
     bytes: null,
     http_status: null,
-    // Every MCP record carries the time it was written (VAN-408).
+    // Every MCP record carries the time it was written.
     time: cleanToken(record && record.at, 64),
     mediation: null,
     provider: null,
@@ -823,7 +823,7 @@ function buildCoverage(input) {
   }
 
   function addProcess(bucket, row, fromCall = false) {
-    // VAN-611: one row per process ID in a run. The record names the program
+    // one row per process ID in a run. The record names the program
     // (a.mjs) and its process list names the binary (node) for the same pid.
     const key = row.pid == null
       ? [bucket.hostname, row.program, "", row.trace_id || "", row.parent_program || ""].join("\n")
@@ -1234,7 +1234,7 @@ function loadSeen() {
 }
 
 // Each writer uses its own temp name (pid plus random), so two writers never
-// rename each other's half-written file (VAN-584).
+// rename each other's half-written file.
 function writeJsonAtomic(path, value) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
@@ -1284,7 +1284,7 @@ function procSampleIntervalMs(rawValue) {
 // A slower /proc sample can miss a short socket. It matters where /proc is
 // the only source: a native child process (not Node or Python), or a program
 // whose runtime hook did not confirm it loaded (for example Python without the
-// SDK). Then the record says why it is partial (VAN-584, VAN-709). Returns
+// SDK). Then the record says why it is partial. Returns
 // null when the sample interval is the default or nothing relies on /proc.
 function samplingGap(log, input) {
   const interval = input.samplerIntervalMs;
@@ -1302,7 +1302,7 @@ function programRuntime(name) {
   return null;
 }
 
-// VANTIO_RUN_RECORD_MAX_CALLS: the most calls one run record lists (VAN-590).
+// VANTIO_RUN_RECORD_MAX_CALLS: the most calls one run record lists.
 // Default 100000. ASCII digits, at least 1. Anything else gives the default.
 // Past the limit the record keeps counting calls, bytes and hosts in its
 // summary, sets truncated: true, and lists no more calls. The Python SDK uses
@@ -1351,10 +1351,10 @@ function describeRunState(info) {
 
 // Temp file, then rename. A reader sees the old file or the new file, never
 // half of one. By default the temp file sits next to the target and its name
-// does not end in .json. With { finalRecord: true } the temp file is
+// does not end in.json. With { finalRecord: true } the temp file is
 // runs/.tmp/<pid>-<n>-<name>.json: a path inside the runs directory that ends
-// in .json, so a hook on fs.writeFileSync that watches run records still sees
-// the write. Readers list runs/ without descending into .tmp.
+// in.json, so a hook on fs.writeFileSync that watches run records still sees
+// the write. Readers list runs/ without descending into.tmp.
 function writeRunFileAtomic(path, value, options) {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -1411,7 +1411,7 @@ function exportEventFromObservation(observation, allowlist, alertKeys, flaggedAl
     path: observation.path,
     bytes: observation.bytes,
     http_status: observation.http_status,
-    // VAN-394: a call with no known host is not given the observed word.
+    // a call with no known host is not given the observed word.
     optics_status: observation.no_host ? "NOT_OBSERVED" : "SUCCESS",
     // Set only on a call with no known host, as in coverage --json.
     no_host: observation.no_host ? true : undefined,
@@ -1494,7 +1494,7 @@ function resourceAttributes(resource) {
 }
 
 function eventAttributes(event) {
-  // VAN-394: a call with no known host has no `server.address`. It is marked
+  // a call with no known host has no `server.address`. It is marked
   // `vantio.no_host`, and it is left out of the byte metric (see otlpPayloads).
   const attributes = attributesOf([
     ["server.address", event.no_host ? null : event.destination],
@@ -1520,7 +1520,7 @@ function hasSignatureValue(value) {
   return value != null && value !== "";
 }
 
-// VAN-598 (VAN-166, observe-only option): every event is exported and none is
+// (, observe-only option): every event is exported and none is
 // dropped. The CLI has no way to verify an observation signature, so every
 // event is `verified: false`: "unsigned" when it has no signature, and
 // "unverifiable" when it carries one. No input field can make it true.
@@ -1614,7 +1614,7 @@ function publicExportEvent(event) {
     kind: event.kind,
     time: event.time,
     program: event.program,
-    // VAN-588: an MCP tool is named in `tool`, never in `host`.
+    // an MCP tool is named in `tool`, never in `host`.
     host: event.target_kind === "mcp_tool" ? null : event.destination,
     tool: event.target_kind === "mcp_tool" ? event.destination : null,
     method: event.method,
@@ -1635,7 +1635,7 @@ function publicExportEvent(event) {
   };
 }
 
-// VAN-588: key names for coverage and destinations `--json` output. `host` is
+// key names for coverage and destinations `--json` output. `host` is
 // the destination host of a call; `system_hostname` is the machine. An MCP
 // tool row (`kind` `mcp_tool`) names a tool, not a host: it gets `tool`, and
 // `host` is null. The `allowlist` echo keeps the allowlist file's own keys.
@@ -1826,7 +1826,7 @@ function sendTcp(host, port, text) {
   });
 }
 
-// VAN-605: a file or stdout target returns after the write. It used to fall
+// a file or stdout target returns after the write. It used to fall
 // through to sendTcp with no host and exit 1 after a good write.
 function writeSyslog(target, text) {
   if (target.kind === "stdio") return writeLines("-", text);
@@ -1912,7 +1912,7 @@ async function deliverExport(events, options) {
 // Every destination is checked before anything is read or sent. A URL that
 // is refused never becomes valid, so --follow must not retry it, and a
 // one-shot export must not send to one destination and then refuse the next
-// (VAN-409). deliverExport() still checks each one again before it sends.
+//. deliverExport() still checks each one again before it sends.
 function checkExportSinks(sinks) {
   if (sinks.otlp) assertExportUrl(sinks.otlp, "otlp");
   if (sinks.webhook) assertExportUrl(sinks.webhook, "webhook");
@@ -1940,7 +1940,7 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFi
   const roots = dataRoots(process.env);
   const logs = listRunLogs(roots);
   if (logs.error) return { error: logs.error };
-  // VAN-590: demo runs are left out of coverage, destinations and export,
+  // demo runs are left out of coverage, destinations and export,
   // the same as discover and search (#58), unless --include-demo is given.
   let demoRunsSkipped = 0;
   if (!includeDemo) {
@@ -1948,7 +1948,7 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFi
     demoRunsSkipped = logs.logs.length - real.length;
     logs.logs = real;
   }
-  // VAN-600: export passes an origin filter. Demo and unknown-origin runs stay out.
+  // export passes an origin filter. Demo and unknown-origin runs stay out.
   const originSplit = originFilter ? splitByOrigin(logs.logs, originFilter) : null;
   if (originSplit) logs.logs = originSplit.kept;
   const mcp = listMcpRecords(roots);
@@ -1984,8 +1984,8 @@ function loadBundle(since, explicitAllowlist, now, includeDemo = false, originFi
   };
 }
 
-// One stderr line per skipped run record (VAN-593), also with --json
-// (VAN-404): stdout still carries only the JSON.
+// One stderr line per skipped run record, also with --json
+// : stdout still carries only the JSON.
 function reportSkipped(cmd, bundle) {
   for (const item of bundle.skippedRecords || []) {
     process.stderr.write(skippedLine(cmd, item.path, item.kind));
@@ -2076,7 +2076,7 @@ function destinationsCommand(args) {
   reportSkipped("destinations", bundle, values.json);
   const path = seenPath();
   // Read, evaluate and write under the seen lock, so a live call's update is
-  // not lost (VAN-584). A dry run only reads.
+  // not lost. A dry run only reads.
   const evaluate = () => {
     const seen = loadSeen();
     if (seen.error) return { error: seen.error };
@@ -2164,7 +2164,7 @@ async function exportCommand(args) {
   if (values.jsonl === "-" && values.syslog === "-") {
     fail("export", "--jsonl=- and --syslog=- both write to stdout");
   }
-  // VAN-588: when stdout carries the events, the one-line status goes to
+  // when stdout carries the events, the one-line status goes to
   // stderr so stdout stays one event per line.
   const statusOut = sinks.jsonl === "-" || sinks.syslog === "-" ? process.stderr : process.stdout;
   try {
@@ -2179,8 +2179,8 @@ async function exportCommand(args) {
     });
     return;
   }
-  // Export: the origin rule (VAN-600) decides demo and unknown-origin runs,
-  // so the demo-only filter (VAN-590) is not applied twice.
+  // Export: the origin rule decides demo and unknown-origin runs,
+  // so the demo-only filter is not applied twice.
   const bundle = loadBundle(values.since, values.allowlist, Date.now(), true, {
     includeDemo: values["include-demo"],
     includeUnknown: values["include-unknown"],
@@ -2230,7 +2230,7 @@ async function exportCommand(args) {
     fail("export", detailOf(err));
   }
   // Re-read under the seen lock after delivery and merge, so pairs that live
-  // calls added while the export was sending are kept (VAN-584).
+  // calls added while the export was sending are kept.
   let saved;
   try {
     saved = withSeenLock(() => {
@@ -2283,10 +2283,10 @@ function runLogFile(traceId) {
   return join(primaryHome(), "runs", `${safe}.json`);
 }
 
-// VAN-709: a child process or worker thread of a `vantio run` that loaded a
+// a child process or worker thread of a `vantio run` that loaded a
 // hook (Node or Python) does not own the run record. It writes its calls to a
 // part file next to the record, runs/<trace>.json.child-<pid>[-t<thread>].
-// The name does not end in .json, so no reader lists it. `vantio run` merges
+// The name does not end in.json, so no reader lists it. `vantio run` merges
 // the parts into the final record. A part that still says "running", or that
 // cannot be read, means calls may be missing: the record counts it in
 // child_processes_unfinished and reads partial.
@@ -2328,7 +2328,7 @@ function mergeChildParts(traceId) {
   return out;
 }
 
-// Totals the runtime wrote, kept true after child calls were added (VAN-709).
+// Totals the runtime wrote, kept true after child calls were added.
 function addChildCallsToSummary(summary, added) {
   const counted = countedCalls(added);
   if (counted.length === 0) return;
@@ -2383,12 +2383,12 @@ function recordWrappedRun(input) {
   }
   const calls = existing && Array.isArray(existing.calls) ? existing.calls.map((call) => ({ ...call })) : [];
   const listedBefore = calls.length;
-  // VAN-709: calls from child processes and worker threads, at the final write.
+  // calls from child processes and worker threads, at the final write.
   const children = input.running ? null : mergeChildParts(traceId);
   if (children) for (const call of children.calls) calls.push(call);
   const seenDest = new Set(calls.map((call) => normalizeHost(call.hostname)).filter(Boolean));
   // Sockets that a call above already records by name. The interceptor and
-  // the Python SDK list them as remote_addresses (VAN-407).
+  // the Python SDK list them as remote_addresses.
   const recordedSockets = new Set();
   for (const call of calls) {
     if (!call || !Array.isArray(call.remote_addresses)) continue;
@@ -2451,7 +2451,7 @@ function recordWrappedRun(input) {
       program: cleanToken(proc.program, 256) || "unknown",
     });
   }
-  // VAN-590: a truncated record lists only some of its calls. Its summary
+  // a truncated record lists only some of its calls. Its summary
   // already counts the rest, so the calls added here are added to it.
   const prior = existing && existing.truncated === true && existing.summary
     && Number.isInteger(existing.summary.total_calls) && Number.isInteger(existing.summary.calls_without_host)
@@ -2470,7 +2470,7 @@ function recordWrappedRun(input) {
   const log = Object.assign({}, existing || {}, {
     vantio_run_log: "1",
     // A record this run did not start keeps its version. A legacy record stays
-    // legacy (VAN-593); a new one is schema v3.
+    // legacy ; a new one is schema v3.
     schema_version: existing ? (existing.schema_version || 2) : RUN_RECORD_SCHEMA_VERSION,
     plane: "optics",
     data_note: "Metadata only. Prompts and completions are never stored.",
@@ -2484,7 +2484,7 @@ function recordWrappedRun(input) {
     generated_at: stamp,
     calls,
     processes,
-    // The same counting rule as the runtime that wrote the file (VAN-394): a
+    // The same counting rule as the runtime that wrote the file : a
     // call with no known host is left out of the count and counted apart.
     summary: Object.assign({}, existing && existing.summary, {
       total_calls: countedNow,
@@ -2492,7 +2492,7 @@ function recordWrappedRun(input) {
       hosts,
     }),
     socket_observation: "read_only_proc",
-    // VAN-600: `vantio run` started this program, so the record is real
+    // `vantio run` started this program, so the record is real
     // traffic unless the writer already said otherwise. Scope keeps the
     // runtime hooks that wrote the file and adds /proc sampling.
     origin: (existing && existing.origin) || "real",
@@ -2605,7 +2605,7 @@ function liveJournalMaxBytes(value) {
 
 // The lock is held only while seen-destinations.json is rewritten, which takes
 // milliseconds. A lock older than this was left by a process that died while
-// holding it (SIGKILL, OOM), and is taken over (VAN-386).
+// holding it (SIGKILL, OOM), and is taken over.
 const SEEN_LOCK_STALE_MS = 10000;
 // A busy lock on a live call is retried from a timer, never on the caller's
 // stack. The first retry is quick; later ones back off to this ceiling.
@@ -2647,7 +2647,7 @@ function pidAlive(pid) {
 
 // A lock is stale when its holder is gone: its owner pid is not running on
 // this host (SIGKILL, OOM). With no owner file it is stale after
-// SEEN_LOCK_STALE_MS (VAN-386); with a live owner, after LOCK_OWNER_STALE_MS,
+// SEEN_LOCK_STALE_MS ; with a live owner, after LOCK_OWNER_STALE_MS,
 // in case the pid was reused.
 const LOCK_OWNER_STALE_MS = 60000;
 
@@ -2733,7 +2733,7 @@ function withSeenLock(fn, budgetMs) {
   }
 }
 
-// Per-process state for live calls (VAN-584). A destination this process has
+// Per-process state for live calls. A destination this process has
 // already recorded takes no lock and does not touch seen-destinations.json.
 const liveState = {
   known: new Map(), // `${home}\0${pairKey}` -> authority
@@ -2751,7 +2751,7 @@ const liveState = {
   exitFlushed: false,
   exitHooked: false,
   liveLineSeq: 0,
-  // Per-process writer id (VAN-450): two processes sharing a trace need distinct span ids.
+  // Per-process writer id : two processes sharing a trace need distinct span ids.
   liveWriter: randomBytes(8).toString("hex"),
 };
 
@@ -2774,7 +2774,7 @@ function liveObservation(host, call, meta) {
     mediation: cleanToken(call.mediation, 64),
     provider: cleanToken(call.provider, 64),
     system_hostname: cleanToken(source.system_hostname, 253),
-    // VAN-600: where the line came from, like the run record.
+    // where the line came from, like the run record.
     origin: source.origin === "real" || source.origin === "demo" ? source.origin : null,
   };
 }
@@ -2797,13 +2797,13 @@ function liveEvent(observation, alert, authority) {
     http_status: observation.http_status,
     authority,
     system_hostname: observation.system_hostname,
-    // VAN-600: a live line says where it came from, like the run record.
+    // a live line says where it came from, like the run record.
     ...(observation.origin ? { origin: observation.origin } : {}),
   };
 }
 
 // ── live.jsonl: one lock for every append and every rotation ────────────────
-// (VAN-584 + VAN-590.) Node and Python append to live.jsonl, and rotate it,
+// (+.) Node and Python append to live.jsonl, and rotate it,
 // only while holding <home>/journal.lock. The file is opened by path under
 // the lock, so no line lands in a file that was already renamed to
 // live.jsonl.1, and two writers never rotate at once. The lock is only ever
@@ -3055,7 +3055,7 @@ function liveJournalStats() {
   return {
     queued: liveState.journal.length,
     dropped: Object.assign({}, d),
-    // Run-record fields (VAN-584 + VAN-590, read by VAN-600).
+    // Run-record fields (+, read by).
     calls_deferred: liveState.deferred,
     journal_lines_dropped: d.queue_full + d.exit_timeout + d.write_error,
   };
@@ -3373,7 +3373,7 @@ function liveToExportEvent(event) {
   };
 }
 
-// VAN-710: the live line for the first call to a new destination is also that
+// the live line for the first call to a new destination is also that
 // call. A one-shot export sends such a call as a flagged observation plus a
 // new_destination event; --follow does the same, so every call has its span.
 function liveToExportEvents(event) {
@@ -3388,7 +3388,7 @@ function liveToExportEvents(event) {
 
 // Reads the complete lines after `offset` (a byte offset) and returns the new
 // byte offset. The file is split on the newline byte, not on decoded text, so
-// a line with non-ASCII text moves the offset by its UTF-8 length (VAN-590).
+// a line with non-ASCII text moves the offset by its UTF-8 length.
 // A partial last line is left for the next read.
 //
 // `ino` is the file id (a string) from the last read. When live.jsonl was
@@ -3549,7 +3549,7 @@ function journalGapText(event) {
   return `${count} live line(s) were not written to the journal (${event.reason || "unknown"})`;
 }
 
-// VAN-581. Printed once to stderr when a `vantio run` records no calls.
+//. Printed once to stderr when a `vantio run` records no calls.
 const ZERO_CALL_HINT =
   "[ ∅ VANTIO ] 0 calls recorded. Only known AI hosts are recorded by default. " +
   "To add hosts, set VANTIO_EXTRA_LLM_HOSTS=host1,host2.\n";
@@ -3562,7 +3562,7 @@ function liveJournalOffset() {
   }
 }
 
-// VAN-581. Calls the processes of one run recorded in-process: the run
+//. Calls the processes of one run recorded in-process: the run
 // record's calls that did not come from the process table, plus live journal
 // lines for this trace id written after `journalOffset`. The journal also
 // holds calls from child processes that do not own the run record. Returns
@@ -3609,7 +3609,7 @@ async function stepFollowExport(state) {
   if (state.pending.length === 0) state.pending = state.buffer.drain(100);
   if (state.pending.length === 0) {
     // At most what the buffer holds, so reading never overflows it. One line
-    // can export two events (VAN-710: a first call is its observation plus a
+    // can export two events (a first call is its observation plus a
     // new_destination alert), so read at most half the buffer in lines.
     const chunk = readLiveChunk(state.path, state.offset, state.ino, Math.floor(LIVE_BUFFER_MAX / 2));
     state.offset = chunk.offset;
@@ -3626,7 +3626,7 @@ async function stepFollowExport(state) {
           state.gaps.push(event);
           continue;
         }
-        // VAN-600: the same origin rule as a one-shot export. A live line
+        // the same origin rule as a one-shot export. A live line
         // with no origin (an older writer) is unknown.
         const origin = event.origin === "real" || event.origin === "demo" ? event.origin : "unknown";
         const filter = state.originFilter || {};

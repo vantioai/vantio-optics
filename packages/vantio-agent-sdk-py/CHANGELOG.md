@@ -4,7 +4,7 @@
 
 Proposed for the first PyPI upload from `vantioai/vantio-optics`. Zach confirms the version on the release-prep pull request. This heading does not upload a wheel or sdist and does not create a tag. Changes are counted from the published 3.1.2. The version number skips 3.1.3: that source version was never on PyPI, and open-core holds a different sealed 3.1.3.
 
-Optics observes and records metadata. It does not stop or change a call. Phantom Engine is in development (Roadmap).
+Optics observes and records metadata. It does not stop or change a call. Phantom Engine is Early Access.
 
 Breaking or behavior changes to read first:
 

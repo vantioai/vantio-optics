@@ -2,7 +2,7 @@
 Vantio Optics Python SDK: see what your AI agents send. Local, metadata only.
 Provides shield() decorator/context-manager and report_anomaly() for cloud ingest.
 fetch_policy() does not load a policy. redact_pii() does not rewrite text.
-Phantom Engine is in development (Roadmap).
+Phantom Engine is Early Access.
 Zero dependencies beyond the Python standard library. requests, httpx, and
 aiohttp are optional: if they are installed, shield() observes them the same way
 as urllib.
@@ -302,7 +302,7 @@ async def report_anomaly(
 class VantioPolicy:
     """
     Local policy shape. Optics does not fetch it and does not apply it.
-    Phantom Engine is in development (Roadmap). Build one manually in tests.
+    Phantom Engine is Early Access. Build one manually in tests.
 
     Note: the ``pii_redact`` attribute corresponds to ``redact_pii`` in the
     JSON policy object and in the JS SDK. Named ``pii_redact`` here to avoid
@@ -359,12 +359,12 @@ def fetch_policy(
     Optics does not fetch a policy and does not send the API key.
 
     This writes a loud line and returns a permissive :class:`VantioPolicy`.
-    Phantom Engine is in development (Roadmap).
+    Phantom Engine is Early Access.
     """
     del api_key, ingest_url, timeout
     sys.stderr.write(
         "[ ∅ VANTIO ] fetch_policy does not load a policy and does not send VANTIO_API_KEY. "
-        "Phantom Engine is in development (Roadmap). Optics stays observational.\n"
+        "Phantom Engine is Early Access. Optics stays observational.\n"
     )
     return VantioPolicy()
 
@@ -379,7 +379,7 @@ class RedactionResult:
 
     Attributes:
         text:       The original string. Optics does not rewrite it.
-        redactions: Always empty. Phantom Engine is in development (Roadmap).
+        redactions: Always empty. Phantom Engine is Early Access.
     """
     text: str
     redactions: List[str]
@@ -393,12 +393,12 @@ def redact_pii(
     Optics does not rewrite request text.
 
     This writes a loud line and returns the original text with an empty
-    redaction list. Phantom Engine is in development (Roadmap).
+    redaction list. Phantom Engine is Early Access.
     """
     del pii_types
     sys.stderr.write(
         "[ ∅ VANTIO ] redact_pii does not rewrite request text. "
-        "Phantom Engine is in development (Roadmap).\n"
+        "Phantom Engine is Early Access.\n"
     )
     if not isinstance(text, str):
         return RedactionResult(text=text, redactions=[])

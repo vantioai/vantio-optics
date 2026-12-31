@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { classifyRunRecord, isReadable, skippedLine } from "./run-record.js";
 
 // Same file as @vantio/cli bin/optics-mask.cjs (a test checks the bytes).
-// Records written before VAN-592 were not masked, so they are masked on read.
+// Records written before were not masked, so they are masked on read.
 const { maskRunLog } = createRequire(import.meta.url)("./optics-mask.cjs");
 
 // Largest run file read. It is the longest string Node can hold.
@@ -65,8 +65,8 @@ export function runSummary(log) {
 
 // Read one run file. Returns null for JSON that is not a run log, and
 // { skipped } for a run record that does not match its schema or is from a
-// newer schema (VAN-593), or for a file that cannot be read or is not valid
-// JSON, such as a record cut short (VAN-404).
+// newer schema, or for a file that cannot be read or is not valid
+// JSON, such as a record cut short.
 function readRunLog(path) {
   let text;
   let mtimeMs;
@@ -121,9 +121,9 @@ export function runStateOf(log, nowMs = Date.now()) {
 
 // A run record that does not match its schema, or is from a newer schema, is
 // left out with one stderr line, and counted in `entries.skipped_records`
-// (VAN-593). stderr is not the MCP channel: stdout carries the protocol.
+//. stderr is not the MCP channel: stdout carries the protocol.
 // The machine a run was recorded on. Writers set system_hostname. An older
-// record may carry machine instead (VAN-590).
+// record may carry machine instead.
 export function runMachine(log) {
   for (const value of [log?.system_hostname, log?.machine]) {
     if (typeof value === "string" && value.trim()) return value;
@@ -189,7 +189,7 @@ function loaded(entry) {
   return { log: read.log, path: entry.path };
 }
 
-// Owner decision, option A (VAN-394): a call with no known host is listed,
+// Owner decision, option A : a call with no known host is listed,
 // but it is left out of the call count and the byte totals. This package
 // does not depend on @vantio/cli, so this is a copy of countedCalls in the
 // CLI's optics-cx.cjs. A test in the CLI keeps the two in step.
@@ -209,7 +209,7 @@ export function logCountedCalls(log) {
   return hasNoHostField(log) ? countedCalls(calls) : calls;
 }
 
-// VAN-600: what a run record is. This package does not depend on @vantio/cli,
+// what a run record is. This package does not depend on @vantio/cli,
 // so this is a copy of optics-origin.cjs in the CLI. Tests in both packages
 // check the same cases.
 export const REPORT_TITLE = "Optics observation report";
@@ -252,11 +252,11 @@ export function reportCompleteness(log, nowMs = Date.now()) {
     truncated: src.truncated === true,
     calls_dropped: positive(src.calls_dropped),
     calls_deferred: positive(src.calls_deferred),
-    // VAN-709: child processes whose calls may not all be in the record.
+    // child processes whose calls may not all be in the record.
     child_processes_unfinished: positive(src.child_processes_unfinished),
   };
   if (counts.truncated || counts.calls_dropped > 0 || counts.calls_deferred > 0) return { state: "partial", ...counts };
-  // VAN-709: a slower /proc sample where /proc was the only source for some process.
+  // a slower /proc sample where /proc was the only source for some process.
   if (typeof src.sampling_gap === "string" && src.sampling_gap) {
     const ms = Number.isInteger(src.sampler_interval_ms) ? src.sampler_interval_ms : "unknown ";
     return { state: "partial", reason: `sampling interval ${ms}ms`, ...counts };
@@ -272,7 +272,7 @@ export function reportCompleteness(log, nowMs = Date.now()) {
   const unknown = (reason) => ({ state: "unknown", reason, ...counts });
   const state = runStateOf(src, nowMs);
   if (state !== "finished") return unknown(`run ${state}`);
-  // VAN-611: a signal, an unknown origin or /proc sampling alone never reads
+  // a signal, an unknown origin or /proc sampling alone never reads
   // complete. A signal other than SIGKILL may, when the hook recorded that it
   // finished its final write (final_flush), as in the CLI's optics-origin.cjs.
   const signal = exitSignal(src);
@@ -344,7 +344,7 @@ export function loadRun(traceOrPrefix, dir = runsDir()) {
     return loaded(entries[0]);
   }
 
-  // VAN-590: an exact trace id, or a prefix that matches one run. A fragment
+  // an exact trace id, or a prefix that matches one run. A fragment
   // from the middle or the end of an id does not match. A leading 0x and
   // letter case are ignored. An empty id (for example "0x") matches nothing.
   const bare = (id) => String(id).toLowerCase().replace(/^0x/, "");
@@ -452,8 +452,8 @@ export function proveMarkdown(log) {
     ...(noHost > 0 ? [`Calls with no known host: ${noHost} (listed above, not counted in the summary)`, ""] : []),
     "## Residual (honest)",
     "",
-    // VAN-600: no present-tense enforcement claim in the report.
-    "Optics records metadata on the attach path. Paths outside it (curl, raw sockets, unwrapped processes) leave no record here. A path with no record was not observed. Optics observes only. Phantom Engine is in development (Roadmap).",
+    // no present-tense enforcement claim in the report.
+    "Optics records metadata on the attach path. Paths outside it (curl, raw sockets, unwrapped processes) leave no record here. A path with no record was not observed. Optics observes only. Phantom Engine is Early Access.",
     "",
     "https://vantio.ai/optics",
     "",
@@ -464,9 +464,9 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
   const cutoff = Date.now() - sinceMs;
   const hostMap = new Map();
   // A call with no known host gets no row. It is counted on its own, and the
-  // count is returned as `calls_without_host` on the list (VAN-394).
+  // count is returned as `calls_without_host` on the list.
   let noHostCalls = 0;
-  // VAN-516 / VAN-611: demo runs stay out unless asked; unknown-origin runs
+  // / demo runs stay out unless asked; unknown-origin runs
   // are kept and counted apart (the CLI's discover does the same).
   let demoRunsSkipped = 0;
   let unknownOriginRuns = 0;
@@ -519,7 +519,7 @@ export function discoverLocal(sinceMs = 7 * 24 * 60 * 60 * 1000, dir = runsDir()
   return hosts;
 }
 
-// VAN-601 / VAN-611: no prices (Optics does not read the shared pricing
+// / no prices (Optics does not read the shared pricing
 // config), no present-tense claim for an unshipped product.
 export const UPGRADE_PATH = {
   brand: "Vantio Optics",
@@ -529,7 +529,7 @@ export const UPGRADE_PATH = {
     {
       brand: "Vantio Phantom Engine",
       status: "Roadmap",
-      unlocks: "Phantom Engine is in development (Roadmap). Optics observes only and does not depend on it.",
+      unlocks: "Phantom Engine is Early Access. Optics observes only and does not depend on it.",
       url: "https://vantio.ai/phantom",
     },
     {

@@ -9,10 +9,10 @@
 > The running version is `vantio --version`. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
 ```bash
-npm install -g @vantio/cli@0.3.27
+npm install -g @vantio/cli@0.4.0
 ```
 
-0.3.27 is the npm release checked on 2026-11-19. This directory's `package.json` is 0.4.0. That version is an unpublished release candidate. There is no curl installer at `https://vantio.ai/install.sh`. [vantio.ai/install](https://vantio.ai/install) goes to the install docs. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
+This directory's `package.json` is 0.4.0. Install that version with the command above. There is no curl installer at `https://vantio.ai/install.sh`. [vantio.ai/install](https://vantio.ai/install) goes to the install docs. Python support requires `vantio-agent-sdk`. Follow the current Python SDK example and verify that a supported outbound event appears before relying on the coverage state.
 
 ---
 
@@ -21,7 +21,7 @@ npm install -g @vantio/cli@0.3.27
 ### Step 1 — Install
 
 ```bash
-npm install -g @vantio/cli@0.3.27
+npm install -g @vantio/cli@0.4.0
 ```
 
 That's the install step for the npm release. Works on macOS, Linux, and Windows (WSL).
@@ -83,7 +83,7 @@ Wrap a Node process with `vantio run`. The CLI intercepts outbound calls to know
 Python is not wrapped by this interceptor. Install [`vantio-agent-sdk`](https://pypi.org/project/vantio-agent-sdk) on that interpreter first, then:
 
 ```bash
-pip install 'vantio-agent-sdk==3.1.2'
+pip install 'vantio-agent-sdk==3.2.0'
 vantio run python agent.py
 ```
 
@@ -106,7 +106,7 @@ vantio run --json node agent.js      # one JSON document on stdout; the program'
 
 `vantio run` loads in-process MCP awareness for Node, and the same library for Python child-process stdio. It observes and records: every MCP frame is forwarded unchanged, and injection and rug-pull detection are findings in the record. `VANTIO_MCP_POLICY` may name a file of `approved` pins (tool-definition hashes); a changed tool definition is a rug-pull finding. Allow/deny rules in that file are ignored, with one stderr note. A server with no entry in the file is scanned the same way, and its records carry `"server_unlisted": true`. A frame that two readers could take differently is recorded as `WOULD_FLAG` (older records say `WOULD_BLOCK`; readers treat both the same). `VANTIO_MCP_AWARENESS=off` does not load it. The path does not add a proxy process. Payload text is not stored. This is not Phantom Engine.
 
-Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap).
+Optics observes and records. Control over what agents can reach is Phantom Engine (Early Access).
 
 **`--json`** on `run`, `demo`, `status`, `discover`, `prove`, `search`, `tail`, `diff`, `coverage`, `destinations`, and `export` prints one JSON document in the shape `vantio.optics.cli.v1`:
 
@@ -212,7 +212,7 @@ vantio discover --local
 vantio discover --local --since=7d --json
 ```
 
-`vantio discover` reads `~/.vantio/runs` on this machine. That is only processes started with `vantio run` (Node) or `vantio run python` after `pip install 'vantio-agent-sdk==3.1.2'`. It is this machine only — not a fleet inventory and not a scan of every process. curl, browsers, skipped wraps, and forks stay outside this list. `--local` is accepted and does not change that behavior.
+`vantio discover` reads `~/.vantio/runs` on this machine. That is only processes started with `vantio run` (Node) or `vantio run python` after `pip install 'vantio-agent-sdk==3.2.0'`. It is this machine only — not a fleet inventory and not a scan of every process. curl, browsers, skipped wraps, and forks stay outside this list. `--local` is accepted and does not change that behavior.
 
 **Options:**
 
@@ -400,7 +400,7 @@ Browser paths stay outside this wrap.
 For explicit trace correlation across async hops, use the SDK alongside the CLI:
 
 ```bash
-npm install @vantio/agent-sdk@0.2.4
+npm install @vantio/agent-sdk@0.3.0
 ```
 
 ```ts

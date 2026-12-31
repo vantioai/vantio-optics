@@ -1,7 +1,7 @@
 /**
  * Runtime closed over a process-local HMAC key.
  * Production code reaches this only through createRuntime(), which generates the key.
- * Every entry point observes and records. None withholds or rewrites a frame (VAN-583).
+ * Every entry point observes and records. None withholds or rewrites a frame.
  */
 
 import { createHmac, randomBytes } from "node:crypto";

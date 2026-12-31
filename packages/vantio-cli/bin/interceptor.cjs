@@ -13,7 +13,7 @@
 //
 // Supported outbound calls are recorded locally: destination, process, size,
 // timing, and status. Optics does not block, delay, rewrite, or wait on policy.
-// Phantom Engine is in development (Roadmap). A VANTIO_API_KEY does not fetch
+// Phantom Engine is Early Access. A VANTIO_API_KEY does not fetch
 // policy and is not sent for enforcement.
 
 "use strict";
@@ -35,6 +35,7 @@ const {
   applicationStatusFromHttp,
   countedCalls,
   humanStatus,
+  opticsLabelFor,
   rollupCalls,
   useColor,
 } = require("./optics-cx.cjs");
@@ -52,7 +53,7 @@ const {
 } = require("./optics-features.cjs");
 const { NODE_HOOKS } = require("./optics-origin.cjs");
 
-// VAN-588: NO_COLOR (any non-empty value) or a stdout or stderr that is not a
+// NO_COLOR (any non-empty value) or a stdout or stderr that is not a
 // terminal turns colour off.
 const USE_COLOR = useColor(process.stderr, process.env, process.stdout);
 const c = {
@@ -77,7 +78,7 @@ function isPublicCloudHost(raw) {
   }
 }
 const PUBLIC_CLOUD_HOST = isPublicCloudHost(INGEST_URL);
-// VAN-641: this line states only the check it performs: the variable is set.
+// this line states only the check it performs: the variable is set.
 if (process.env.VANTIO_API_KEY) {
   process.stderr.write("[ ∅ VANTIO ] VANTIO_API_KEY is set in this environment.\n");
 }
@@ -116,7 +117,7 @@ for (const h of String(process.env.VANTIO_EXTRA_LLM_HOSTS || "").split(",")) {
   if (t) LLM_HOSTS.add(t);
 }
 
-/** Safe URL metadata — path only, never query string (may contain keys). Secret-looking segments are masked (VAN-592). */
+/** Safe URL metadata — path only, never query string (may contain keys). Secret-looking segments are masked. */
 function extractRequestMeta(input, init) {
   let href = "";
   let method = (init && init.method) || "GET";
@@ -179,13 +180,13 @@ const DEFAULT_POLICY = {
 
 let policy = { ...DEFAULT_POLICY };
 
-// Cost is unknown (VAN-583). Optics records no token counts, so it shows no
+// Cost is unknown. Optics records no token counts, so it shows no
 // cost figure. A byte-based guess is not a cost.
 const _calls = [];
 // Socket addresses this process connected to for in-scope hosts, as
 // "address|port" per host. `vantio run` reads sockets from /proc and sees only
 // the IP. With these it can tell the socket of a call that is already
-// recorded here by name (VAN-407).
+// recorded here by name.
 const _remoteAddresses = new Map();
 const REMOTE_ADDRESSES_PER_HOST = 64;
 const REMOTE_ADDRESS_HOSTS = 256;
@@ -211,7 +212,7 @@ function remoteAddressesFor(hostname) {
   });
 }
 const _pushCall = _calls.push.bind(_calls);
-// VAN-590: _calls and the run record hold at most RUN_MAX_CALLS calls. A call
+// _calls and the run record hold at most RUN_MAX_CALLS calls. A call
 // past the limit is not kept. It is counted here, with its host, provider,
 // bytes and error as known when it was recorded, so the totals stay right.
 const RUN_MAX_CALLS = runRecordMaxCalls();
@@ -251,7 +252,7 @@ function liveRecordFailed(err) {
 }
 
 // A first sighting that meets a busy seen lock is finished later, off the
-// caller's path (VAN-584). Its alert is printed then.
+// caller's path. Its alert is printed then.
 function announceLater(event, err) {
   if (err) liveRecordFailed(err);
   else if (event && event.flag === "new_destination") log(formatLiveAlert(event));
@@ -307,7 +308,7 @@ function recordHttpError(record, err, startedMs) {
 
 _calls.push = function vantioRecordCall(...items) {
   for (const item of items) {
-    // A host never keeps user:password@ (VAN-592).
+    // A host never keeps user:password@.
     if (item && typeof item === "object" && typeof item.hostname === "string") item.hostname = maskHost(item.hostname);
     if (_calls.length < RUN_MAX_CALLS) _pushCall(item);
     else noteOverflowCall(item);
@@ -345,10 +346,10 @@ if (typeof globalThis.fetch !== "function") {
 const _originalFetch = globalThis.fetch;
 
 // Fetch and undici.request wrap above dispatcher.dispatch. Increment while those
-// wrappers run so the dispatch wrap does not Gate the same call twice.
+// wrappers run so the dispatch wrap does not record the same call twice.
 let undiciWrapDepth = 0;
 // HTTP/undici/http2 orig calls mark this store so Socket.connect does not
-// ingest a second Gate event for the same request.
+// ingest a second observation for the same request.
 const vantioHttpAls = new AsyncLocalStorage();
 function launchHttpHandled(fn) {
   return vantioHttpAls.run(true, fn);
@@ -386,7 +387,7 @@ function logFreeObservation(info) {
   const applicationStatus = applicationStatusFromHttp(httpStatus);
   const opticsStatus = "SUCCESS";
   if (process.env.VANTIO_JSON === "1") {
-    // VAN-588: the `vantio.optics.cli.v1` shape, one line per event on stderr.
+    // the `vantio.optics.cli.v1` shape, one line per event on stderr.
     log(JSON.stringify({
       schema: CLI_SCHEMA,
       schema_status: SCHEMA_STATUS,
@@ -406,7 +407,7 @@ function logFreeObservation(info) {
   }
   const lines = [
     "",
-    `${c.dim}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus(opticsStatus)}`,
+    `${c.dim}[ ∅ VANTIO ]${c.reset} Optics status: ${opticsLabelFor(opticsStatus, applicationStatus)}`,
     `  Application outcome: ${humanStatus(applicationStatus)}`,
     `  http_status: ${httpStatus == null ? "none" : httpStatus}`,
   ];
@@ -562,7 +563,7 @@ globalThis.fetch = function vantioFetch(input, init) {
 
 // undici.fetch, undici.request, Dispatcher.prototype.request, and
 // DispatcherBase.dispatch (covers stream / pipeline / connect / upgrade / raw Client.dispatch).
-// Fetch and .request wrap above dispatch; undiciWrapDepth skips a second Gate.
+// Fetch and .request wrap above dispatch; undiciWrapDepth skips a second wrap.
 (function patchUndici() {
   function headerGet(headers, name) {
     if (!headers) return null;
@@ -718,7 +719,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     return { chunk, encoding, cb };
   }
 
-  // After undici.upgrade / CONNECT, Gate already decided the host. Frame
+  // After undici.upgrade / CONNECT, the host is already recorded. Frame
   // payloads are not parsed (Optics never reads the conversation). Outbound
   // bytes are observed. Optics does not stop the write.
   function wrapTunnelSocket(socket, hostname) {
@@ -792,7 +793,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     return launchUndiciBackend(() => orig.call(dispatcher, opts, handler));
   }
 
-  function applyDispatchGate(dispatcher, orig, opts, handler) {
+  function applyDispatchWrap(dispatcher, orig, opts, handler) {
     const href = hrefFromDispatcher(dispatcher, opts);
     if (!href) return orig.call(dispatcher, opts, handler);
     let hostname;
@@ -830,7 +831,7 @@ globalThis.fetch = function vantioFetch(input, init) {
   }
 
   // pool.stream / pipeline / connect / raw dispatch never reach a Response,
-  // so the status comes from the handler's own callbacks (VAN-387). The
+  // so the status comes from the handler's own callbacks. The
   // handler is changed in place, the same way attachTunnelHandler does.
   function observeDispatchHandler(handler, record, startedMs) {
     if (!handler || typeof handler !== "object" || handler.__vantioStatusWrapped) return handler;
@@ -870,7 +871,7 @@ globalThis.fetch = function vantioFetch(input, init) {
   function wrapDispatchCall(dispatcher, orig, opts, handler) {
     if (undiciWrapDepth > 0) return orig.call(dispatcher, opts, handler);
     try {
-      return applyDispatchGate(dispatcher, orig, opts, handler);
+      return applyDispatchWrap(dispatcher, orig, opts, handler);
     } catch {
       return orig.call(dispatcher, opts, handler);
     }
@@ -1114,7 +1115,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         timestamp_ns: Date.now() * 1e6, bytes_severed: 0,
         mediation: "node_http", plane: "optics_gate",
       });
-      // VAN-641: this line prints before any response exists, so it says
+      // this line prints before any response exists, so it says
       // Observed. "Successful" here was shown for calls that got HTTP 500.
       log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus("OBSERVED")} — ${hostname} — Node ${scheme}.request`);
 
@@ -1123,7 +1124,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       try {
         req = launchHttpHandled(launch);
       } catch (err) {
-        // The request was never sent. Record the error, not an OK call (VAN-401).
+        // The request was never sent. Record the error, not an OK call.
         try { recordHttpError(record, err, startedMs); } catch { /* ignore */ }
         throw err;
       }
@@ -1534,7 +1535,7 @@ globalThis.fetch = function vantioFetch(input, init) {
   }
 
   // Every socket to an in-scope host notes its remote address once it
-  // connects, whichever client opened it (VAN-407).
+  // connects, whichever client opened it.
   function noteSocketAddress(socket, args) {
     const dest = destFromNetArgs(args);
     if (dest.ipc || !dest.hostname || net.isIP(dest.hostname)) return;
@@ -1586,7 +1587,7 @@ globalThis.fetch = function vantioFetch(input, init) {
   const origExecFileSync = typeof cp.execFileSync === "function" ? cp.execFileSync.bind(cp) : null;
   const origExec = typeof cp.exec === "function" ? cp.exec.bind(cp) : null;
   // exec and execFile carry util.promisify.custom so that promisify() resolves
-  // to { stdout, stderr }. The bound copies above do not have it (VAN-385).
+  // to { stdout, stderr }. The bound copies above do not have it.
   const PROMISIFY_CUSTOM = Symbol.for("nodejs.util.promisify.custom");
   const execPromisified = origExec && typeof cp.exec[PROMISIFY_CUSTOM] === "function" ? cp.exec[PROMISIFY_CUSTOM] : null;
   const execFilePromisified =
@@ -1782,7 +1783,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     return Buffer.byteLength(rhs);
   }
 
-  // Limits on what is read to find a URL (VAN-394). A curl -K config is read
+  // Limits on what is read to find a URL. A curl -K config is read
   // up to 1 MiB and a wget -i list up to 64 KiB (the list cap is as on main).
   const CLI_CONFIG_CAP = 1024 * 1024;
   const CLI_LIST_CAP = 64 * 1024;
@@ -1799,7 +1800,7 @@ globalThis.fetch = function vantioFetch(input, init) {
   }
 
   // The child curl or wget reads this file after we do, so only a regular file
-  // is opened (VAN-394). Stat comes first: opening a FIFO, even non-blocking,
+  // is opened. Stat comes first: opening a FIFO, even non-blocking,
   // lets a waiting writer through and the close then breaks its pipe. The
   // open is still non-blocking and checked again with fstat, in case the path
   // changed after the stat; then it is closed without a read.
@@ -2164,7 +2165,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     log(`${c.cyan}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus(hostname ? "OBSERVED" : "NOT_OBSERVED")} — ${hostname || "host unknown"} — ${meta.label}`);
   }
 
-  function applyCliGate(tool, argv, options) {
+  function applyCliWrap(tool, argv, options) {
     const parsed = parseCliArgv(tool, argv, options);
     const urls = Array.isArray(parsed.urls) ? parsed.urls : [];
     for (const url of urls) {
@@ -2174,7 +2175,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     }
     // Main would have read a -K or -i file to find the URL, and it could not
     // be read in full: a FIFO, device or socket that the child alone may read,
-    // or a file over the cap (VAN-394). That file could hold a watched URL, so
+    // or a file over the cap. That file could hold a watched URL, so
     // the call is recorded with no host. The run summary
     // leaves it out of the call count and the byte totals.
     if (urls.length === 0 && parsed.skipped > 0) recordCli(tool, null, null, parsed.dataBytes);
@@ -2185,7 +2186,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       const { command, argv, options } = splitSpawnArgs(args);
       const cli = httpCliFromSpawn(command, argv, options);
       if (!cli) return origSpawn(...args);
-      applyCliGate(cli.tool, cli.argv, options);
+      applyCliWrap(cli.tool, cli.argv, options);
       return origSpawn(...args);
     } catch {
       return origSpawn(...args);
@@ -2198,7 +2199,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         const { command, argv, options } = splitSpawnArgs(args);
         const cli = httpCliFromSpawn(command, argv, options);
         if (!cli) return origSpawnSync(...args);
-        applyCliGate(cli.tool, cli.argv, options);
+        applyCliWrap(cli.tool, cli.argv, options);
         return origSpawnSync(...args);
       } catch {
         return origSpawnSync(...args);
@@ -2211,7 +2212,7 @@ globalThis.fetch = function vantioFetch(input, init) {
     try {
       const { command: file, argv, options } = splitSpawnArgs(args);
       const cli = httpCliFromSpawn(file, argv, options);
-      if (cli) applyCliGate(cli.tool, cli.argv, options);
+      if (cli) applyCliWrap(cli.tool, cli.argv, options);
     } catch {
       /* observation must not stop the child */
     }
@@ -2223,7 +2224,7 @@ globalThis.fetch = function vantioFetch(input, init) {
       const cli = httpCliFromExec(command);
       if (!cli) return;
       const options = args[1] && typeof args[1] === "object" ? args[1] : null;
-      applyCliGate(cli.tool, cli.argv, options);
+      applyCliWrap(cli.tool, cli.argv, options);
     } catch {
       /* observation must not stop the child */
     }
@@ -2262,7 +2263,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         const { command: file, argv, options } = splitSpawnArgs(args);
         const cli = httpCliFromSpawn(file, argv, options);
         if (cli) {
-          applyCliGate(cli.tool, cli.argv, options);
+          applyCliWrap(cli.tool, cli.argv, options);
         }
       } catch {
         /* observation must not stop the child */
@@ -2291,7 +2292,7 @@ globalThis.fetch = function vantioFetch(input, init) {
         const cli = httpCliFromExec(command);
         if (cli) {
           const options = args[1] && typeof args[1] === "object" ? args[1] : null;
-          applyCliGate(cli.tool, cli.argv, options);
+          applyCliWrap(cli.tool, cli.argv, options);
         }
       } catch {
         /* observation must not stop the child */
@@ -2319,7 +2320,7 @@ function warnRunWriteOnce(err) {
   }
 }
 
-// Totals over the kept calls plus the calls past RUN_MAX_CALLS (VAN-590).
+// Totals over the kept calls plus the calls past RUN_MAX_CALLS.
 function runTotals() {
   const counted    = countedCalls(_calls);
   const hosts      = [...new Set([...counted.map((x) => x.hostname), ..._overflow.byHost.keys()])];
@@ -2341,13 +2342,13 @@ function liveJournalCounts() {
   }
 }
 
-// One call as the run record lists it. A child part (VAN-709) uses the same shape.
+// One call as the run record lists it. A child part uses the same shape.
 function recordCallShape(call) {
   return {
     hostname:      maskHost(call.hostname),
     provider:      call.provider || guessProvider(call.hostname),
     method:        call.method || null,
-    // Masked again here: every path in the record passes this rule (VAN-592).
+    // Masked again here: every path in the record passes this rule.
     path:          maskPath(call.path) || null,
     scheme:        call.scheme || null,
     request_bytes: call.request_bytes != null ? call.request_bytes : null,
@@ -2371,10 +2372,10 @@ function writeRunLogFile(running) {
   if (!ownsRunRecord) return;
   const generation = _runGeneration;
   const now        = Date.now();
-  // Owner decision, option A (VAN-394): a call with no known host stays in
+  // Owner decision, option A : a call with no known host stays in
   // `calls`, but it is left out of the call count and the byte totals. It is
   // shown as its own count instead. The running record and the final record
-  // follow the same rule. Calls past RUN_MAX_CALLS are counted too (VAN-590).
+  // follow the same rule. Calls past RUN_MAX_CALLS are counted too.
   const { counted, totalCalls, noHost, hosts, totalBytes } = runTotals();
   // Written at exit on every vantio run, regardless of call count, tier, or
   // SUMMARY flag. Non-fatal: a log write must never crash the agent.
@@ -2412,12 +2413,12 @@ function writeRunLogFile(running) {
     }
     const log = {
       vantio_run_log: "1",
-      // Run record schema v3: packages/vantio-cli/schemas/run-record.v3.json (VAN-593).
+      // Run record schema v3: packages/vantio-cli/schemas/run-record.v3.json.
       schema_version: 3,
       plane: "optics",
       data_note: "Developer egress data log — metadata only; never prompts or completions.",
       trace_id:    RUN_TRACE_ID,
-      // VAN-600: say what the record is. The Python writer writes the same keys.
+      // say what the record is. The Python writer writes the same keys.
       origin:      "real",
       scope:       { runtimes: ["node"], hooks: NODE_HOOKS.slice(), proc_sampling: false },
       truncated:   false,
@@ -2436,10 +2437,10 @@ function writeRunLogFile(running) {
       // The final record says the hook finished its last write at exit. A
       // reader may then read a run ended by a signal (not SIGKILL) as complete.
       ...(running ? { run_state: "running", update_interval_ms: RUN_INTERVAL_MS } : { final_flush: true }),
-      // VAN-590: `calls` lists at most calls_limit calls. The summary counts all.
+      // `calls` lists at most calls_limit calls. The summary counts all.
       truncated:     _overflow.calls > 0,
       ...(_overflow.calls > 0 ? { calls_limit: RUN_MAX_CALLS, calls_dropped: _overflow.calls } : {}),
-      // VAN-584 + VAN-590: first sightings that waited for a busy seen lock,
+      // first sightings that waited for a busy seen lock,
       // and live.jsonl lines not written (full queue, lock busy at exit,
       // write error). 0 when none.
       ...liveJournalCounts(),
@@ -2468,7 +2469,7 @@ function writeRunLogFile(running) {
     writtenGeneration = generation;
   } catch (err) {
     // Non-fatal: a log write never stops the agent. The first failure is
-    // named once on stderr (VAN-590), for example a record too large to
+    // named once on stderr, for example a record too large to
     // serialize.
     warnRunWriteOnce(err);
   }
@@ -2484,7 +2485,7 @@ let lastRunWriteMs = 0;
 let writtenGeneration = -1;
 
 // The periodic write. When no call changed since the last write it is skipped
-// (VAN-590), except for a heartbeat that keeps generated_at fresh enough for a
+//, except for a heartbeat that keeps generated_at fresh enough for a
 // reader to see the run as running.
 function periodicRunWrite() {
   if (writtenGeneration === _runGeneration && Date.now() - lastRunWriteMs < RUN_HEARTBEAT_MS) return false;
@@ -2501,7 +2502,7 @@ const ownsRunRecord = (() => {
   return true;
 })();
 
-// VAN-709: a child process or worker thread of a `vantio run` does not own
+// a child process or worker thread of a `vantio run` does not own
 // the run record. Its calls go to a part file next to the record, which
 // `vantio run` merges into the final record. The part is written at the
 // first call (state "running") and again when this process or thread exits
@@ -2573,7 +2574,7 @@ process.on("exit", () => {
   // this local summary. The flag does not hide it and does not invent one
   // when the run recorded nothing.
   const summaryRequested = process.env.VANTIO_SUMMARY === "1";
-  // Owner decision, option A (VAN-394): a call with no known host stays in
+  // Owner decision, option A : a call with no known host stays in
   // `calls`, but it is left out of the call count and the byte totals. It is
   // shown as its own count instead. Calls past RUN_MAX_CALLS are counted too.
   const { counted, totalCalls, noHost, hosts, totalBytes } = runTotals();
@@ -2589,7 +2590,7 @@ process.on("exit", () => {
   try { flushLiveAtExit(); } catch { /* counted inside; never stops the exit */ }
   // The final record replaces the running one. It has no run_state.
   writeRunLogFile(false);
-  // A child of the run writes its finished part instead (VAN-709).
+  // A child of the run writes its finished part instead.
   if (!ownsRunRecord && childPartWritten) {
     try { writeChildPart(true); } catch { /* never stops the exit */ }
   }

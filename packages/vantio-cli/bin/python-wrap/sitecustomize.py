@@ -43,14 +43,14 @@ except Exception as exc:
 
 
 def _run_next_sitecustomize():
-    """Run the sitecustomize this file shadows (VAN-590).
+    """Run the sitecustomize this file shadows.
 
-    Python imports only the first sitecustomize on sys.path, and this one is
-    first. The next one, from PYTHONPATH, a venv, conda or the distro, is found
-    by the same search without this directory, and run after this file, under
-    the name sitecustomize. An error in it is reported the way Python reports
-    one and the program continues.
-    """
+ Python imports only the first sitecustomize on sys.path, and this one is
+ first. The next one, from PYTHONPATH, a venv, conda or the distro, is found
+ by the same search without this directory, and run after this file, under
+ the name sitecustomize. An error in it is reported the way Python reports
+ one and the program continues.
+ """
     import importlib.machinery
     import importlib.util
     import os
