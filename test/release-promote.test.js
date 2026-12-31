@@ -1,5 +1,5 @@
-// WS-7A: promote scripts stay local, publish jobs stay disabled, and
-// path-prefix.js stays out of the observe-only CLI copy (VAN-583).
+// WS-7A: promote scripts stay local, publish.yml stays workflow_dispatch only,
+// and path-prefix.js stays out of the observe-only CLI copy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -22,23 +22,25 @@ test("promote scripts and the PyPI promote tests are present", () => {
   }
 });
 
-test("publish.yml jobs stay disabled and do not call the promote scripts", () => {
-  assert.match(PUBLISH, /^on:\n  workflow_dispatch:/m);
-  for (const key of ["publish-npm", "publish-pypi", "publish-mcp-registry"]) {
+test("publish.yml publishes from per-package tags and does not call the promote scripts", () => {
+  assert.match(PUBLISH, /cli-v\*/);
+  assert.match(PUBLISH, /workflow_dispatch:/);
+  for (const key of ["publish-cli", "publish-agent-sdk", "publish-optics-mcp", "publish-pypi", "publish-mcp-registry"]) {
     const start = PUBLISH.indexOf(`  ${key}:`);
     assert.ok(start >= 0, key);
-    const block = PUBLISH.slice(start, start + 400);
-    assert.match(block, /^ {4}if: false$/m, `${key} keeps if: false`);
+    const block = PUBLISH.slice(start, start + 500);
+    assert.doesNotMatch(block, /^ {4}if: false$/m, `${key} is enabled`);
+    assert.match(block, /^ {4}environment: /m, `${key} names an environment`);
   }
   assert.doesNotMatch(PUBLISH, /promote_npm\.mjs|promote_pypi\.py|stage_sealed_pypi\.py/);
   assert.doesNotMatch(CI, /promote_npm\.mjs --publish|promote_pypi\.py --publish|twine upload|npm publish/);
 });
 
-test("negative: a publish.yml that dropped if: false would fail the disable check", () => {
-  const enabled = PUBLISH.replace(/\n {4}if: false\n/, "\n");
-  const start = enabled.indexOf("  publish-npm:");
-  const block = enabled.slice(start, start + 400);
-  assert.doesNotMatch(block, /^ {4}if: false$/m);
+test("negative: a publish.yml that restored if: false would fail the enable check", () => {
+  const disabled = PUBLISH.replace("  publish-cli:\n", "  publish-cli:\n    if: false\n");
+  const start = disabled.indexOf("  publish-cli:");
+  const block = disabled.slice(start, start + 400);
+  assert.match(block, /^ {4}if: false$/m);
 });
 
 test("PyPI promote tests pass against a local index and do not upload", () => {

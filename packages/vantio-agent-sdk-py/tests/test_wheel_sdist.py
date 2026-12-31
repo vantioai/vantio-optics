@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import os
 import subprocess
 import sys
 import tarfile
@@ -144,6 +145,25 @@ class WheelSdistEquivalenceTests(unittest.TestCase):
         self.assertIn('"vantio"', text)
         self.assertIn("only-include", text)
         self.assertIn("hatch_build.py", text)
+
+    def test_two_clean_sdist_builds_share_one_sha256(self) -> None:
+        digests = []
+        epoch = "1700000000"
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as tmp:
+                env = os.environ.copy()
+                env["SOURCE_DATE_EPOCH"] = epoch
+                subprocess.run(
+                    [sys.executable, "-m", "build", "--sdist", "--outdir", tmp, str(ROOT)],
+                    check=True,
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                sdists = list(Path(tmp).glob("*.tar.gz"))
+                self.assertEqual(len(sdists), 1)
+                digests.append(hashlib.sha256(sdists[0].read_bytes()).hexdigest())
+        self.assertEqual(digests[0], digests[1])
 
     def test_negative_sdist_names_with_tests_or_gitignore_are_rejected(self) -> None:
         names = ["vantio_agent_sdk-3.2.0/tests/test_sdk.py", "vantio_agent_sdk-3.2.0/.gitignore"]

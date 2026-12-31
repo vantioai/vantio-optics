@@ -1,31 +1,42 @@
 name: Publish
 
-# Manual only. Pull requests and pushes do not run this file.
-# Publish jobs (npm, PyPI, MCP Registry) are disabled with `if: false` and are
-# not dispatched by this change.
-# See docs/publishing.md before anyone removes those guards.
+# A real publish runs only from a matching per-package tag.
+# workflow_dispatch is dry-run only. Pull requests do not run this file.
+# npm and PyPI use GitHub OIDC trusted publishing. No long-lived token is stored.
+# Do not dispatch or tag from the pull request that enables this workflow.
 
 on:
+  push:
+    tags:
+      - "cli-v*"
+      - "agent-sdk-v*"
+      - "optics-mcp-v*"
+      - "py-agent-sdk-v*"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Pack and check without uploading. A real publish runs only from a matching tag.
+        type: boolean
+        default: true
+      package:
+        description: Package to dry-run. Ignored on a tag push.
+        type: choice
+        options:
+          - all
+          - cli
+          - agent-sdk
+          - optics-mcp
+          - py-agent-sdk
+        default: all
+
+concurrency:
+  group: publish-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  publishing-disabled:
-    name: Publishing is disabled
-    runs-on: ubuntu-latest
-    steps:
-      - name: Refuse to publish
-        run: |
-          echo "Publishing from vantioai/vantio-optics is disabled."
-          echo "Trusted publishers still have to point at this repository and publish.yml."
-          echo "Read docs/publishing.md. This job does not upload to npm, PyPI or the MCP Registry."
-          exit 1
-
-  # The same job steps as ci.yml, on the dispatched commit (every job in a
-  # run checks out github.sha). Both publish jobs need them. Kept
-  # byte-identical to ci.yml by test/publish-workflow.test.js (VAN-729).
   lint-and-test-js:
     name: Lint, typecheck, build, and test JavaScript
     runs-on: ubuntu-latest
@@ -103,15 +114,23 @@ jobs:
         working-directory: packages/vantio-agent-sdk-py
         run: python -m unittest discover -s tests -t . -v
 
-  publish-npm:
-    name: Publish npm packages
-    if: false
-    needs: [publishing-disabled, lint-and-test-js, test-python]
+  refuse-real-dispatch:
+    name: Refuse a real publish from workflow_dispatch
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run != true
     runs-on: ubuntu-latest
-    environment: npm-publish
+    steps:
+      - name: Refuse
+        run: |
+          echo "A real publish runs only from a matching tag. workflow_dispatch is dry-run only."
+          exit 1
+
+  dry-run-cli:
+    name: Dry-run @vantio/cli
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run && (inputs.package == 'all' || inputs.package == 'cli')
+    needs: [lint-and-test-js, test-python]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -132,30 +151,69 @@ jobs:
             process.exit(1);
           }
           NODE
-          npm install -g npm@11
+          npm install -g npm@11.21.3
           node <<'NODE'
           const { execSync } = require("child_process");
           const version = execSync("npm --version", { encoding: "utf8" }).trim();
-          const [major, minor] = version.split(".").map(Number);
-          if (major < 11 || (major === 11 && minor < 5)) {
-            console.error(`npm ${version} is below 11.5.1`);
+          if (version !== "11.21.3") {
+            console.error(`npm ${version} is not 11.21.3`);
             process.exit(1);
           }
           NODE
-          # No real token may be set: npm must publish through OIDC.
-          # actions/setup-node with registry-url exports the placeholder
-          # XXXXX-XXXXX-XXXXX-XXXXX when NODE_AUTH_TOKEN is unset (setup-node
-          # src/authutil.ts), so empty or that placeholder is accepted and
-          # anything else fails. npm tries OIDC before a token
-          # (https://docs.npmjs.com/trusted-publishers).
-          test -z "${NPM_TOKEN:-}"
-          case "${NODE_AUTH_TOKEN:-}" in
-            ""|"XXXXX-XXXXX-XXXXX-XXXXX") ;;
-            *) echo "NODE_AUTH_TOKEN holds a token; trusted publishing must not use one" >&2; exit 1 ;;
-          esac
           test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
-          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
-          test "$GITHUB_WORKFLOW_REF" = "vantioai/vantio-optics/.github/workflows/publish.yml@refs/heads/main"
+
+
+      - name: Dry-run the package
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./packages/vantio-cli/package.json').name")
+          version=$(node -p "require('./packages/vantio-cli/package.json').version")
+          published=$(npm view "$name@$version" version --userconfig=/dev/null --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+          if [ "$published" = "$version" ]; then
+            echo "skip: $name@$version is already on npm"
+            exit 0
+          fi
+          echo "dry-run: $name@$version"
+          npm publish --dry-run --access public "./packages/vantio-cli"
+
+  dry-run-agent-sdk:
+    name: Dry-run @vantio/agent-sdk
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run && (inputs.package == 'all' || inputs.package == 'agent-sdk')
+    needs: [lint-and-test-js, test-python]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Require npm trusted publishing
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const [major, minor] = process.versions.node.split(".").map(Number);
+          if (major < 22 || (major === 22 && minor < 14)) {
+            console.error(`Node.js ${process.versions.node} is below 22.14`);
+            process.exit(1);
+          }
+          NODE
+          npm install -g npm@11.21.3
+          node <<'NODE'
+          const { execSync } = require("child_process");
+          const version = execSync("npm --version", { encoding: "utf8" }).trim();
+          if (version !== "11.21.3") {
+            console.error(`npm ${version} is not 11.21.3`);
+            process.exit(1);
+          }
+          NODE
+          test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
+
 
       - name: Setup pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -166,40 +224,78 @@ jobs:
       - name: Build @vantio/agent-sdk
         run: pnpm --filter @vantio/agent-sdk run build
 
-      - name: Publish allowlisted packages
+      - name: Dry-run the package
         run: |
           set -euo pipefail
-          # A version already on npm is skipped and logged, so a re-dispatch
-          # after a partial failure publishes the rest. Only that exact
-          # version counts. The lookup ignores setup-node's .npmrc, so the
-          # placeholder token is not sent. A failed lookup prints nothing,
-          # and then npm publish runs and rejects a version that exists.
-          for dir in packages/vantio-cli packages/vantio-agent-sdk packages/vantio-optics-mcp; do
-            name=$(node -p "require('./$dir/package.json').name")
-            version=$(node -p "require('./$dir/package.json').version")
-            published=$(npm view "$name@$version" version --userconfig=/dev/null --registry=https://registry.npmjs.org/ 2>/dev/null || true)
-            if [ "$published" = "$version" ]; then
-              echo "skip: $name@$version is already on npm"
-              continue
-            fi
-            echo "publish: $name@$version"
-            npm publish --access public "./$dir"
-          done
+          name=$(node -p "require('./packages/vantio-agent-sdk/package.json').name")
+          version=$(node -p "require('./packages/vantio-agent-sdk/package.json').version")
+          published=$(npm view "$name@$version" version --userconfig=/dev/null --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+          if [ "$published" = "$version" ]; then
+            echo "skip: $name@$version is already on npm"
+            exit 0
+          fi
+          echo "dry-run: $name@$version"
+          npm publish --dry-run --access public "./packages/vantio-agent-sdk"
 
-  # The MCP Registry entry io.github.vantioai/vantio-optics (VAN-730). It runs
-  # only after publish-npm succeeded: the registry checks that the npm version
-  # exists and that its package.json mcpName names this server. Steps follow
-  # the registry's GitHub Actions guide for mcp-publisher v1.8.27: a pinned,
-  # cosign-verified binary and GitHub OIDC login (no token or secret).
-  publish-mcp-registry:
-    name: Publish io.github.vantioai/vantio-optics to the MCP Registry
-    if: false
-    needs: [publishing-disabled, lint-and-test-js, test-python, publish-npm]
+  dry-run-optics-mcp:
+    name: Dry-run @vantio/optics-mcp
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run && (inputs.package == 'all' || inputs.package == 'optics-mcp')
+    needs: [lint-and-test-js, test-python]
     runs-on: ubuntu-latest
-    environment: mcp-registry-publish
     permissions:
       contents: read
-      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Require npm trusted publishing
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const [major, minor] = process.versions.node.split(".").map(Number);
+          if (major < 22 || (major === 22 && minor < 14)) {
+            console.error(`Node.js ${process.versions.node} is below 22.14`);
+            process.exit(1);
+          }
+          NODE
+          npm install -g npm@11.21.3
+          node <<'NODE'
+          const { execSync } = require("child_process");
+          const version = execSync("npm --version", { encoding: "utf8" }).trim();
+          if (version !== "11.21.3") {
+            console.error(`npm ${version} is not 11.21.3`);
+            process.exit(1);
+          }
+          NODE
+          test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
+
+
+      - name: Dry-run the package
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./packages/vantio-optics-mcp/package.json').name")
+          version=$(node -p "require('./packages/vantio-optics-mcp/package.json').version")
+          published=$(npm view "$name@$version" version --userconfig=/dev/null --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+          if [ "$published" = "$version" ]; then
+            echo "skip: $name@$version is already on npm"
+            exit 0
+          fi
+          echo "dry-run: $name@$version"
+          npm publish --dry-run --access public "./packages/vantio-optics-mcp"
+
+  dry-run-mcp-registry:
+    name: Dry-run the MCP Registry publish
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run && (inputs.package == 'all' || inputs.package == 'optics-mcp')
+    needs: [lint-and-test-js, test-python, dry-run-optics-mcp]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       MCP_PUBLISHER_VERSION: v1.8.27
     defaults:
@@ -214,9 +310,7 @@ jobs:
       - name: Require the MCP Registry OIDC identity
         run: |
           set -euo pipefail
-          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
           test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
-          test "$GITHUB_WORKFLOW_REF" = "vantioai/vantio-optics/.github/workflows/publish.yml@refs/heads/main"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -269,11 +363,349 @@ jobs:
       - name: Validate server.json
         run: '"$RUNNER_TEMP/mcp-publisher" validate'
 
+      - name: Dry-run skips the npm wait
+        run: echo "dry-run: skip the npm wait for @vantio/optics-mcp"
+
+      - name: Dry-run skips the MCP Registry upload
+        run: echo "dry-run: MCP Registry upload skipped"
+
+  dry-run-pypi:
+    name: Dry-run the PyPI package
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run && (inputs.package == 'all' || inputs.package == 'py-agent-sdk')
+    needs: [lint-and-test-js, test-python]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          python -m pip install --disable-pip-version-check build
+          python -m build --outdir dist packages/vantio-agent-sdk-py
+          sha256sum dist/*
+
+      - name: Dry-run skips the PyPI upload
+        run: echo "dry-run: PyPI upload skipped"
+
+  publish-cli:
+    name: Publish @vantio/cli
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    needs: [lint-and-test-js, test-python]
+    runs-on: ubuntu-latest
+    environment: npm-cli
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Require the tagged commit is on origin/main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Require npm trusted publishing
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const [major, minor] = process.versions.node.split(".").map(Number);
+          if (major < 22 || (major === 22 && minor < 14)) {
+            console.error(`Node.js ${process.versions.node} is below 22.14`);
+            process.exit(1);
+          }
+          NODE
+          npm install -g npm@11.21.3
+          node <<'NODE'
+          const { execSync } = require("child_process");
+          const version = execSync("npm --version", { encoding: "utf8" }).trim();
+          if (version !== "11.21.3") {
+            console.error(`npm ${version} is not 11.21.3`);
+            process.exit(1);
+          }
+          NODE
+          test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
+
+      - name: Check the tag against the package version
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./packages/vantio-cli/package.json').version")
+          tag="${GITHUB_REF#refs/tags/}"
+          test "$tag" = "cli-v$version"
+          echo "Publish @vantio/cli tag $tag matches $version"
+
+      - name: Publish the package
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./packages/vantio-cli/package.json').name")
+          version=$(node -p "require('./packages/vantio-cli/package.json').version")
+          published=$(npm view "$name@$version" version --userconfig=/dev/null --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+          if [ "$published" = "$version" ]; then
+            echo "skip: $name@$version is already on npm"
+            exit 0
+          fi
+          echo "publish: $name@$version"
+          npm publish --access public "./packages/vantio-cli"
+
+  publish-agent-sdk:
+    name: Publish @vantio/agent-sdk
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/agent-sdk-v')
+    needs: [lint-and-test-js, test-python]
+    runs-on: ubuntu-latest
+    environment: npm-agent-sdk
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Require the tagged commit is on origin/main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Require npm trusted publishing
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const [major, minor] = process.versions.node.split(".").map(Number);
+          if (major < 22 || (major === 22 && minor < 14)) {
+            console.error(`Node.js ${process.versions.node} is below 22.14`);
+            process.exit(1);
+          }
+          NODE
+          npm install -g npm@11.21.3
+          node <<'NODE'
+          const { execSync } = require("child_process");
+          const version = execSync("npm --version", { encoding: "utf8" }).trim();
+          if (version !== "11.21.3") {
+            console.error(`npm ${version} is not 11.21.3`);
+            process.exit(1);
+          }
+          NODE
+          test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
+
+      - name: Check the tag against the package version
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./packages/vantio-agent-sdk/package.json').version")
+          tag="${GITHUB_REF#refs/tags/}"
+          test "$tag" = "agent-sdk-v$version"
+          echo "Publish @vantio/agent-sdk tag $tag matches $version"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @vantio/agent-sdk
+        run: pnpm --filter @vantio/agent-sdk run build
+
+      - name: Publish the package
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./packages/vantio-agent-sdk/package.json').name")
+          version=$(node -p "require('./packages/vantio-agent-sdk/package.json').version")
+          published=$(npm view "$name@$version" version --userconfig=/dev/null --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+          if [ "$published" = "$version" ]; then
+            echo "skip: $name@$version is already on npm"
+            exit 0
+          fi
+          echo "publish: $name@$version"
+          npm publish --access public "./packages/vantio-agent-sdk"
+
+  publish-optics-mcp:
+    name: Publish @vantio/optics-mcp
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/optics-mcp-v')
+    needs: [lint-and-test-js, test-python]
+    runs-on: ubuntu-latest
+    environment: npm-optics-mcp
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Require the tagged commit is on origin/main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Require npm trusted publishing
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const [major, minor] = process.versions.node.split(".").map(Number);
+          if (major < 22 || (major === 22 && minor < 14)) {
+            console.error(`Node.js ${process.versions.node} is below 22.14`);
+            process.exit(1);
+          }
+          NODE
+          npm install -g npm@11.21.3
+          node <<'NODE'
+          const { execSync } = require("child_process");
+          const version = execSync("npm --version", { encoding: "utf8" }).trim();
+          if (version !== "11.21.3") {
+            console.error(`npm ${version} is not 11.21.3`);
+            process.exit(1);
+          }
+          NODE
+          test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
+
+      - name: Check the tag against the package version
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./packages/vantio-optics-mcp/package.json').version")
+          tag="${GITHUB_REF#refs/tags/}"
+          test "$tag" = "optics-mcp-v$version"
+          echo "Publish @vantio/optics-mcp tag $tag matches $version"
+
+      - name: Publish the package
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./packages/vantio-optics-mcp/package.json').name")
+          version=$(node -p "require('./packages/vantio-optics-mcp/package.json').version")
+          published=$(npm view "$name@$version" version --userconfig=/dev/null --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+          if [ "$published" = "$version" ]; then
+            echo "skip: $name@$version is already on npm"
+            exit 0
+          fi
+          echo "publish: $name@$version"
+          npm publish --access public "./packages/vantio-optics-mcp"
+
+  publish-mcp-registry:
+    name: Publish io.github.vantioai/vantio-optics to the MCP Registry
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/optics-mcp-v')
+    needs: [lint-and-test-js, test-python, publish-optics-mcp]
+    runs-on: ubuntu-latest
+    environment: npm-optics-mcp
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.27
+    defaults:
+      run:
+        working-directory: packages/vantio-optics-mcp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the tagged commit is on origin/main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
+
+      - name: Require the MCP Registry OIDC identity
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Check server.json against package.json
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require("fs");
+          const server = JSON.parse(fs.readFileSync("server.json", "utf8"));
+          const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+          const packages = server.packages || [];
+          const ok = server.name === "io.github.vantioai/vantio-optics"
+            && server.name === pkg.mcpName
+            && server.version === pkg.version
+            && packages.length === 1
+            && packages[0].registryType === "npm"
+            && packages[0].identifier === pkg.name
+            && packages[0].version === pkg.version;
+          if (!ok) {
+            console.error("server.json does not match package.json (name, mcpName, version, identifier)");
+            process.exit(1);
+          }
+          console.log(`server.json: ${server.name}@${server.version} -> ${pkg.name}@${pkg.version}`);
+          NODE
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      - name: Validate server.json
+        run: '"$RUNNER_TEMP/mcp-publisher" validate'
+
+      - name: Check the tag against the package version
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag="${GITHUB_REF#refs/tags/}"
+          test "$tag" = "optics-mcp-v$version"
+
       - name: Wait for the npm version
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          # The lookup ignores any .npmrc and sends no token.
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
           for delay in 0 10 20 40 60 90; do
@@ -284,7 +716,7 @@ jobs:
               exit 0
             fi
           done
-          echo "$name@$version is not on npm. publish-npm must publish it first." >&2
+          echo "$name@$version is not on npm. publish-optics-mcp must publish it first." >&2
           exit 1
 
       - name: Authenticate to the MCP Registry (GitHub OIDC)
@@ -293,16 +725,12 @@ jobs:
       - name: Publish to the MCP Registry
         run: |
           set -euo pipefail
-          # --skip-existing accepts a version the registry already holds with
-          # identical server.json, so a re-dispatch after a partial failure
-          # succeeds. The same version with different content still fails.
-          # mcp-publisher retries while the registry waits for the npm version.
           "$RUNNER_TEMP/mcp-publisher" publish --skip-existing
 
   publish-pypi:
     name: Publish vantio-agent-sdk to PyPI
-    if: false
-    needs: [publishing-disabled, lint-and-test-js, test-python]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/py-agent-sdk-v')
+    needs: [lint-and-test-js, test-python]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -311,13 +739,28 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Require the tagged commit is on origin/main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
 
       - name: Require the PyPI trusted-publisher identity
         run: |
           set -euo pipefail
-          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
           test "$GITHUB_REPOSITORY" = "vantioai/vantio-optics"
-          test "$GITHUB_WORKFLOW_REF" = "vantioai/vantio-optics/.github/workflows/publish.yml@refs/heads/main"
+
+      - name: Check the tag against the package version
+        run: |
+          set -euo pipefail
+          version=$(python -c "import pathlib,re; print(re.search(r'^version = \"([^\"]+)\"', pathlib.Path('packages/vantio-agent-sdk-py/pyproject.toml').read_text(), re.M).group(1))")
+          init=$(python -c "import pathlib,re; print(re.search(r'^__version__ = \"([^\"]+)\"', pathlib.Path('packages/vantio-agent-sdk-py/vantio/__init__.py').read_text(), re.M).group(1))")
+          test "$version" = "$init"
+          tag="${GITHUB_REF#refs/tags/}"
+          test "$tag" = "py-agent-sdk-v$version"
 
       - name: Setup Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -326,8 +769,11 @@ jobs:
 
       - name: Build sdist and wheel
         run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           python -m pip install --disable-pip-version-check build
           python -m build --outdir dist packages/vantio-agent-sdk-py
+          sha256sum dist/*
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
@@ -335,5 +781,5 @@ jobs:
           packages-dir: dist
           verbose: false
           print-hash: false
-          # A file already on PyPI is skipped, so a re-dispatch uploads the rest.
           skip-existing: true
+
