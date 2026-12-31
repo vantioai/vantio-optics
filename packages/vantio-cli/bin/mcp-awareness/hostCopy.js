@@ -6,7 +6,7 @@
 
 export const COPY_LIMIT = 4096;
 export const HEADER_BYTES = 32;
-export const HOST_ATTACH = "Roadmap";
+export const HOST_ATTACH = "not attached";
 
 function gap(capture, reason) {
   return {

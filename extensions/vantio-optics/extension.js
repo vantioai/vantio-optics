@@ -57,7 +57,7 @@ function activate(context) {
           "Ungoverned paths stay silent — that gap is the upgrade signal.",
           "",
           "Beyond Optics:",
-          "  → Vantio Phantom Engine — in development (Roadmap)",
+          "  → Vantio Phantom Engine — Early Access",
           "  → Vantio Enterprise — contact Vantio",
         ].join("\n"),
       );

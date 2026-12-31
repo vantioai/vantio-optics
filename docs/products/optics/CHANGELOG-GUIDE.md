@@ -39,4 +39,4 @@ When a later manual version is cut, it should name the registry versions it was 
 
 The product name in this manual is Vantio Optics. Older package summaries contain the phrase Sight Loop. Published Python run files still store `workflow` `sight_loop`. Support should recognize the string and should not use it as the name of the product.
 
-Older published package summaries name a product and a price that are retired and not sold. Phantom Engine is Roadmap. This manual does not document either as something to install or buy.
+Older published package summaries name a product and a price that are retired and not sold. Phantom Engine is Early Access. This manual does not document either as something to install or buy.

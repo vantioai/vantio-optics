@@ -28,26 +28,26 @@ This doc is the Free-tier fence: what Optics does, what it explicitly does not d
 
 ---
 
-## What Optics does not do (Roadmap)
+## What Optics does not do
 
-Optics does not change or block behavior. The items below are out of scope for Optics. They are Roadmap items for Phantom Engine, which is not available to customers today.
+Optics does not change or block behavior. The items below are out of scope for Optics. They belong to Phantom Engine, which is Early Access and is not available to customers today.
 
-| Out of scope for Optics | Roadmap product |
+| Out of scope for Optics | Product |
 |-------------------------|-----------------|
-| Block by hostname | Phantom Engine (Roadmap) |
-| PII redaction | Phantom Engine (Roadmap) |
-| Spend / size caps | Phantom Engine (Roadmap) |
-| Dry-run, then enforce | Phantom Engine (Roadmap) |
-| Policy-as-code publish / rollout | Phantom Engine (Roadmap) |
-| Blocking CI gates | Phantom Engine (Roadmap) |
+| Block by hostname | Phantom Engine (Early Access) |
+| PII redaction | Phantom Engine (Early Access) |
+| Spend / size caps | Phantom Engine (Early Access) |
+| Dry-run, then enforce | Phantom Engine (Early Access) |
+| Policy-as-code publish / rollout | Phantom Engine (Early Access) |
+| Blocking CI gates | Phantom Engine (Early Access) |
 
 ---
 
-## What Optics does not cover (Roadmap)
+## What Optics does not cover
 
-The items below are out of scope for Optics. The products named are Roadmap and are not available to customers today.
+The items below are out of scope for Optics. Phantom Engine is Early Access. Enterprise is not part of this release.
 
-| Out of scope for Optics alone | Roadmap product |
+| Out of scope for Optics alone | Product |
 |-------------------------------|---------|
 | TLS observe on enrolled Linux systems | **Vantio Phantom Engine** |
 | Rogue Reconciliation (seen on the Linux system, no app record) | Phantom Engine |
@@ -55,9 +55,9 @@ The items below are out of scope for Optics. The products named are Roadmap and 
 | CIDR / enrolled-cgroup egress policy | Phantom Engine |
 | Append-oriented audit ledger (Enterprise) | Vantio Enterprise |
 
-**Fence:** Phantom Engine is Roadmap. It is designed for Linux systems you enroll and would not cover AI that never runs on that system.
+**Fence:** Phantom Engine is Early Access. It is designed for Linux systems you enroll and would not cover AI that never runs on that system.
 
-Enterprise (Roadmap) workflow: **Rogue Reconciliation**, to correlate app and Linux system evidence when they diverge.
+Enterprise workflow: **Rogue Reconciliation**, to correlate app and Linux system evidence when they diverge. Enterprise is not part of this release.
 
 ---
 

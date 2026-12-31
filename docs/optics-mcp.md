@@ -18,7 +18,7 @@ A **read-only** MCP server so editors can:
 - Not a content store. It reads local logs.
 - Phantom Engine is in development. This server does not document it.
 
-`optics_upgrade_path` names Phantom Engine and Enterprise. Both are Roadmap and not available to customers today.
+`optics_upgrade_path` names Phantom Engine and Enterprise. Phantom Engine is Early Access. Enterprise is not part of this release.
 
 ## Quick start
 

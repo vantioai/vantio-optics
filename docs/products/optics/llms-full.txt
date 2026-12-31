@@ -16,7 +16,7 @@ Manual version 1. Audience: public. Contract: `unstable-pre-1.0`.
 
 This folder is the public manual for **Vantio Optics**: free, local-first observability for supported AI traffic. Optics records destination, process, size, and timing metadata. Prompts and completions are absent from Optics records.
 
-Optics observes and records. Control over what agents can reach is Phantom Engine (Roadmap). This manual does not document Phantom Engine installation or policy.
+Optics observes and records. Control over what agents can reach is Phantom Engine, which is Early Access. This manual does not document Phantom Engine installation or policy.
 
 ## Version this manual is matched to
 
@@ -150,7 +150,7 @@ Manual version 1. Product name: **Vantio Optics**.
 
 Optics is free, local-first observability for supported AI traffic. It records that a wrapped process called a destination, when, and how large the exchange was. Prompts and completions are absent from the record.
 
-Optics observes. Phantom Engine is a separate Roadmap product and is not available to customers today. This manual stops at Optics.
+Optics observes. Phantom Engine is Early Access and is not available to customers today. This manual stops at Optics.
 
 The installable versions on 2026-11-19 are `@vantio/cli@0.3.27` and `vantio-agent-sdk==3.1.2`. This source tree is CLI 0.5.0 (unpublished candidate) and Python 3.2.0. See [VERSION-METADATA.json](VERSION-METADATA.json).
 
@@ -721,7 +721,7 @@ FILE: SUPPORTED-PATHS.md
 
 A path is supported when a wrapped process records it. Anything else produces no Optics row. No row means not observed. It does not mean Optics blocked the call, allowed it, or made it safe.
 
-Phantom Engine is a separate Roadmap product. This page does not describe Phantom Engine coverage.
+Phantom Engine is Early Access. This page does not describe Phantom Engine coverage.
 
 ## When a process is wrapped
 
@@ -1619,7 +1619,7 @@ When a later manual version is cut, it should name the registry versions it was 
 
 The product name in this manual is Vantio Optics. Older package summaries contain the phrase Sight Loop. Published Python run files still store `workflow` `sight_loop`. Support should recognize the string and should not use it as the name of the product.
 
-Older published package summaries name a product and a price that are retired and not sold. Phantom Engine is Roadmap. This manual does not document either as something to install or buy.
+Older published package summaries name a product and a price that are retired and not sold. Phantom Engine is Early Access. This manual does not document either as something to install or buy.
 
 ========================================================================
 FILE: VERSION-METADATA.json
