@@ -82,8 +82,35 @@ test("publish.yml references no NPM_TOKEN, NODE_AUTH_TOKEN secret, or PyPI token
   assert.doesNotMatch(PUBLISH, /NODE_AUTH_TOKEN/);
   assert.doesNotMatch(PUBLISH, /PYPI_TOKEN|PYPI_API_TOKEN|password:/);
   assert.doesNotMatch(PUBLISH, /secrets\./);
-  for (const key of jobKeys(PUBLISH).filter((name) => name.startsWith("publish-") || name.startsWith("dry-run-"))) {
+  for (const key of jobKeys(PUBLISH).filter((name) => name.startsWith("publish-"))) {
     assert.match(jobBlock(PUBLISH, key), /^ {6}id-token: write$/m, key);
+    assert.match(jobBlock(PUBLISH, key), /^ {4}environment: /m, key);
+  }
+});
+
+test("dry-run jobs do not request an OIDC token", () => {
+  const dry = jobKeys(PUBLISH).filter((name) => name.startsWith("dry-run-"));
+  assert.ok(dry.length >= 5, dry.join(","));
+  for (const key of dry) {
+    const block = jobBlock(PUBLISH, key);
+    assert.doesNotMatch(block, /id-token:/, key);
+    assert.doesNotMatch(block, /^ {4}environment: /m, key);
+  }
+});
+
+test("each publish job requires the tagged commit to be on origin/main", () => {
+  for (const key of jobKeys(PUBLISH).filter((name) => name.startsWith("publish-"))) {
+    const block = jobBlock(PUBLISH, key);
+    assert.match(block, /fetch-depth: 0/, key);
+    assert.match(block, /git fetch origin main/, key);
+    assert.match(block, /git merge-base --is-ancestor HEAD origin\/main/, key);
+  }
+});
+
+test("the PyPI jobs set SOURCE_DATE_EPOCH from the commit timestamp", () => {
+  for (const key of ["publish-pypi", "dry-run-pypi"]) {
+    const block = jobBlock(PUBLISH, key);
+    assert.match(block, /SOURCE_DATE_EPOCH=\$\(git log -1 --format=%ct\)/, key);
   }
 });
 
@@ -103,12 +130,11 @@ test("dry-run skips the npm wait for optics-mcp; a real MCP run waits after the 
   assert.deepEqual([...at].sort((a, b) => a - b), at);
 });
 
-test("negative: a stored npm token, a missing id-token, or a main-only workflow ref is caught", () => {
+test("negative: a stored npm token, a dry-run id-token, or a missing main check is caught", () => {
   assert.match(`${PUBLISH}\nNPM_TOKEN: \${{ secrets.NPM_TOKEN }}\n`, /NPM_TOKEN/);
-  const stripped = PUBLISH.replace("      id-token: write\n", "");
-  assert.notEqual(stripped, PUBLISH);
-  assert.match("GITHUB_WORKFLOW_REF", /GITHUB_WORKFLOW_REF/);
-  assert.doesNotMatch(PUBLISH, /refs\/heads\/main/);
+  const dry = `${jobBlock(PUBLISH, "dry-run-cli")}\n      id-token: write\n`;
+  assert.match(dry, /id-token: write/);
+  assert.doesNotMatch("permissions:\n      contents: read\n", /git merge-base --is-ancestor HEAD origin\/main/);
 });
 
 const MCP_JOB = "publish-mcp-registry";

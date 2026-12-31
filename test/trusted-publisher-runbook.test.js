@@ -38,9 +38,22 @@ test("the trusted-publisher runbook is in the tree and names the filled values",
     "GitHub OIDC",
     "npm audit signatures",
     "attestations",
+    "git merge-base --is-ancestor",
+    "SOURCE_DATE_EPOCH",
+    "release hash",
   ]) {
     assert.ok(page.includes(value), `missing ${value}`);
   }
+  for (const [pkg, env] of [
+    ["@vantio/cli", "npm-cli"],
+    ["@vantio/agent-sdk", "npm-agent-sdk"],
+    ["@vantio/optics-mcp", "npm-optics-mcp"],
+    ["vantio-agent-sdk", "pypi"],
+  ]) {
+    assert.match(page, new RegExp(`${pkg.replace("/", "\\/")}[\\s\\S]{0,400}${env}`), `${pkg} ${env}`);
+  }
+  assert.match(page, /Workflow filename\*\*: `publish\.yml`/);
+  assert.match(page, /Environment name\*\*: `pypi`/);
   assert.match(page, /Allow administrators to bypass configured protection rules.*(?:none|unchecked|off)/i);
   assert.doesNotMatch(page, /lists exactly/);
   assert.match(readFileSync(join(ROOT, "docs/publishing.md"), "utf8"), /docs\/publishing-trusted-publishers\.md/);

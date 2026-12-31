@@ -28,7 +28,7 @@ Do not publish `@vantio/cli` 0.3.27 or `vantio-agent-sdk` 3.1.2 from this reposi
 - `publish-optics-mcp` uses environment `npm-optics-mcp` and publishes only `@vantio/optics-mcp`. `publish-mcp-registry` then waits until that npm version exists and publishes `io.github.vantioai/vantio-optics`. `server.json` must match `package.json`.
 - `publish-pypi` uses environment `pypi` and uploads only `vantio-agent-sdk`.
 
-Each job checks that the tag equals its prefix plus the manifest version.
+Each job checks that the tag equals its prefix plus the manifest version, and that the tagged commit is on `origin/main`. Dry-run jobs do not request an OIDC token. The PyPI tag run records the CI-built sdist sha256 as the release hash.
 
 ## Dry-run
 

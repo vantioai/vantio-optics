@@ -183,7 +183,11 @@ This runbook does not create a tag. When you do, create the four tags in this or
 3. `optics-mcp-v0.3.0` — npm first, then the MCP Registry
 4. `py-agent-sdk-v3.2.0`
 
-Each job checks that the tag matches its manifest version. A version already on the registry is skipped.
+Each job checks that the tag matches its manifest version. Before any upload, the job fetches `origin/main` and runs `git merge-base --is-ancestor HEAD origin/main`. A tag whose commit is not on `main` fails. A version already on the registry is skipped.
+
+Dry-run jobs do not request `id-token: write`. Only a tag-run publish job, inside its environment, requests that permission.
+
+The PyPI jobs set `SOURCE_DATE_EPOCH` from the tagged commit timestamp (`git log -1 --format=%ct`) and rebuild the sdist. Two clean builds of that commit produce the same sdist sha256. The sha256 printed by the tag-run job is the release hash. Record that CI-built hash. Do not replace it with a hash from a later local rebuild.
 
 ---
 
