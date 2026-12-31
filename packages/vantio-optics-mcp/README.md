@@ -66,7 +66,7 @@ Local checkout:
 
 1. **Optics** (free, this MCP) — observe only
 2. **Phantom Engine** — Early Access
-3. **Enterprise** — Roadmap
+3. **Enterprise** — not part of this release
 
 ## License
 

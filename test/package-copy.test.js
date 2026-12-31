@@ -24,6 +24,7 @@ const TICKET = /\bVAN-\d+\b/;
 const GATE = /\bGate\b/;
 const REVIEW_COMMENT = /<!--[\s\S]*?-->/;
 const ROADMAP = /\(Roadmap\)/;
+const ROADMAP_NEAR = /(?:phantom engine|enterprise)[\s\S]{0,160}roadmap|roadmap[\s\S]{0,160}(?:phantom engine|enterprise)/i;
 const PROVEN = /\bproven\b/i;
 const OLD_PIN = /@vantio\/cli@0\.3\.27|@vantio\/agent-sdk@0\.2\.4|@vantio\/optics-mcp@0\.1\.2|vantio-agent-sdk==3\.1\.2/;
 const GATE_VERB = /\b(?:does not Gate|second Gate|Gate already|Gate the|Gate event)\b/;
@@ -57,6 +58,7 @@ export function packageCopyProblems(text, label) {
 export function packedCopyProblems(text, label) {
   const problems = packageCopyProblems(text, label);
   if (ROADMAP.test(text)) problems.push(`${label}: packed copy still says (Roadmap)`);
+  if (ROADMAP_NEAR.test(text)) problems.push(`${label}: Roadmap wording near Phantom Engine or Enterprise`);
   if (PROVEN.test(text)) problems.push(`${label}: uses proven`);
   if (OLD_PIN.test(text)) problems.push(`${label}: install line pinned to an old version`);
   return problems;
@@ -70,6 +72,7 @@ export function packedSourceProblems(text, label) {
   if (TICKET.test(text)) problems.push(`${label}: internal ticket id`);
   if (GATE_VERB.test(text) || /\bGate\b/.test(text)) problems.push(`${label}: Gate used as a verb or name`);
   if (ROADMAP.test(text)) problems.push(`${label}: packed copy still says (Roadmap)`);
+  if (ROADMAP_NEAR.test(text)) problems.push(`${label}: Roadmap wording near Phantom Engine or Enterprise`);
   if (PROVEN.test(text)) problems.push(`${label}: uses proven`);
   return problems;
 }
@@ -126,11 +129,26 @@ function scanPackedTree(dir, label, problems) {
   }
 }
 
+const ROADMAP_SOURCE = [
+  ...SHIPPED_COPY,
+  "CHANGELOG.md",
+  "docs/release-notes/0.5.0.md",
+];
+
 test("shipped package copy has no ticket IDs, Gate name, or HTML comments", () => {
   const problems = [];
   for (const rel of SHIPPED_COPY) {
     const text = fs.readFileSync(path.join(root, rel), "utf8");
     problems.push(...packageCopyProblems(text, rel));
+  }
+  assert.deepEqual(problems, []);
+});
+
+test("source copy has no Roadmap wording near Phantom Engine or Enterprise", () => {
+  const problems = [];
+  for (const rel of ROADMAP_SOURCE) {
+    const text = fs.readFileSync(path.join(root, rel), "utf8");
+    problems.push(...packedCopyProblems(text, rel).filter((item) => item.includes("Roadmap")));
   }
   assert.deepEqual(problems, []);
 });
@@ -159,7 +177,7 @@ test("packed READMEs and Python metadata use Early Access, current pins, and no 
   assert.deepEqual(problems, []);
 });
 
-test("packed npm tarballs, sdist, and wheel have no ticket IDs, Gate verb, or (Roadmap)", (t) => {
+test("packed npm tarballs, sdist, and wheel have no ticket IDs, Gate verb, or Roadmap wording", (t) => {
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "package-copy-src-"));
   t.after(() => fs.rmSync(dest, { recursive: true, force: true }));
   const problems = [];
@@ -190,11 +208,22 @@ test("negative: a ticket ID, Gate name, or HTML comment is reported", () => {
 test("negative: Roadmap wording, old pins, proven, Gate verb, and ticket IDs in packed copy are reported", () => {
   assert.deepEqual(
     packedCopyProblems("Phantom Engine is in development (Roadmap).", "README.md"),
-    ["README.md: packed copy still says (Roadmap)"],
+    [
+      "README.md: packed copy still says (Roadmap)",
+      "README.md: Roadmap wording near Phantom Engine or Enterprise",
+    ],
   );
   assert.deepEqual(
     packedCopyProblems("[vantio.ai/phantom-engine](https://vantio.ai/phantom-engine) (Roadmap)", "README.md"),
     ["README.md: packed copy still says (Roadmap)"],
+  );
+  assert.deepEqual(
+    packedCopyProblems("Phantom Engine and Enterprise are labelled Roadmap.", "CHANGELOG.md"),
+    ["CHANGELOG.md: Roadmap wording near Phantom Engine or Enterprise"],
+  );
+  assert.deepEqual(
+    packedCopyProblems("Enterprise is roadmap.", "README.md"),
+    ["README.md: Roadmap wording near Phantom Engine or Enterprise"],
   );
   assert.deepEqual(
     packedCopyProblems("npm install -g @vantio/cli@0.3.27", "README.md"),

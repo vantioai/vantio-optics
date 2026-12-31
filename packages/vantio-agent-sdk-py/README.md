@@ -2,7 +2,7 @@
 
 **Vantio** is the infrastructure control layer for autonomous AI. This package is **Vantio Optics** Observe for Python: record where the agent calls LLM APIs (host, size, process, trace) without storing prompts or completions. Optics is free. Optics observes and does not stop, redact, or cap spend on its own.
 
-Optics helps you see supported calls. Phantom Engine is Early Access. Enterprise is Roadmap.
+Optics helps you see supported calls. Phantom Engine is Early Access. Enterprise is not part of this release.
 
 > **Optics** (Free) · **Phantom Engine** (Early Access) · **Enterprise**
 
@@ -136,7 +136,7 @@ result = redact_pii("Contact bob@example.com")
 
 `RedactionResult` has `text` (the input, unchanged) and `redactions` (always empty).
 
-Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is Early Access. They are not built, and nothing in this package depends on them.
+A control-plane policy service and local redaction are part of Phantom Engine, which is Early Access. They are not built, and nothing in this package depends on them.
 
 ---
 

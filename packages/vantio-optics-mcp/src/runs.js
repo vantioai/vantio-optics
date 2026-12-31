@@ -528,7 +528,7 @@ export const UPGRADE_PATH = {
   next: [
     {
       brand: "Vantio Phantom Engine",
-      status: "Roadmap",
+      status: "Early Access",
       unlocks: "Phantom Engine is Early Access. Optics observes only and does not depend on it.",
       url: "https://vantio.ai/phantom",
     },

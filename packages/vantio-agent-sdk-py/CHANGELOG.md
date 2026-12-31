@@ -33,7 +33,7 @@ Changes:
 - MCP awareness forwards every frame unchanged; findings stay in the record. The byte-based cost estimate was removed.
 - `VANTIO_HOME` is trimmed, and a blank value is unset, as in the CLI.
 - With `VANTIO_API_KEY` set, the package prints only `VANTIO_API_KEY is set in this environment.`.
-- Module docstrings and package metadata name no retired product. The project URLs point at the public `vantioai/vantio-optics` repository, and Phantom Engine and Enterprise are labelled Roadmap.
+- Module docstrings and package metadata name no retired product. The project URLs point at the public `vantioai/vantio-optics` repository, and Phantom Engine is Early Access. Enterprise is not part of this release.
 
 ## 3.1.2
 

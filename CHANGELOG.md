@@ -15,7 +15,7 @@ These four versions are proposed for the first publish from this repository. Zac
 | `@vantio/optics-mcp` | 0.1.2 | 0.3.0 | `69f511b` (tree matched npm 0.1.2) |
 | `vantio-agent-sdk` | 3.1.2 | 3.2.0 | `69f511b` (tree matched PyPI 3.1.2). 3.1.3 is skipped: open-core holds a different sealed 3.1.3. |
 
-Optics observes and records metadata. It does not stop or change a call. Phantom Engine is in development (Roadmap).
+Optics observes and records metadata. It does not stop or change a call. Phantom Engine is Early Access.
 
 ### Breaking changes
 
@@ -85,7 +85,7 @@ Package: `bin/vantio.js` ships executable (VAN-254). `repository.url` names `van
 
 - `reportAnomaly()` refuses an ingest URL that is not http or https, holds credentials, or is plain http to a host other than `localhost`, `127.0.0.1` or `::1`. It warns and does not send. It no longer follows redirects, so the identity header is not sent on to another host.
 - CommonJS TypeScript consumers (`.cts`, `module` `node16`/`nodenext`) get `dist/cjs/index.d.ts` for the `require` condition, so TS1471 and TS1479 no longer appear. The build fails if an exports target is missing. Optional options accept `undefined` under `exactOptionalPropertyTypes` (VAN-591).
-- `fetchPolicy()` returns fresh copies of its lists. It still loads no policy and returns `DEFAULT_POLICY` with every control off. Its warning, and the one from `redactPII()`, say Phantom Engine is in development (Roadmap). The `VantioPolicy` fields are documented as reserved; Optics does not read them (VAN-583, VAN-600).
+- `fetchPolicy()` returns fresh copies of its lists. It still loads no policy and returns `DEFAULT_POLICY` with every control off. Its warning, and the one from `redactPII()`, say Phantom Engine is Early Access. The `VantioPolicy` fields are documented as reserved; Optics does not read them (VAN-583, VAN-600).
 - The package description and keywords name no retired product and no upgrade path.
 - The package ships its MIT `LICENSE` file.
 
@@ -98,7 +98,7 @@ Package: `bin/vantio.js` ships executable (VAN-254). `repository.url` names `van
 - `optics_discover_local` leaves `vantio demo` runs out unless `include_demo` is true, and returns `demo_runs_skipped`, `unknown_origin_runs` and `calls_without_host` (VAN-516, VAN-600).
 - The machine comes from `system_hostname` (`machine` as fallback). A run is matched by exact id or a unique prefix only (VAN-590).
 - Paths read from records are masked by the same rules as the CLI. `runs_dir` and `path` are shown from `~`. A tool failure returns a fixed message, not the JavaScript error. `VANTIO_HOME` is honored, and a blank value is unset (VAN-592, VAN-214, VAN-395).
-- Tool text says Phantom Engine is in development (Roadmap). The description and `server.json` name no retired product and no upgrade path.
+- Tool text says Phantom Engine is Early Access. The description and `server.json` name no retired product and no upgrade path.
 - `server.json` names the package folder with `repository.subfolder`, the key the MCP Registry schema (`2025-12-11`) defines. 0.1.2 used `subdirectory`, which the registry drops (VAN-730).
 - Depends on zod 4 (`^4.6.6`, locked 4.6.7) and `@modelcontextprotocol/sdk` `^1.32.0`. zod 3.25.76 has GHSA-mrhx-c7xc-m3w5, and zod 3 has no fix (VAN-308, VAN-586). `tools/list` input schemas no longer carry `"additionalProperties": false`; unknown keys are still dropped. Validation error wording follows zod 4.
 - The lock resolves hono 4.13.26 (was 4.13.13), `@hono/node-server` 2.1.11 (was 2.1.5), body-parser 2.4.0 (was 2.3.0) and cross-spawn 7.1.2 (was 7.0.6), all through `@modelcontextprotocol/sdk`. `pnpm-workspace.yaml` keeps the same floors as vantio-open-core for these and for fast-uri, ip-address and qs. `pnpm audit --prod` reports no advisory (VAN-306, VAN-308).
@@ -175,7 +175,7 @@ Not released. Merging does not publish.
 - `vantio discover`, `vantio search` and MCP `optics_discover_local` leave `vantio demo` runs out unless `--include-demo` (`include_demo`) is given, and count unknown-origin runs apart (`demo_runs_skipped`, `unknown_origin_runs`).
 - `vantio coverage` lists each process ID once per run.
 - Run record schema v3 minor 1 documents `origin`, `scope`, `truncated`, `calls_limit`, `calls_dropped`, `calls_deferred` and `journal_lines_dropped`.
-- Optics output has no prices. Phantom Engine wording is "in development (Roadmap)"; observation reports are not called proofs.
+- Optics output has no prices. Phantom Engine wording is "Early Access"; observation reports are not called proofs.
 - The Node and Python hooks write `final_flush: true` in the final record they finished writing at exit. A program ended by `SIGTERM` (or another signal that is not `SIGKILL`) after that write reads `complete`, with the signal shown; without `final_flush`, or after `SIGKILL`, completeness stays `unknown`.
 - Under `vantio run`, calls made only in a child process reach the run record (VAN-709): Node `spawn`, `exec`, `fork` and worker threads, and Python `subprocess`, `multiprocessing` and `os.fork` children write a part file that `vantio run` merges into the final record. A child that had not finished writing reads `partial` (`child_processes_unfinished`), never `complete`. The record also writes the `/proc` sample interval (`sampler_interval_ms`, default 20, `VANTIO_PROC_SAMPLE_INTERVAL_MS`). Above 20 ms with a native child process, or with a hook that did not confirm it loaded, it reads `partial` ("sampling interval <n>ms").
 - One run file that cannot be read or is not valid JSON (for example cut short by a crash) no longer stops `prove --list`, `prove`, `tail`, `search`, `discover`, `coverage`, `destinations` or `export`. Each skips it with one stderr line, counts it in `skipped_records` with `--json` (`prove --json` and `tail --json` for the most recent run too), reads the other runs, and exits 2 (exit 0 when nothing was skipped); a cut-short line in `mcp-observations.jsonl` is skipped the same way, and the MCP server counts the file in `skipped_records` too. A run named with `--run` (or in `diff`) that cannot be read is still exit 1 (VAN-404) A run record skipped for not matching its schema (VAN-593) now also prints its line with `--json` and sets exit 2.
@@ -189,7 +189,7 @@ Not released. Merging does not publish.
 
 - The old `vantio run` MCP option was removed and exits 2 with a short note. Legacy `VANTIO_MCP_*` gate settings now behave like observe, with one stderr note. Every MCP frame is forwarded unchanged.
 - The MCP observation finding label is `WOULD_FLAG`. Readers treat older records that used the previous label as `WOULD_FLAG`.
-- The operator file (`VANTIO_MCP_POLICY`) keeps only its `approved` pins, which feed rug-pull findings. Allow/deny rules in it (`default`, `tools`, `class_defaults`, `argument_rules`, `server_requests`) are ignored, with one stderr note. Rule-based control is Phantom Engine (Roadmap).
+- The operator file (`VANTIO_MCP_POLICY`) keeps only its `approved` pins, which feed rug-pull findings. Allow/deny rules in it (`default`, `tools`, `class_defaults`, `argument_rules`, `server_requests`) are ignored, with one stderr note. Rule-based control is Phantom Engine, which is Early Access.
 - The unused operator host-deny list and the byte-based cost estimate were removed. The run summary and `vantio prove` show the cost as unknown.
 - An MCP server with no entry in the operator file gets the same injection and naming scan as a listed one (VAN-599). It was recorded as `server_unlisted` and not scanned. Its records now carry `"server_unlisted": true`; findings only, no frame changes. Rug-pull findings still need `approved` pins.
 ### `@vantio/cli` 0.5.0 candidate (unreleased): BREAKING `--json` output, `vantio.optics.cli.v1`

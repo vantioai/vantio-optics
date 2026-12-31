@@ -85,7 +85,7 @@ const { text, redactions } = redactPII("mail a@b.com");
 
 The `VantioPolicy` type and the `VantioActionTaken` union are exported for typing only. Optics does not read a policy and does not act on one.
 
-Roadmap: a control-plane policy service and local redaction are part of Phantom Engine, which is Early Access. They are not built, and nothing in this package depends on them.
+A control-plane policy service and local redaction are part of Phantom Engine, which is Early Access. They are not built, and nothing in this package depends on them.
 
 ---
 
