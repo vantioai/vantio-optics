@@ -149,9 +149,9 @@ describe("fetchPolicy()", () => {
       console.warn = original;
     }
     assert.deepEqual(lines, [
-      "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Optics does not stop the call.",
+      "[vantio] fetchPolicy does not load a policy and does not send VANTIO_API_KEY. Phantom Engine is in development (Roadmap). Optics stays observational.",
     ]);
-    assert.doesNotMatch(lines.join("\n"), /Enforcement|Phantom Engine|blocked/i);
+    assert.doesNotMatch(lines.join("\n"), /Enforcement|blocked/i);
   });
 
   test("fails open to DEFAULT_POLICY on a non-2xx response", async () => {

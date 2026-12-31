@@ -35,6 +35,7 @@ const {
   applicationStatusFromHttp,
   countedCalls,
   humanStatus,
+  opticsLabelFor,
   rollupCalls,
   useColor,
 } = require("./optics-cx.cjs");
@@ -406,7 +407,7 @@ function logFreeObservation(info) {
   }
   const lines = [
     "",
-    `${c.dim}[ ∅ VANTIO ]${c.reset} Optics status: ${humanStatus(opticsStatus)}`,
+    `${c.dim}[ ∅ VANTIO ]${c.reset} Optics status: ${opticsLabelFor(opticsStatus, applicationStatus)}`,
     `  Application outcome: ${humanStatus(applicationStatus)}`,
     `  http_status: ${httpStatus == null ? "none" : httpStatus}`,
   ];

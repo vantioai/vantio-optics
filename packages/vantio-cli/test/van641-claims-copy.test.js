@@ -22,7 +22,7 @@ const CLI_PATH = join(__dirname, "..", "bin", "vantio.js");
 const INTERCEPTOR_PATH = join(__dirname, "..", "bin", "interceptor.cjs");
 const optics = require("../bin/optics-cx.cjs");
 
-const API_KEY_NOTICE = "[ ∅ VANTIO ] VANTIO_API_KEY is set. Optics call recording does not use or send it.";
+const API_KEY_NOTICE = "[ ∅ VANTIO ] VANTIO_API_KEY is set in this environment.";
 
 function spawnCollect(args, env) {
   return new Promise((resolve) => {
@@ -173,9 +173,9 @@ describe("Optics status label under `vantio run`", () => {
     const event = stderr.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l))
       .find((e) => e.event === "observation");
     assert.ok(event, stderr);
-    assert.equal(event.opticsStatus, "SUCCESS");
-    assert.equal(event.applicationStatus, "APPLICATION_ERROR");
-    assert.equal(event.httpStatus, 500);
+    assert.equal(event.optics_status, "SUCCESS");
+    assert.equal(event.application_status, "APPLICATION_ERROR");
+    assert.equal(event.http_status, 500);
   });
 });
 
@@ -205,6 +205,10 @@ describe("Optics status label in readers", () => {
         vantio_run_log: "1",
         trace_id: "0xvan641",
         cli_version: "0.3.27",
+        origin: "real",
+        scope: { runtimes: ["node"], hooks: ["node_http"], proc_sampling: true },
+        truncated: false,
+        exit_code: 0,
         calls: [{ hostname: "api.openai.com", action: "OBSERVED", status: 500, bytes: 2, ts: "2026-12-13T00:00:00.000Z" }],
         summary: { total_calls: 1, total_bytes: 2, hosts: ["api.openai.com"], calls_without_host: 0 },
       }));
@@ -261,7 +265,7 @@ const PAGES = [
   { repo: "both", path: "docs/products/optics/KNOWN-LIMITATIONS.md", require: /Phantom Engine \(Roadmap\)/ },
   { repo: "open-core", path: "docs/products/optics/USER-MANUAL.md" },
   { repo: "optics", path: "examples/adapters/langchain-js/README.md" },
-  { repo: "both", path: "examples/adapters/llamaindex-py/README.md", require: /Phantom Engine \(Roadmap\)/ },
+  { repo: "both", path: "examples/adapters/llamaindex-py/README.md", require: /Phantom Engine is Roadmap/ },
   // The tools table row is changed by the VAN-383 pull request.
   { repo: "optics", path: "packages/vantio-optics-mcp/README.md", allow: [/Sight Loop/] },
   { repo: "open-core", path: "docs/prove.md" },

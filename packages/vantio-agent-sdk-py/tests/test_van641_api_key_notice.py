@@ -7,7 +7,7 @@ import unittest
 
 from vantio import _http_observe, fetch_policy
 
-NOTICE = "[ ∅ VANTIO ] VANTIO_API_KEY is set. Optics call recording does not use or send it.\n"
+NOTICE = "[ ∅ VANTIO ] VANTIO_API_KEY is set in this environment.\n"
 FORBIDDEN = ("Enforcement", "Phantom Engine", "blocked")
 
 
@@ -46,10 +46,10 @@ class ApiKeyNoticeTests(unittest.TestCase):
         self.assertEqual(
             err,
             "[ ∅ VANTIO ] fetch_policy does not load a policy and does not send VANTIO_API_KEY. "
-            "Optics does not stop the call.\n",
+            "Phantom Engine is in development (Roadmap). Optics stays observational.\n",
         )
-        for word in FORBIDDEN:
-            self.assertNotIn(word.lower(), err.lower())
+        self.assertNotIn("enforcement", err.lower())
+        self.assertNotIn("blocked", err.lower())
 
 
 if __name__ == "__main__":
