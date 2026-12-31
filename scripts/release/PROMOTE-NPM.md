@@ -1,6 +1,6 @@
 # Publishing a sealed npm tarball by hand
 
-This repository does not publish from a pull request. `.github/workflows/publish.yml` is `workflow_dispatch` only, and its publish jobs stay `if: false`. Do not dispatch that workflow from this change.
+This repository does not publish from a pull request. `.github/workflows/publish.yml` is `workflow_dispatch` only. Do not dispatch that workflow from this change.
 
 `promote_npm.mjs` publishes one sealed tarball and then checks that the registry serves the same bytes. It never packs or rebuilds. The allowlist is `@vantio/cli`, `@vantio/agent-sdk`, and `@vantio/optics-mcp`.
 

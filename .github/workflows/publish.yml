@@ -1,9 +1,10 @@
 name: Publish
 
 # Manual only. Pull requests and pushes do not run this file.
-# Publish jobs (npm, PyPI, MCP Registry) are disabled with `if: false` and are
-# not dispatched by this change.
-# See docs/publishing.md before anyone removes those guards.
+# Publish jobs use GitHub OIDC and the npm-publish, mcp-registry-publish, and
+# pypi environments. No npm, PyPI, or MCP token is stored.
+# Order: npm, then the MCP Registry, then PyPI.
+# Do not dispatch this workflow from the pull request that enables it.
 
 on:
   workflow_dispatch:
@@ -12,17 +13,6 @@ permissions:
   contents: read
 
 jobs:
-  publishing-disabled:
-    name: Publishing is disabled
-    runs-on: ubuntu-latest
-    steps:
-      - name: Refuse to publish
-        run: |
-          echo "Publishing from vantioai/vantio-optics is disabled."
-          echo "Trusted publishers still have to point at this repository and publish.yml."
-          echo "Read docs/publishing.md. This job does not upload to npm, PyPI or the MCP Registry."
-          exit 1
-
   # The same job steps as ci.yml, on the dispatched commit (every job in a
   # run checks out github.sha). Both publish jobs need them. Kept
   # byte-identical to ci.yml by test/publish-workflow.test.js (VAN-729).
@@ -105,8 +95,7 @@ jobs:
 
   publish-npm:
     name: Publish npm packages
-    if: false
-    needs: [publishing-disabled, lint-and-test-js, test-python]
+    needs: [lint-and-test-js, test-python]
     runs-on: ubuntu-latest
     environment: npm-publish
     permissions:
@@ -193,8 +182,7 @@ jobs:
   # cosign-verified binary and GitHub OIDC login (no token or secret).
   publish-mcp-registry:
     name: Publish io.github.vantioai/vantio-optics to the MCP Registry
-    if: false
-    needs: [publishing-disabled, lint-and-test-js, test-python, publish-npm]
+    needs: [lint-and-test-js, test-python, publish-npm]
     runs-on: ubuntu-latest
     environment: mcp-registry-publish
     permissions:
@@ -301,8 +289,7 @@ jobs:
 
   publish-pypi:
     name: Publish vantio-agent-sdk to PyPI
-    if: false
-    needs: [publishing-disabled, lint-and-test-js, test-python]
+    needs: [lint-and-test-js, test-python, publish-mcp-registry]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

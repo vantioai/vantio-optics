@@ -1,6 +1,6 @@
-// VAN-729: publish.yml stays disabled, runs the CI test jobs first, accepts
-// only setup-node's placeholder token, and skips a version already published.
-// VAN-730: the MCP Registry job runs after publish-npm, with GitHub OIDC.
+// publish.yml runs the CI test jobs first, publishes with GitHub OIDC and
+// named environments, accepts only setup-node's placeholder token, and skips
+// a version already published. Order: npm, then the MCP Registry, then PyPI.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -45,13 +45,23 @@ test("the test jobs in publish.yml are the ci.yml jobs, step for step", () => {
   }
 });
 
-test("both publish jobs stay disabled and need the guard and both test jobs", () => {
-  for (const key of ["publish-npm", "publish-pypi"]) {
-    const block = jobBlock(PUBLISH, key);
-    assert.match(block, /^ {4}if: false$/m, `${key} keeps if: false`);
-    assert.match(block, /^ {4}needs: \[publishing-disabled, lint-and-test-js, test-python\]$/m, key);
+test("publish jobs are enabled, use OIDC environments, and run npm then MCP then PyPI", () => {
+  assert.equal(jobBlock(PUBLISH, "publishing-disabled"), null);
+  assert.doesNotMatch(PUBLISH, /^ {4}if: false$/m);
+  const npm = jobBlock(PUBLISH, "publish-npm");
+  const mcp = jobBlock(PUBLISH, "publish-mcp-registry");
+  const pypi = jobBlock(PUBLISH, "publish-pypi");
+  assert.match(npm, /^ {4}needs: \[lint-and-test-js, test-python\]$/m);
+  assert.match(mcp, /^ {4}needs: \[lint-and-test-js, test-python, publish-npm\]$/m);
+  assert.match(pypi, /^ {4}needs: \[lint-and-test-js, test-python, publish-mcp-registry\]$/m);
+  assert.match(npm, /^ {4}environment: npm-publish$/m);
+  assert.match(mcp, /^ {4}environment: mcp-registry-publish$/m);
+  assert.match(pypi, /^ {4}environment: pypi$/m);
+  for (const block of [npm, mcp, pypi]) {
+    assert.match(block, /^ {6}id-token: write$/m);
+    assert.doesNotMatch(block, /secrets\.|password:|PYPI_TOKEN/);
+    assert.doesNotMatch(block, /NPM_TOKEN:\s*\$\{\{/);
   }
-  assert.match(jobBlock(PUBLISH, "publishing-disabled"), /exit 1/);
 });
 
 test("the token guard accepts no token or setup-node's placeholder, and refuses a real one", () => {
@@ -93,13 +103,15 @@ test("npm publish skips only the exact version npm already has; PyPI skips exist
   assert.match(jobBlock(PUBLISH, "publish-pypi"), /^ {10}skip-existing: true$/m);
 });
 
-test("negative: a changed CI step, a missing need or a removed if: false is caught", () => {
+test("negative: a changed CI step, a missing need, a restored if: false, or a stored token is caught", () => {
   const changed = PUBLISH.replace("run: pnpm --filter @vantio/cli run test", "run: pnpm --filter @vantio/cli run test -- --test-skip-pattern=.");
   assert.notEqual(jobBlock(changed, "lint-and-test-js"), jobBlock(CI, "lint-and-test-js"));
-  const noNeed = PUBLISH.replace("needs: [publishing-disabled, lint-and-test-js, test-python]", "needs: publishing-disabled");
-  assert.doesNotMatch(jobBlock(noNeed, "publish-npm"), /needs: \[publishing-disabled, lint-and-test-js, test-python\]/);
-  const enabled = PUBLISH.replace(/\n {4}if: false\n/, "\n");
-  assert.doesNotMatch(jobBlock(enabled, "publish-npm"), /^ {4}if: false$/m);
+  const noNeed = PUBLISH.replace("needs: [lint-and-test-js, test-python]", "needs: [lint-and-test-js]");
+  assert.doesNotMatch(jobBlock(noNeed, "publish-npm"), /needs: \[lint-and-test-js, test-python\]/);
+  const disabled = PUBLISH.replace("  publish-npm:\n", "  publish-npm:\n    if: false\n");
+  assert.match(disabled, /^ {4}if: false$/m);
+  const token = PUBLISH.replace("environment: npm-publish", "environment: npm-publish\n    env:\n      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}");
+  assert.match(token, /secrets\.NPM_TOKEN/);
   assert.equal(jobBlock("jobs:\n  a:\n    x: 1\n", "missing"), null);
 });
 
@@ -126,20 +138,20 @@ function serverCheckExit(block, dir) {
   }
 }
 
-test("every job that uploads is disabled and needs publishing-disabled", () => {
-  const uploads = jobKeys(PUBLISH).filter((k) => !["publishing-disabled", "lint-and-test-js", "test-python"].includes(k));
+test("every job that uploads is enabled and names its environment", () => {
+  const uploads = jobKeys(PUBLISH).filter((k) => !["lint-and-test-js", "test-python"].includes(k));
   assert.deepEqual(uploads, ["publish-npm", MCP_JOB, "publish-pypi"]);
   for (const key of uploads) {
     const block = jobBlock(PUBLISH, key);
-    assert.match(block, /^ {4}if: false$/m, `${key} keeps if: false`);
-    assert.match(block, /^ {4}needs: \[publishing-disabled, /m, `${key} needs publishing-disabled first`);
+    assert.doesNotMatch(block, /^ {4}if: false$/m, `${key} is enabled`);
+    assert.match(block, /^ {4}environment: /m, `${key} names an environment`);
   }
 });
 
 test("the MCP Registry job runs after publish-npm, in its environment, with GitHub OIDC only", () => {
   const block = jobBlock(PUBLISH, MCP_JOB);
   assert.ok(block, `publish.yml has ${MCP_JOB}`);
-  assert.match(block, /^ {4}needs: \[publishing-disabled, lint-and-test-js, test-python, publish-npm\]$/m);
+  assert.match(block, /^ {4}needs: \[lint-and-test-js, test-python, publish-npm\]$/m);
   assert.match(block, /^ {4}runs-on: ubuntu-latest$/m);
   assert.match(block, /^ {4}environment: mcp-registry-publish$/m);
   assert.match(block, /^ {4}permissions:\n {6}contents: read\n {6}id-token: write$/m);
@@ -198,12 +210,12 @@ test("the server.json check passes on this tree and fails on a mismatch", () => 
   }
 });
 
-test("negative: an enabled MCP job, a missing publish-npm need, a token or an unpinned publisher is caught", () => {
+test("negative: a disabled MCP job, a missing publish-npm need, a token or an unpinned publisher is caught", () => {
   const block = jobBlock(PUBLISH, MCP_JOB);
-  const enabled = block.replace(/\n {4}if: false\n/, "\n");
-  assert.doesNotMatch(enabled, /^ {4}if: false$/m);
-  const early = block.replace("needs: [publishing-disabled, lint-and-test-js, test-python, publish-npm]", "needs: [publishing-disabled, lint-and-test-js, test-python]");
-  assert.doesNotMatch(early, /^ {4}needs: \[publishing-disabled, lint-and-test-js, test-python, publish-npm\]$/m);
+  const disabled = `    if: false\n${block}`;
+  assert.match(disabled, /^ {4}if: false$/m);
+  const early = block.replace("needs: [lint-and-test-js, test-python, publish-npm]", "needs: [lint-and-test-js, test-python]");
+  assert.doesNotMatch(early, /^ {4}needs: \[lint-and-test-js, test-python, publish-npm\]$/m);
   const token = block.replace("login github-oidc", "login github --token ${{ secrets.MCP_GITHUB_TOKEN }}");
   assert.match(token, /secrets\.|--token/);
   const latest = block.replace("releases/download/${MCP_PUBLISHER_VERSION}", "releases/latest/download");
