@@ -34,7 +34,7 @@ v2 files, if you still have them, are not migrated. The CLI accepts JSON objects
 
 - `ok` follows HTTP status (false for 400–599)
 - Extra outcome fields and `schema_status` on the Python run file
-- Telemetry becomes opt-in (`VANTIO_TELEMETRY=1`), matching the CLI
+- Telemetry becomes opt-in (`VANTIO_TELEMETRY=1`), matching the CLI. The `shield()` ping's `hosts` field stays empty
 - Socket connect duration is measured around the real connect
 
 CLI 0.3.24 will still display application outcome from the HTTP status and will still ignore `ok`. You do not need a CLI upgrade to read a 3.1.0 file's status code. You do need to avoid assuming 3.1.0 fields exist on a 3.0.14 file.

@@ -17,7 +17,7 @@ File name: the trace id, characters outside `[A-Za-z0-9_-]` replaced with `_`, t
 
 ## Write
 
-Calls sit in memory for the life of the process. Python appends under a thread lock. Node relies on the single thread of the event loop and hooks `Array.push` so the telemetry gate can see the first call. Nothing writes the run file per call.
+Calls sit in memory for the life of the process. Python appends under a thread lock. Node relies on the single thread of the event loop and hooks `Array.push` so the telemetry gate can see the first call. That call's hostname is the value of the ping's `hosts` field. Nothing writes the run file per call.
 
 At exit (Node `process` exit, Python `atexit` / `uninstall`) the process serializes the full list once.
 

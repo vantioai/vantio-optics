@@ -370,7 +370,8 @@ describe("local proof still works with no config", () => {
       assert.match(body, />503</);
       assert.match(body, /Optics status/);
       assert.match(body, /Application outcome/);
-      assert.match(body, /Successful/);
+      assert.match(body, /Observed/);
+      assert.doesNotMatch(body, /Successful/);
       assert.match(body, /Application error/);
       assert.doesNotMatch(body, /Blocked|BLOCKED|REDACTED|DRY_RUN/);
       const md = await runCli(["prove", "--from", logPath, "--format=md"], { HOME: home });

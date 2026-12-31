@@ -14,6 +14,7 @@ const {
   VOCABULARY,
   PROVIDER_SDKS,
   humanStatus,
+  opticsLabelFor,
   displayCall,
   hasNoHostField,
   logCountedCalls,
@@ -978,7 +979,7 @@ ${recordRows}
       <div class="metric"><div class="metric-value">${escHtml(totalBytes == null ? "unknown" : (totalBytes > 0 ? formatBytes(Number(totalBytes)) : "—"))}</div><div class="metric-label">Total bytes</div></div>
       <div class="metric"><div class="metric-value">${escHtml(hosts.length)}</div><div class="metric-label">Unique hosts</div></div>
       <div class="metric"><div class="metric-value">unknown</div><div class="metric-label">Cost (no token counts recorded)</div></div>
-      <div class="metric"><div class="metric-value">${escHtml(humanStatus(summaryOpticsStatus(rollup.opticsStatus, reportCompleteness(log, Date.now(), runStateOf))))}</div><div class="metric-label">Optics status</div></div>
+      <div class="metric"><div class="metric-value">${escHtml(opticsLabelFor(summaryOpticsStatus(rollup.opticsStatus, reportCompleteness(log, Date.now(), runStateOf)), rollup.applicationStatus))}</div><div class="metric-label">Optics status</div></div>
       <div class="metric"><div class="metric-value">${escHtml(humanStatus(rollup.applicationStatus))}</div><div class="metric-label">Application outcome</div></div>
     </div>
 
@@ -1011,7 +1012,7 @@ function summaryStatusText(log, rollup) {
   const completeness = reportCompleteness(log, Date.now(), runStateOf);
   const status = summaryOpticsStatus(rollup.opticsStatus, completeness);
   const line = status === rollup.opticsStatus ? null : completenessLine(completeness);
-  return line ? `${humanStatus(status)}: ${line.replace(/^Completeness: /, "completeness ")}` : humanStatus(status);
+  return line ? `${humanStatus(status)}: ${line.replace(/^Completeness: /, "completeness ")}` : opticsLabelFor(status, rollup.applicationStatus);
 }
 
 function proofJson(log) {

@@ -54,7 +54,7 @@ async with shield() as ctx:
 
 `get_current_trace_id()` returns the active id inside `shield()`, and `None` outside it.
 
-On 3.0.14, entering `shield()` sends the usage ping unless you set `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. Set one of those when you need the published SDK to stay silent.
+On 3.0.14, entering `shield()` sends the usage ping unless you set `VANTIO_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`. That ping's `hosts` field is empty, because it is sent before any call is observed. Set one of those when you need the published SDK to stay silent.
 
 While `shield()` or the process wrap is active, 3.0.14 observes in-scope calls made through:
 
@@ -98,7 +98,7 @@ In the 3.1.0 record published as 3.1.1:
 - `socket.connect`, `connect_ex`, `create_connection`, and a distinct `SSLSocket.connect` store `duration_ms` measured around the real connect.
 - Catalog hostnames can replace provider `"other"`. Other hosts stay upstream wording in those customer lines.
 - `http.client` and `pycurl` still do not store an HTTP status on the success path. Outcome stays `UNAVAILABLE` with the line `Provider outcome unavailable`.
-- Telemetry matches the CLI opt-in rule.
+- Telemetry matches the CLI opt-in rule. The `shield()` ping's `hosts` field is empty.
 
 CLI customer-line text for those outcomes is deferred. `@vantio/cli@0.3.27` still says "Application outcome" and "Application error". It was not reopened for the 3.1.0 wording.
 

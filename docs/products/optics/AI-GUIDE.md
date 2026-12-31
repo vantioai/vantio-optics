@@ -29,7 +29,7 @@ Do not invent `vantio ui`, `vantio doctor`, a daemon, a prune command, or an imp
 
 Optics observes supported calls and writes local metadata. Say that.
 
-Enforcement, blocking, redaction, and spend caps are Phantom Engine. Point to Phantom Engine documentation for those. Do not claim Optics blocks, redacts, or caps spend. Do not document Phantom Engine setup in this tree.
+Blocking, redaction, and spend caps are not Optics features. Control over what agents can reach is Phantom Engine (Roadmap). Its live enforcement is not proven. Do not claim Optics blocks, redacts, or caps spend. Do not document Phantom Engine setup in this tree.
 
 ## Coverage
 
