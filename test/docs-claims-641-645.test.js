@@ -159,7 +159,7 @@ test("VAN-729: publishing.md names the archived open-core tree and keeps dispatc
   const page = read("docs/publishing.md");
   assert.match(page, /vantio-open-core` is a private archive at `0ec6bf815d2f17ada6534d35c3446203886abca1`/);
   assert.match(page, /It is no longer a publishing source/);
-  assert.match(page, /workflow_dispatch` only/);
+  assert.match(page, /matching tag/);
   assert.match(page, /Do not dispatch/);
   assert.doesNotMatch(page, /vantio-open-core` is the publishing source/);
   assert.doesNotMatch(page, /Freeze while open-core publishes/);

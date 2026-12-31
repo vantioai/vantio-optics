@@ -22,12 +22,13 @@ test("promote scripts and the PyPI promote tests are present", () => {
   }
 });
 
-test("publish.yml stays workflow_dispatch only and does not call the promote scripts", () => {
-  assert.match(PUBLISH, /^on:\n  workflow_dispatch:/m);
-  for (const key of ["publish-npm", "publish-pypi", "publish-mcp-registry"]) {
+test("publish.yml publishes from per-package tags and does not call the promote scripts", () => {
+  assert.match(PUBLISH, /cli-v\*/);
+  assert.match(PUBLISH, /workflow_dispatch:/);
+  for (const key of ["publish-cli", "publish-agent-sdk", "publish-optics-mcp", "publish-pypi", "publish-mcp-registry"]) {
     const start = PUBLISH.indexOf(`  ${key}:`);
     assert.ok(start >= 0, key);
-    const block = PUBLISH.slice(start, start + 400);
+    const block = PUBLISH.slice(start, start + 500);
     assert.doesNotMatch(block, /^ {4}if: false$/m, `${key} is enabled`);
     assert.match(block, /^ {4}environment: /m, `${key} names an environment`);
   }
@@ -36,8 +37,8 @@ test("publish.yml stays workflow_dispatch only and does not call the promote scr
 });
 
 test("negative: a publish.yml that restored if: false would fail the enable check", () => {
-  const disabled = PUBLISH.replace("  publish-npm:\n", "  publish-npm:\n    if: false\n");
-  const start = disabled.indexOf("  publish-npm:");
+  const disabled = PUBLISH.replace("  publish-cli:\n", "  publish-cli:\n    if: false\n");
+  const start = disabled.indexOf("  publish-cli:");
   const block = disabled.slice(start, start + 400);
   assert.match(block, /^ {4}if: false$/m);
 });

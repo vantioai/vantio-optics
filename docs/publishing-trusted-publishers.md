@@ -6,9 +6,9 @@ Do these steps only after:
 
 1. GitHub Actions billing is restored and CI is green on `main`.
 2. Draft PR #141 is reviewed.
-3. Draft PR #142 is reviewed and merged to `main`. The workflow refuses any ref other than `refs/heads/main`.
+3. Draft PR #142 is reviewed and merged to `main`.
 
-Do not dispatch `.github/workflows/publish.yml` from a pull request. Do not create a tag as part of this setup. Do not paste tokens into GitHub secrets. npm, PyPI, and the MCP Registry jobs use GitHub OIDC only.
+Do not dispatch `.github/workflows/publish.yml` from a pull request. Do not create a tag as part of this setup. Do not paste tokens into GitHub secrets, repository secrets, or environment secrets. npm and PyPI publishing use GitHub OIDC trusted publishing only. There is no `NPM_TOKEN`, no `NODE_AUTH_TOKEN` secret, and no long-lived npm or PyPI token.
 
 Filled values used everywhere:
 
@@ -22,91 +22,104 @@ Filled values used everywhere:
 | PyPI project | `vantio-agent-sdk` |
 | MCP server | `io.github.vantioai/vantio-optics` |
 
-Publish order after a later dispatch: npm, then MCP Registry, then PyPI.
+Release order is four tag runs:
+
+1. `cli-v` plus the `@vantio/cli` version, environment `npm-cli`
+2. `agent-sdk-v` plus the `@vantio/agent-sdk` version, environment `npm-agent-sdk`
+3. `optics-mcp-v` plus the `@vantio/optics-mcp` version, environment `npm-optics-mcp`. That tag publishes `@vantio/optics-mcp` to npm, waits until that version is on npm, then publishes `io.github.vantioai/vantio-optics` to the MCP Registry.
+4. `py-agent-sdk-v` plus the `vantio-agent-sdk` version, environment `pypi`
+
+A `workflow_dispatch` is dry-run only. A real publish runs only from a matching tag.
 
 ---
 
-## 1. Create the three GitHub environments
+## 1. Protect the release tags
 
-Do this once per environment name: `npm-publish`, `mcp-registry-publish`, `pypi`.
+Only release maintainers may create these tags. Do this in the repository rules. This runbook does not change repository settings.
+
+1. Open https://github.com/vantioai/vantio-optics/settings/rules
+2. Click **New ruleset**, then **New tag ruleset**.
+3. Name: `release-tags`.
+4. Enforcement: **Active**.
+5. Under **Target tags**, add:
+   - `cli-v*`
+   - `agent-sdk-v*`
+   - `optics-mcp-v*`
+   - `py-agent-sdk-v*`
+6. Restrict tag creation, update, and deletion to release maintainers.
+7. Save the ruleset.
+
+---
+
+## 2. Create one GitHub environment per package
+
+Do this once per environment name: `npm-cli`, `npm-agent-sdk`, `npm-optics-mcp`, `pypi`.
+
+| Environment | Tag pattern |
+| --- | --- |
+| `npm-cli` | `cli-v*` |
+| `npm-agent-sdk` | `agent-sdk-v*` |
+| `npm-optics-mcp` | `optics-mcp-v*` |
+| `pypi` | `py-agent-sdk-v*` |
 
 1. Open https://github.com/vantioai/vantio-optics
 2. Click **Settings**. If Settings is hidden, open the repository **⋯** menu, then **Settings**.
 3. In the left sidebar, under **Security**, click **Environments**. Direct URL: https://github.com/vantioai/vantio-optics/settings/environments
 4. Click **New environment**.
-5. In **Name**, type the environment name exactly:
-   - first environment: `npm-publish`
-   - second environment: `mcp-registry-publish`
-   - third environment: `pypi`
+5. In **Name**, type the environment name from the table.
 6. Click **Configure environment**.
-7. Optional, recommended: under **Deployment protection rules**, check **Required reviewers**. Add yourself. Leave **Prevent self-review** unchecked unless a second reviewer will approve every dispatch.
+7. Optional, recommended: under **Deployment protection rules**, check **Required reviewers**. Add yourself. Leave **Prevent self-review** unchecked unless a second reviewer will approve every release.
 8. Leave **Wait timer** unchecked. Wait minutes: none.
 9. Set **Allow administrators to bypass configured protection rules** to none. Leave it unchecked.
 10. Under **Deployment branches and tags**, choose **Selected branches and tags**.
 11. Click **Add deployment branch or tag rule**.
-12. **Ref type**: `Branch`. **Name pattern**: `main`. Click **Add rule**.
-13. Do **not** add environment secrets. Do **not** add environment variables. These jobs use OIDC, not stored tokens.
-14. Repeat steps 4–13 for the other two environment names.
-
-After this, the Environments page lists:
-
-- `npm-publish`
-- `mcp-registry-publish`
-- `pypi`
+12. **Ref type**: `Tag`. **Name pattern**: the tag pattern from the table. Click **Add rule**.
+13. Do **not** add a branch rule for `main`. A real publish runs only from the matching tag.
+14. Do **not** add environment secrets. Do **not** add environment variables. These jobs use OIDC, not stored tokens.
+15. Repeat steps 4–14 for the other environment names.
 
 ---
 
-## 2. Point npm trusted publishing at this repository
+## 3. Point npm trusted publishing at this repository
 
 Do this once per package. npm trusted publisher records cannot be edited. Delete the old record, then add a new one.
 
-Packages and settings URLs:
+Zach's npm security key is used only for this one-time trusted-publisher setup in the npm web UI. It is not stored in the repository, a workflow, an environment, or this runbook.
 
-| Package | Settings URL |
-| --- | --- |
-| `@vantio/cli` | https://www.npmjs.com/package/@vantio/cli/access |
-| `@vantio/agent-sdk` | https://www.npmjs.com/package/@vantio/agent-sdk/access |
-| `@vantio/optics-mcp` | https://www.npmjs.com/package/@vantio/optics-mcp/access |
+| Package | Environment | Settings URL |
+| --- | --- | --- |
+| `@vantio/cli` | `npm-cli` | https://www.npmjs.com/package/@vantio/cli/access |
+| `@vantio/agent-sdk` | `npm-agent-sdk` | https://www.npmjs.com/package/@vantio/agent-sdk/access |
+| `@vantio/optics-mcp` | `npm-optics-mcp` | https://www.npmjs.com/package/@vantio/optics-mcp/access |
 
 If those URLs 404, open the package page, then **Settings**.
 
 For each package:
 
-1. Sign in at https://www.npmjs.com as a maintainer of the `@vantio` scope.
+1. Sign in at https://www.npmjs.com as a maintainer of the `@vantio` scope. Use the npm security key only if npm asks for it during this setup.
 2. Open the package **Settings** / **Access** page from the table above.
 3. Find **Trusted Publisher** (npm also labels this **Trusted publishing**).
-4. If a GitHub Actions publisher already names:
-   - Organization or user: `vantioai`
-   - Repository: `vantio-open-core`
-   then delete that connection. If none exists, skip the delete.
+4. If a GitHub Actions publisher already names organization `vantioai` and repository `vantio-open-core`, delete that connection. If none exists, skip the delete.
 5. Click **GitHub Actions** under **Select your publisher**.
 6. Fill every field:
    - **Organization or user**: `vantioai`
    - **Repository**: `vantio-optics`
    - **Workflow filename**: `publish.yml`
-   - **Environment name**: `npm-publish`
-   - **Allowed actions**: allow direct **npm publish**. Leave **npm stage publish** allowed if the form requires at least one action. Do **not** rely on `npm stage publish` for this workflow: `publish.yml` calls `npm publish`.
-7. Click **Set up** / **Add trusted publisher** (the button label on the form).
-8. Confirm the saved record shows:
-   - Provider: GitHub Actions
-   - Organization: `vantioai`
-   - Repository: `vantio-optics`
-   - Workflow: `publish.yml`
-   - Environment: `npm-publish`
+   - **Environment name**: the environment for that package from the table
+   - **Allowed actions**: allow direct **npm publish**. Leave **npm stage publish** allowed if the form requires at least one action. Do **not** rely on `npm stage publish`: `publish.yml` calls `npm publish`.
+7. Click **Set up** / **Add trusted publisher**.
+8. Confirm the saved record binds workflow `publish.yml` and that package's environment.
 
-A new trusted publisher expires if the first successful publish does not happen within 2 days. Create these records only when you are ready to dispatch.
+A new trusted publisher expires if the first successful publish does not happen within 2 days. Create these records only when you are ready to tag.
 
 Optional after a successful publish: on the same package Settings page, open **Publishing access**, choose **Require two-factor authentication and disallow tokens**, then **Update Package Settings**. Trusted publishers keep working.
 
-Repeat for all three packages. The environment name is `npm-publish` for every npm package. It is not `mcp-registry-publish`.
-
 ---
 
-## 3. Point PyPI trusted publishing at this repository
+## 4. Point PyPI trusted publishing at this repository
 
 1. Sign in at https://pypi.org as a maintainer of `vantio-agent-sdk`.
 2. Open https://pypi.org/manage/project/vantio-agent-sdk/settings/publishing/
-   Alternate path: https://pypi.org/manage/projects/ → **vantio-agent-sdk** → **Manage** → **Publishing**.
 3. Under **Add a new publisher**, choose **GitHub**.
 4. Fill every field:
    - **Owner**: `vantioai`
@@ -116,54 +129,65 @@ Repeat for all three packages. The environment name is `npm-publish` for every n
 5. Click **Add**.
 6. Confirm the publisher list shows GitHub Actions, `vantioai/vantio-optics`, workflow `publish.yml`, environment `pypi`.
 
-Leave any existing publisher that names `vantioai/vantio-open-core` and workflow `pypi-publish.yml` in place until a publish from `vantio-optics` succeeds. Then remove that open-core publisher so the archive cannot upload.
-
 Do not create a PyPI API token. The workflow uses `pypa/gh-action-pypi-publish` with OIDC.
 
-The next PyPI version from this tree is `3.2.0`. Do not republish `3.1.2`.
+The next PyPI version from this tree is `3.2.0`. Do not republish `3.1.2`. The matching tag is `py-agent-sdk-v3.2.0`.
 
 ---
 
-## 4. MCP Registry
+## 5. MCP Registry
 
 There is no separate MCP Registry publisher form and no token to create.
 
 The `publish-mcp-registry` job:
 
-- uses environment `mcp-registry-publish`
+- runs only on an `optics-mcp-v*` tag
+- uses environment `npm-optics-mcp`
+- waits until `@vantio/optics-mcp` is on npm
 - logs in with `mcp-publisher login github-oidc`
-- runs only after `publish-npm` has published `@vantio/optics-mcp`
 
-You already created the `mcp-registry-publish` environment in section 1. No further registry click is required for OIDC.
+The dry-run job skips that npm wait.
 
 ---
 
-## 5. What not to do
+## 6. What not to do
 
 - Do not add `NPM_TOKEN`, `NODE_AUTH_TOKEN`, `PYPI_TOKEN`, or an MCP token to repository secrets or environment secrets.
-- Do not dispatch `publish.yml` until billing is restored, CI is green, this runbook is done, and you intend to publish `@vantio/cli@0.5.0`, `@vantio/agent-sdk@0.4.0`, `@vantio/optics-mcp@0.3.0`, and `vantio-agent-sdk==3.2.0`.
-- Do not dispatch from a branch other than `main`. The workflow checks `GITHUB_WORKFLOW_REF` = `vantioai/vantio-optics/.github/workflows/publish.yml@refs/heads/main`.
+- Do not use a long-lived npm or PyPI token for publish.
+- Do not dispatch `publish.yml` with **dry_run** unchecked. A real publish runs only from a matching tag.
 - Do not use a self-hosted runner. npm trusted publishing requires a GitHub-hosted runner. The workflow uses `ubuntu-latest`.
 
 ---
 
-## 6. First dispatch, later, after you decide to publish
+## 7. Dry-run, later, after you decide to check the workflow
 
-This runbook does not dispatch. When you do:
+This runbook does not dispatch. When you do a dry run:
 
 1. Open https://github.com/vantioai/vantio-optics/actions/workflows/publish.yml
 2. Click **Run workflow**.
 3. **Use workflow from**: Branch `main`.
-4. Leave **dry_run** checked for the first dispatch. The default is true, so the jobs pack and check and do not upload.
-5. Click **Run workflow**.
-6. If environments have required reviewers, approve `npm-publish`, then `mcp-registry-publish`, then `pypi` as each job waits.
-7. When you intend to upload, dispatch again and uncheck **dry_run**.
+4. Leave **dry_run** checked. The default is true.
+5. Choose **package**: `all`, or one package.
+6. Click **Run workflow**.
 
-A version already on the registry is skipped. A re-dispatch after a partial failure publishes only the rest.
+A dry run packs and checks. It does not upload. It does not use the publish environments.
 
 ---
 
-## 7. After a publish
+## 8. Tag runs, later, after you decide to publish
+
+This runbook does not create a tag. When you do, create the four tags in this order, and wait for each run to finish:
+
+1. `cli-v0.5.0`
+2. `agent-sdk-v0.4.0`
+3. `optics-mcp-v0.3.0` — npm first, then the MCP Registry
+4. `py-agent-sdk-v3.2.0`
+
+Each job checks that the tag matches its manifest version. A version already on the registry is skipped.
+
+---
+
+## 9. After a publish
 
 Check npm provenance and PyPI attestations. These commands read the registry. They do not publish.
 
@@ -174,9 +198,7 @@ npm view @vantio/optics-mcp@0.3.0 dist.attestations
 npm audit signatures
 ```
 
-`npm view` should show attestations for each published version. `npm audit signatures` checks registry signatures for the installed packages.
-
-For PyPI attestations, open the published files and confirm each file shows a provenance attestation from the `pypi` environment:
+For PyPI attestations:
 
 - https://pypi.org/project/vantio-agent-sdk/3.2.0/#files
 - https://pypi.org/integrity/vantio-agent-sdk/3.2.0/vantio_agent_sdk-3.2.0-py3-none-any.whl/provenance
