@@ -30,7 +30,7 @@ pnpm build
 CLI tests require `strace` on the machine. Python tests:
 
 ```bash
-python3 -m pip install --disable-pip-version-check requests httpx aiohttp urllib3 build
+python3 -m pip install --disable-pip-version-check requests httpx aiohttp 'urllib3==2.8.1' build
 python3 -m unittest discover -s packages/vantio-agent-sdk-py/tests -t packages/vantio-agent-sdk-py -v
 ```
 
